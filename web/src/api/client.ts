@@ -1,0 +1,1025 @@
+// 极简 API 客户端：带管理口令，统一错误处理。
+const PW_KEY = 'kiro2api_admin_pw'
+
+export function getAdminPassword(): string {
+  return localStorage.getItem(PW_KEY) ?? ''
+}
+export function setAdminPassword(pw: string) {
+  localStorage.setItem(PW_KEY, pw)
+}
+export function clearAdminPassword() {
+  localStorage.removeItem(PW_KEY)
+}
+
+export class ApiError extends Error {
+  status: number
+  // 部分接口在错误里带机器可读的原因，如同步时 Kiro API Key 已失效为 invalid_key。
+  code?: string
+  constructor(status: number, message: string, code?: string) {
+    super(message)
+    this.status = status
+    this.code = code
+  }
+}
+
+// 口令失效（401）统一在这里处理：清掉保存的口令，交给 main.ts 注册的处理函数跳到登录页（带上当前地址，登录后回来）。
+// 页面里不用各自判断 401：toastError 会跳过它，加载失败的说明用 errorMessage（401 时为空串），不会在跳走前闪一下报错；
+// 循环里的批量操作遇到 401 要停下时用 isUnauthorized。
+let unauthorizedHandler: (() => void) | null = null
+export function onUnauthorized(fn: () => void) {
+  unauthorizedHandler = fn
+}
+
+export function isUnauthorized(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 401
+}
+
+// errorMessage 是给页面显示的错误说明；口令失效时为空串（已经在跳登录页）。
+export function errorMessage(e: unknown): string {
+  return isUnauthorized(e) ? '' : (e as Error).message
+}
+
+// waitText 把 Retry-After（秒）换成"N 分钟"或"N 小时"，向上取整。
+function waitText(retryAfter: string | null): string {
+  const minutes = Math.max(1, Math.ceil(Number(retryAfter) / 60) || 1)
+  return minutes < 60 ? `${minutes} 分钟` : `${Math.ceil(minutes / 60)} 小时`
+}
+
+// isDemo：演示站构建（vite build --mode demo）。正式构建里它是常量 false，演示相关的分支和模块都不会打包进去。
+export const isDemo = import.meta.env.MODE === 'demo'
+
+// password 不传时用保存的口令；传了（登录页校验口令）时口令不对只抛 401，不清口令、不跳转。
+async function request<T>(method: string, path: string, body?: unknown, password?: string): Promise<T> {
+  const pw = password ?? getAdminPassword()
+  let status: number
+  let data: unknown = undefined
+  let retryAfter: string | null = null
+  if (isDemo) {
+    // 演示站没有服务器：请求交给浏览器里的模拟后端，返回的状态码和数据照常走下面的处理。
+    const { demoRequest } = await import('@/demo/server')
+    ;({ status, data } = await demoRequest(method, path, body, pw))
+  } else {
+    const headers: Record<string, string> = {}
+    if (pw) headers['X-Admin-Password'] = pw
+    if (body !== undefined) headers['Content-Type'] = 'application/json'
+    const res = await fetch(path, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    })
+    status = res.status
+    retryAfter = res.headers.get('Retry-After')
+    const text = await res.text()
+    if (text) {
+      try {
+        data = JSON.parse(text)
+      } catch {
+        data = { error: text }
+      }
+    }
+  }
+  if (status < 200 || status >= 300) {
+    if (status === 401 && password === undefined) {
+      clearAdminPassword()
+      unauthorizedHandler?.()
+    }
+    const d = data as { error?: string; code?: string } | undefined
+    // 错误口令太多，这个地址的管理端被暂时锁定（429）：登录页和各页面的报错都显示中文说明和大约要等多久。
+    if (status === 429 && d?.code === 'admin_locked') {
+      throw new ApiError(429, `口令错误太多，已暂时锁定，约 ${waitText(retryAfter)}后再试`, d.code)
+    }
+    throw new ApiError(status, d?.error ?? `HTTP ${status}`, d?.code)
+  }
+  return data as T
+}
+
+// Session 是版本信息：version 是构建注入的版本号（正式版如 v0.1.0，开发构建如 v0.1.0-3-gabc1234-dirty，
+// 本地 go run 为 dev）。
+export interface Session {
+  version: string
+  // update 是查到的更新的版本（侧边栏提示），没有时不出现。
+  update?: string
+}
+
+// --- 模型别名（设置页"模型"标签） ---
+export interface ModelAliasSettings {
+  use_presets: boolean
+  // rules 是自定义规则：每行一条 别名 => 目标，别名可以用 * 通配，# 开头是注释。
+  rules: string
+}
+export interface AliasRule {
+  pattern: string
+  target: string
+}
+export interface ModelAliasResponse {
+  settings: ModelAliasSettings
+  presets: AliasRule[]
+}
+// ModelListSettings 是对外模型列表的设置：hidden 是隐藏规则，每行一个完整模型名或带 * 的通配，# 开头是注释；
+// list_aliases 为真时不带 * 的自定义别名也列出。
+export interface ModelListSettings {
+  hidden: string
+  list_aliases: boolean
+}
+// PublicModel 是号池对外列出的一个模型：id 和 /v1/models 里的一致（Claude 用官方写法），upstream_id 是 Kiro 目录里的
+// ID（和 id 不同时才有），隐藏规则写哪种都行。
+export interface PublicModel {
+  id: string
+  upstream_id?: string
+  name: string
+}
+// ModelListResponse 带上号池对外列出的模型（不管隐藏规则）和能列出的自定义别名（按已保存的别名规则，不管开关），
+// 管理端预览和点选用。
+export interface ModelListResponse {
+  settings: ModelListSettings
+  models: PublicModel[]
+  aliases: { id: string; target: string }[]
+}
+// ThinkingSettings 是思考过程的设置：always_show 为真时总把思考摘要回给客户端（默认照官方，新模型只给签名）。
+export interface ThinkingSettings {
+  always_show: boolean
+}
+export interface ThinkingView {
+  settings: ThinkingSettings
+}
+// RequestHandling 是请求处理设置：remote_images_enabled 为真时网关把请求里的图片地址下载后内联（默认关）。
+export interface RequestHandling {
+  remote_images_enabled: boolean
+}
+export interface RequestHandlingResponse {
+  settings: RequestHandling
+}
+// AliasTestResult 是试解析的结果：target 是交给号池的名字，rule 是命中的规则（没走规则时为 null），
+// resolved 是按家族和档位最终用的模型（号池里没有时不出现）。
+export interface AliasTestResult {
+  model: string
+  target: string
+  rule: AliasRule | null
+  resolved?: string
+}
+
+// --- 版本与在线升级（版本弹窗） ---
+export interface ReleaseInfo {
+  version: string
+  notes: string
+  url?: string
+  published_at?: number
+}
+// 升级进度：state 为空表示没有在升级。
+export type UpgradeState = 'downloading' | 'verifying' | 'backing_up' | 'restarting' | 'failed'
+export interface UpgradeProgress {
+  state?: UpgradeState
+  target?: string
+  received?: number
+  total?: number
+  error?: string
+}
+export interface SystemView {
+  // version 是运行中的版本；运行的是在线升级的程序时，base_version 是镜像、安装包自带的版本，installed_at 是在线升级的时间。
+  version: string
+  base_version?: string
+  installed_at?: number
+  deployment: 'docker' | 'systemd' | 'binary'
+  can_check: boolean
+  can_upgrade: boolean
+  unsupported_reason?: string
+  latest?: ReleaseInfo
+  update_available: boolean
+  checked_at?: number
+  check_error?: string
+  // failed 是停用的在线升级程序（连续起不来、文件和记录不符）。
+  failed?: { version: string; reason: string }
+  progress: UpgradeProgress
+  // new_migrations 是在线升级后新版本执行过的迁移数；unknown_migrations 是当前程序不认识的迁移（库被更新的版本改过）。
+  new_migrations?: number
+  unknown_migrations?: string[]
+  // kiro 是请求里声明的 Kiro 客户端版本（后台定时取官方最新版本号）。
+  kiro: KiroVersionView
+}
+
+// KiroVersionView 是声明的 Kiro 版本：version 始终有值；checked_at 是最近一次取到官方版本号的时间，没取到过时缺省。
+export interface KiroVersionView {
+  version: string
+  checked_at?: number
+}
+
+// fetchSession 读版本信息；传 password 时用它校验口令（登录页），口令不对抛 401，不触发跳转。
+export function fetchSession(password?: string): Promise<Session> {
+  return request<Session>('GET', '/api/admin/session', undefined, password)
+}
+
+export const api = {
+  get: <T>(p: string) => request<T>('GET', p),
+  post: <T>(p: string, body?: unknown) => request<T>('POST', p, body),
+  put: <T>(p: string, body?: unknown) => request<T>('PUT', p, body),
+  del: <T>(p: string) => request<T>('DELETE', p),
+}
+
+// --- 类型 ---
+// ModelInfo 是账号模型目录里的一个模型：上下文窗口（输入、输出 token 上限）上游没给时为 0。
+export interface ModelInfo {
+  id: string
+  name: string
+  max_input_tokens: number
+  max_output_tokens: number
+}
+export type AccountState = 'ok' | 'cooling' | 'paused' | 'pending'
+export interface Account {
+  id: number
+  // email 来自上游的额度查询，取不到时为空（界面改用 key_mask）。
+  email: string
+  name: string
+  // key_mask 是打码的 API Key，machine_id 是由 Key 派生的设备标识的前 12 位，region 是 Key 能用的区域。
+  key_mask: string
+  machine_id: string
+  region: string
+  status: string
+  disabled_reason?: string
+  // state 是账号此刻在号池里的状态：ok 正常（含预热中）、cooling 有模型在冷却、paused 暂停（代理问题）、pending 待处理
+  // （停用），和概览的号池状态一致，账号页按它筛选。
+  state: AccountState
+  // 单独设置的并发上限，0 表示按套餐档次的默认值（列表接口的 concurrency_defaults）。
+  max_concurrency: number
+  // 取视图时该账号进行中的生成请求数（实时并发占用）；要实时刷新用 /api/admin/live（见 lib/live）。
+  in_flight: number
+  // 新号预热的情况，只在预热开启且还没预热完时有；要实时刷新用 /api/admin/live。
+  warmup?: WarmupState
+  cooldowns: Cooldown[]
+  model_count: number
+  models: ModelInfo[]
+  // 模型目录上次刷新的 Unix 毫秒。
+  models_refreshed_at: number
+  // proxy 是绑定的代理，直连为 null；proxy_paused_until 是代理连不上后暂停调度的截止（Unix 毫秒），0 为没暂停。
+  proxy: AccountProxy | null
+  proxy_paused_until: number
+  // 订阅和 credit 额度，还没查过额度的账号为 null。
+  subscription: Subscription | null
+  synced_at: number
+  created_at: number
+  // group_id 是所在的分组（0 为未分组），名称从分组列表取；tags 是标签，按添加先后排，只用来筛选和备注。
+  group_id: number
+  tags: string[]
+}
+// AccountGroup 是账号分组：Key 选了可用分组时只用这些分组的账号。accounts、keys 是分到这个组的账号数、选了它的 Key 数。
+export interface AccountGroup {
+  id: number
+  name: string
+  accounts: number
+  keys: number
+  created_at: number
+  updated_at: number
+}
+// Tier 是账号的套餐档次（后端 pool.PlanTier）：按订阅名归档，free 是 KIRO FREE，ultra 是 Pro+、Power 等更高的档，认不出时为空。
+export type Tier = 'free' | 'pro' | 'ultra' | ''
+// Subscription 是 getUsageLimits 查到的订阅和 credit 额度：title 是订阅名（如 KIRO PRO），checked_at 是查询时间；
+// credits 上游没给全时为 null。
+export interface Subscription {
+  title: string
+  tier: Tier
+  checked_at: number
+  credits: Credits | null
+}
+// Credits 是 credit 额度：合计和订阅、试用、奖励各部分（没有试用、奖励时为 null），reset_at 是下次重置（Unix 毫秒，0 为不知道）。
+export interface Credits {
+  used: number
+  limit: number
+  plan: CreditPart
+  trial: CreditPart | null
+  bonus: CreditPart | null
+  reset_at: number
+}
+export interface CreditPart {
+  used: number
+  limit: number
+}
+// Cooldown 是账号某个模型生效中的冷却；until 为 Unix 毫秒，reason 是分类（rate_limit、quota_exhausted 等）。
+export interface Cooldown {
+  model: string
+  until: number
+  reason: string
+}
+// TierConcurrency 是按套餐档次的默认并发上限：账号没单独设置时按它的档次取，认不出档次的按 pro。
+export interface TierConcurrency {
+  free: number
+  pro: number
+  ultra: number
+}
+export interface AccountList {
+  accounts: Account[]
+  concurrency_defaults: TierConcurrency
+  // 避让阈值（百分比）：剩余 credit 低于它的账号选号时先避开。
+  low_quota: number
+  // 后台刷新额度的间隔（秒，0 为不刷新），用来提示额度可能已过期。
+  quota_refresh: number
+}
+// ImportResult 是导入一个 API Key 的结果：created 为 false 表示这个 Key 已经导入过、重新同步了；
+// reenabled 表示账号之前因 Key 无效被停用，这次查额度成功、重新启用了。
+export interface ImportResult {
+  account: Account
+  created: boolean
+  reenabled: boolean
+}
+// AccountStats 是账号详情的统计，按每次上游尝试算：各模型的尝试次数、成功次数、成功尝试的平均耗时，
+// 以及最近的失败尝试（usage_id 是所在的用量记录，可打开调用详情）。
+export interface ModelAttemptStat {
+  model: string
+  attempts: number
+  success: number
+  avg_ms: number
+}
+export interface AttemptError {
+  usage_id: number
+  created_at: number
+  model: string
+  status: number
+  result: string
+  error: string
+  cooldown_ms: number
+}
+export interface AccountStats {
+  models: ModelAttemptStat[]
+  recent_errors: AttemptError[]
+  // cost_nanos 是最终由这个账号完成的请求的费用合计（十亿分之一美元），一条都没算过时为 null。
+  cost_nanos: number | null
+}
+// ProbeResult 是一次账号检测的结果：kind 是失败分类，cooldown_ms、disabled 是这次检测引起的冷却和停用原因。
+export interface ProbeResult {
+  ok: boolean
+  model: string
+  status?: number
+  kind?: string
+  message?: string
+  reply?: string
+  latency_ms: number
+  cooldown_ms?: number
+  disabled?: string
+}
+// RecheckResult 是检测一个被停用账号的结果：unbanned 已恢复并启用，banned 仍被停用，failed 没检测成（message 是原因）。
+export interface RecheckResult {
+  id: number
+  email: string
+  result: 'unbanned' | 'banned' | 'failed'
+  model?: string
+  status?: number
+  kind?: string
+  message?: string
+}
+// TokenPeriod 是 Token 上限的周期，按服务器时区划分。
+export type TokenPeriod = 'day' | 'month' | 'total'
+// ApiKeySettings 是 Key 可修改的名称和限制：expires_at 为 0 表示永不过期，token_limit 为 0 表示不限，
+// allowed_models 为空表示不限制（支持 * 通配），group_ids 为空表示用全部账号。
+export interface ApiKeySettings {
+  name: string
+  expires_at: number
+  token_limit: number
+  token_period: TokenPeriod | ''
+  allowed_models: string[]
+  group_ids: number[]
+}
+// ApiKey 是管理端的 Key：period_used 是本周期已用 Token（设了上限时），period_reset_at 是下次重置时间
+// （每天、每月；总量为 0），recent 是近 30 天的请求数和 Token 数。
+export interface ApiKey extends ApiKeySettings {
+  id: number
+  prefix: string
+  status: string
+  created_at: number
+  last_used_at: number
+  expired: boolean
+  period_used: number
+  period_reset_at: number
+  recent: { requests: number; tokens: number; cost_nanos: number | null }
+}
+// KeyModelStat 是 Key 在某个请求模型上的用量（按最终请求）。
+export interface KeyModelStat {
+  model: string
+  requests: number
+  success: number
+  tokens: number
+  avg_ms: number
+  cost_nanos: number | null
+}
+// 统计里的 cost_nanos 是算过费用的记录的费用合计（十亿分之一美元），一条都没算过时为 null。
+export interface ModelStat {
+  model: string
+  requests: number
+  prompt_tokens: number
+  output_tokens: number
+  total_tokens: number
+  cost_nanos: number | null
+  credits: number
+}
+// UsageRecord 是一次请求的用量记录；null 表示没有这项数据（老记录，或非流式没有首字延迟）。
+export interface UsageRecord {
+  id: number
+  request_id: string
+  api_key_id: number
+  account_id: number
+  request_model: string
+  resolved_model: string
+  upstream_model: string
+  // protocol 是入站接口：anthropic（Anthropic Messages 接口）、openai（OpenAI Chat Completions 接口）、
+  // openai_responses（OpenAI Responses 接口）或 gemini（Gemini 原生接口）。
+  protocol: 'anthropic' | 'openai' | 'openai_responses' | 'gemini'
+  reasoning: string
+  prompt_tokens: number
+  output_tokens: number
+  cached_tokens: number | null
+  // cache_write_tokens 是写入缓存的输入（含在 prompt_tokens 里，和 cached_tokens 不重叠），null 表示没有这项数据。
+  cache_write_tokens: number | null
+  thoughts_tokens: number | null
+  total_tokens: number
+  status_code: number
+  stream: boolean
+  first_token_ms: number | null
+  latency_ms: number
+  created_at: number
+  client_ip: string
+  user_agent: string
+  // 老记录没有详情。
+  detail?: UsageDetail
+  // cost_nanos 是费用（十亿分之一美元）；null 表示没有算：没有 token，或还没有这个模型的价格。
+  cost_nanos: number | null
+  // credits 是上游计量的 credit 消耗，上游没报时为 null。
+  credits: number | null
+}
+// UsageTimings 是最终那次尝试的耗时明细（毫秒）：cooldown_wait_ms（整个请求累计等冷却）、acquire_ms、token_ms、upstream_ms、
+// max_gap_ms 是时长，其余是从收到请求起算的时间点。
+export interface UsageTimings {
+  cooldown_wait_ms?: number
+  acquire_ms?: number
+  token_ms?: number
+  header_ms?: number
+  first_event_ms?: number
+  first_text_ms?: number
+  upstream_ms?: number
+  max_gap_ms?: number // 流式两次收到上游数据的最长间隔（时长）
+}
+export interface UsageAttempt {
+  try: number
+  account_id: number
+  account: string
+  model: string
+  status?: number
+  result: string // success、上游错误分类，或 transport
+  error?: string
+  cooldown_ms?: number
+  duration_ms: number
+}
+export interface UsageDetail {
+  timings?: UsageTimings
+  slot?: { in_use: number; limit: number }
+  attempts?: UsageAttempt[]
+  // raw 是上游错误响应的原文（截到 4 KB）。
+  error?: { kind: string; reason?: string; message?: string; raw?: string }
+  // response_id 是上游的请求 ID（x-amzn-requestid）。
+  response_id?: string
+  cost?: UsageCost
+  affinity?: UsageAffinity
+  // request 是上游返回了错误的请求的结构摘要（不含文字）；request_body 是开了"保存失败请求的正文"时有没有存下：
+  // saved 已保存（可在详情里下载，可能已被清理），skipped 因限速没存。
+  request?: UsageRequestSummary
+  request_body?: 'saved' | 'skipped'
+  // web_search 是联网搜索：query 是搜索词（客户端最后一条用户消息，过长截断），requests 是成功的搜索次数（按官方价另算
+  // 搜索费），results 是回给客户端的结果条数；失败的请求没有后两项。
+  web_search?: { query: string; requests?: number; results?: number }
+  // stop_reason 是回给客户端的结束原因（end_turn、tool_use、max_tokens、refusal、model_context_window_exceeded），只在
+  // 上游完整返回时有；upstream_stop_reason 是 Kiro 给的原始值，没给时没有。
+  stop_reason?: string
+  upstream_stop_reason?: string
+  // system_tokens 是从输入里扣掉的 Kiro 系统提示（设置 → 价格的"扣除 Kiro 系统提示"）。
+  system_tokens?: number
+  // cache 是模拟的提示缓存（设置 → 价格的"模拟提示缓存"）：write_1h 是缓存写入里 1 小时档的部分；aligned 表示按 credit
+  // 对齐过，sim_read、sim_write 是对齐前的模拟值，capped 表示调到了极限仍没对齐，align_rate、credit_price 是对齐时用的
+  // 对齐倍率和 credit 单价。
+  cache?: {
+    simulated: boolean
+    write_1h?: number
+    aligned?: boolean
+    sim_read?: number
+    sim_write?: number
+    capped?: boolean
+    align_rate?: number
+    credit_price?: number
+  }
+}
+// UsageRequestSummary 是客户端请求的结构摘要：bytes 发给上游的请求体字节数，turns 消息条数、roles 按角色，
+// text_chars、system_chars 文字字符数，media 按媒体类型的 base64 内容（count、bytes）和按 URL、文件引用的内容（files），
+// tools 自定义工具个数、other_tools 服务端工具，generation 生成参数的关键字段。
+export interface UsageRequestSummary {
+  bytes: number
+  turns: number
+  roles?: Record<string, number>
+  text_chars: number
+  system_chars: number
+  media?: { mime_type: string; count: number; bytes?: number; files?: number }[]
+  function_calls?: number
+  function_responses?: number
+  tools?: number
+  other_tools?: string[]
+  generation?: Record<string, unknown>
+}
+// UsageAffinity 是会话粘性的结果：hit 沿用绑定的账号，diverted 原账号暂时接不了、临时借了别的账号（绑定不变），
+// switched 原账号恢复不了、换号并改绑（reason 是原账号这次不能接的原因，from_account 是原账号），new 新对话。source 是按什么认的对话（Claude Code 会话头、X-Session-Id、prompt_cache_key、
+// 首条消息），老记录没有。
+export interface UsageAffinity {
+  result: 'hit' | 'diverted' | 'switched' | 'new'
+  reason?: string
+  from_account_id?: number
+  from_account?: string
+  source?: 'claude_code' | 'claude_code_agent' | 'header' | 'prompt_cache_key' | 'first_message'
+}
+// UsageCost 是一条用量的费用和算法：nanos 是费用（十亿分之一美元）；input、cache_read、output 是用的单价
+// （百万分之一美元每百万 token），model、source 是价格对应的型号和来源；tier、promo 表示用了长提示分档价、限时价；
+// backfilled 表示记录时还没有价格，之后补算的。
+export interface UsageCost {
+  nanos: number
+  model: string
+  source: PriceSource
+  input: number
+  cache_read: number
+  // cache_write、cache_write_1h 是写入缓存（5 分钟、1 小时）的单价，老记录没有。
+  cache_write?: number
+  cache_write_1h?: number
+  output: number
+  tier?: boolean
+  promo?: boolean
+  backfilled?: boolean
+  // web_searches 是联网搜索次数，web_search 是搜索单价（百万分之一美元每千次）：搜索费是附加费用，已含在 nanos 里，
+  // 不参与按 credit 对齐。
+  web_searches?: number
+  web_search?: number
+}
+// UsageLog 是带账号邮箱和 API Key 名称的用量记录；账号或 Key 已删除时为空串。
+// UsageModel 是用量里出现过的一个请求模型（客户端填的名字）和它的请求数，用量页搜索的候选。
+export interface UsageModel {
+  model: string
+  requests: number
+}
+export interface UsageLog extends UsageRecord {
+  account_email: string
+  api_key_name: string
+  api_key_prefix: string
+  // source 是失败来源：上游返回错误、网关拦截或中止、连不上上游、客户端断开；成功和没有分类的老记录没有。
+  source?: FailureSource
+}
+export type FailureSource = 'upstream' | 'gateway' | 'network' | 'client'
+// HourlyUsage 是一个小时的用量；start 是这一小时的起点（Unix 毫秒），errors 是非 2xx 请求数。
+// cached_tokens 含在 prompt_tokens 里，thoughts_tokens 不含在 output_tokens 里；first_token_*、latency_p50 是
+// 这一小时成功请求的耗时分位数（毫秒，首字只有流式有），没有样本时没有。
+export interface HourlyUsage {
+  start: number
+  requests: number
+  errors: number
+  prompt_tokens: number
+  output_tokens: number
+  cached_tokens: number
+  thoughts_tokens: number
+  total_tokens: number
+  cost_nanos: number // 算过费用的请求的费用合计
+  first_token_p50?: number
+  first_token_p95?: number
+  latency_p50?: number
+}
+// UsageSummary 是一段时间的用量合计：successes 是 2xx 的请求数，cached_tokens 含在 prompt_tokens 里，
+// unpriced 是有 Token 却没算出费用的请求数（费用因此偏低），credits 是上游计量的 credit 消耗合计。
+export interface UsageSummary {
+  requests: number
+  successes: number
+  prompt_tokens: number
+  output_tokens: number
+  cached_tokens: number
+  total_tokens: number
+  cost_nanos: number
+  unpriced: number
+  credits: number
+}
+// HealthBucket 是请求健康的一格（15 分钟）：可用率 = success /（success + upstream + local），caller 是调用方
+// 自己造成的失败（请求本身有错、客户端断开、被 Key 或过滤规则拦下等），不算进可用率。
+export interface HealthBucket {
+  start: number
+  success: number
+  upstream: number
+  local: number
+  caller: number
+}
+// AccountUsage 是一个账号今日的用量；name 是名称（没有时是邮箱），账号已删除时 name、email 为空；plan 是订阅名
+// （如 KIRO PRO，还没查过额度为空），tier 是套餐档次，credits 是上游计量的 credit 消耗合计。
+export interface AccountUsage {
+  account_id: number
+  name: string
+  email: string
+  plan: string
+  tier?: Tier
+  requests: number
+  errors: number
+  total_tokens: number
+  credits: number
+  last_at: number
+  in_flight: number
+}
+// PoolStatus 是号池里各状态的账号数（互斥）：cooling 有模型在冷却（其它模型照常可用），paused 是代理连不上、
+// 代理停用或只用绑定代理的账号时没绑代理；banned、token_invalid 是停用里因条款封禁、令牌失效被自动停用的。
+// slots 是能接请求的账号（可用、冷却、预热）的并发上限之和。
+export interface PoolStatus {
+  total: number
+  available: number
+  cooling: number
+  warming: number
+  paused: number
+  disabled: number
+  banned: number
+  token_invalid: number
+  unsynced: number
+  slots: number
+  in_flight: number
+  concurrency_defaults: TierConcurrency // 账号没有单独设置时按套餐档次的并发上限
+}
+// Overview 是概览：today 从请求里的 since（管理端传本地今天零点）起到现在，yesterday 是昨天同一时段（算较昨日），
+// totals 是全部用量（含已按保留期清理掉的，since 是统计起点）；hourly 是从起点起的 24 个小时，health 是 96 格。
+export interface Overview {
+  today: UsageSummary
+  yesterday: UsageSummary
+  totals: UsageSummary & { since: number }
+  hourly: HourlyUsage[]
+  health: HealthBucket[]
+  usage_by_model: ModelStat[]
+  by_account: AccountUsage[]
+  pool: PoolStatus
+}
+// Live 是 /api/admin/live 的实时并发：in_flight 是账号 ID（字符串键）→ 进行中请求数，total 是总数，
+// warmup 是还在新号预热的账号（账号 ID → 预热情况，预热关闭时为空），pool_pause 是生效中的封禁后全池暂停（没有时为 null），
+// now 是服务器时间（Unix 毫秒）。
+export interface Live {
+  in_flight: Record<string, number>
+  total: number
+  warmup?: Record<string, WarmupState>
+  pool_pause?: PoolPause | null
+  now: number
+}
+// PoolPause 是封禁后的全池暂停：有账号因条款封禁被停用后整个号池暂停到 until，期间请求返回 503。
+// account 是触发暂停的账号（名称，没有名称时是邮箱）。
+export interface PoolPause {
+  since: number
+  until: number
+  account_id: number
+  account: string
+}
+// WarmupState 是还在新号预热的账号此刻的情况。进度按号龄和成功数各算一份取较大者，任一达标即预热完成。
+export interface WarmupState {
+  progress: number // 0～1
+  successes: number // 已攒的成功数（重启清零）
+  success_target: number // 0 表示不按成功数
+  age_minutes: number
+  age_target: number // 分钟，0 表示不按号龄
+  limit: number // 预热后的并发上限
+  normal: number // 正常并发上限
+  interval_ms: number // 同一账号两次请求的最小间隔
+}
+// Scheduling 是调度与容错设置，时长都以秒为单位；quota_refresh 为 0 表示关闭后台刷新，low_quota 是百分比，stream_idle（流式空闲超时）为 0 表示不断开。
+export interface Scheduling {
+  // 按套餐档次的默认并发上限；concurrency 是升级前统一的上限，服务端按 Pro 档写，留给撤销升级后的旧版本。
+  concurrency_free: number
+  concurrency_pro: number
+  concurrency_ultra: number
+  concurrency: number
+  slot_wait: number
+  max_attempts: number
+  cooldown_wait: number
+  rate_limit_base: number
+  rate_limit_max: number
+  server_error_cooldown: number
+  quota_refresh: number
+  low_quota: number
+  stream_idle: number
+  require_proxy: boolean
+  // strategy 是选号方式：round_robin 轮询、smart 智能、reset_first 重置优先。
+  strategy: Strategy
+  // sticky_mode 是会话粘性的方式：off 关闭、preferred 优先、strict 严格；sticky 是旧的开关（不是关闭时为 true），
+  // 服务端照它写，撤销升级后的旧版本照样能读。sticky_ttl 是对话闲置多久后不再粘（秒）。
+  sticky: boolean
+  sticky_mode: StickyMode
+  sticky_ttl: number
+  // tos_pause 是封禁保护：账号被上游停用后整个号池暂停 tos_pause_hours 小时（1～72）。
+  tos_pause: boolean
+  tos_pause_hours: number
+}
+export type StickyMode = 'off' | 'preferred' | 'strict'
+export type Strategy = 'round_robin' | 'smart' | 'reset_first'
+export interface SchedulingResponse {
+  settings: Scheduling
+  defaults: Scheduling
+}
+// Warmup 是新号预热与请求节奏设置：间隔用毫秒、号龄用分钟。
+export interface Warmup {
+  enabled: boolean
+  initial_concurrency: number
+  successes: number
+  age_minutes: number
+  initial_interval_ms: number
+  min_interval_ms: number
+}
+export interface WarmupResponse {
+  settings: Warmup
+}
+// Metering 是用量口径：deduct_system_prompt 扣除 Kiro 系统提示，downstream_rate 是下游计费倍率（0 表示不设）。
+export interface Metering {
+  deduct_system_prompt: boolean
+  // simulate_cache 是按官方规则模拟提示缓存，报缓存读写。
+  simulate_cache: boolean
+  downstream_rate: number
+  // credit_price 是每个 credit 折合多少美元（0 表示不折合）。
+  credit_price: number
+  // align_to_credit 是按 credit 调整缓存读写的分配，让下游计费等于 credit 折算（要先设下游倍率和 credit 单价）。
+  align_to_credit: boolean
+  // align_rate 是对齐倍率：下游实际按官方价的多少倍收费（0 表示没设），和给管理员看的 downstream_rate 分开。
+  align_rate: number
+}
+// SystemOverhead 是一个模型测出的 Kiro 系统提示（token），measured_at 是测量时间。
+export interface SystemOverhead {
+  model: string
+  tokens: number
+  measured_at: number
+}
+export interface MeteringView {
+  settings: Metering
+  overheads: SystemOverhead[]
+}
+// --- 价格 ---
+
+export type PriceSource = 'official' | 'manual'
+// PriceRates 是一组单价，百万分之一美元每百万 token；cache_read 缺省时缓存命中按输入价算。
+export interface PriceRates {
+  input: number
+  output: number
+  cache_read?: number
+  // cache_write、cache_write_1h 是写入缓存（5 分钟、1 小时）的单价；缺省时按输入价的 1.25 倍、2 倍算。
+  cache_write?: number
+  cache_write_1h?: number
+}
+// Price 是一个模型的价格：tier 是提示超过 threshold 个 token 时的价格，promo 是 end（Unix 毫秒）之前的限时价。
+export interface Price extends PriceRates {
+  tier?: PriceRates & { threshold: number }
+  promo?: PriceRates & { end: number }
+}
+export interface PriceEntry {
+  model: string
+  source: PriceSource
+  vendor?: string
+  name?: string
+  price: Price
+  updated_at: number
+}
+// PriceRow 是价格页的一行：号池里的一个模型家族（ids 是各档位的模型 ID），或只剩手动价的模型。
+export interface PriceRow {
+  model: string
+  ids: string[]
+  price: PriceEntry | null
+  official: PriceEntry | null
+}
+export interface PriceSourceStatus {
+  vendor: string
+  url: string
+  ok: boolean
+  error?: string
+  prices: number
+  skipped?: { model: string; reason: string }[]
+  success_at: number
+}
+export interface PricesView {
+  status: { attempt_at: number; sources?: PriceSourceStatus[] | null }
+  auto_sync: boolean
+  models: PriceRow[]
+}
+
+// --- 代理 ---
+
+export type ProxyScheme = 'http' | 'https' | 'socks5' | 'socks5h'
+// AccountProxy 是账号绑定的代理（不含地址和密码）。
+export interface AccountProxy {
+  id: number
+  name: string
+  egress_ip: string
+  egress_country: string
+  check_error?: string
+  // status 为 disabled 时这个账号暂停调度。
+  status: 'enabled' | 'disabled'
+}
+// Proxy 是管理端看到的代理，不含密码。egress_* 是最近一次测试拿到的出口（国家为两位代码，地区、城市、运营商
+// 来自 ipinfo，退回 Cloudflare 时为空）；connect_ms 是服务器和代理建立 TCP 连接的耗时（到代理），
+// latency_ms 是经代理连上 Kiro 后复用连接的往返（到 Kiro，不含建连和握手），0 表示没测出来；
+// check_error 是最近一次测试的失败原因；prev_egress_ip、egress_changed_at 是出口变化前的 IP 和变化时间。
+// 停用（status 为 disabled）的代理不参与自动分配，绑定它的账号暂停调度。
+export interface Proxy {
+  id: number
+  name: string
+  scheme: ProxyScheme
+  host: string
+  username?: string
+  status: 'enabled' | 'disabled'
+  egress_ip: string
+  egress_country: string
+  egress_region: string
+  egress_city: string
+  egress_org: string
+  connect_ms: number
+  latency_ms: number
+  prev_egress_ip?: string
+  egress_changed_at: number
+  checked_at: number
+  check_error?: string
+  accounts: { id: number; email: string }[]
+  created_at: number
+}
+export interface ProxyAddResult {
+  line: string
+  status: 'added' | 'duplicate' | 'invalid'
+  message?: string
+  id?: number
+}
+// ProxyChoice 是添加账号、批量分配时选的代理：auto 自动分配空闲代理，none 直连，proxy 用 proxy_id。
+export interface ProxyChoice {
+  mode: 'auto' | 'none' | 'proxy'
+  proxy_id?: number
+}
+
+// --- 数据 ---
+
+// RetentionView 是用量记录的保留设置和现状：records 条数、oldest_at 最早一条（Unix 毫秒，没有记录为 0）、
+// expired 超过保留期待清理的条数、db_bytes 数据库文件（含 WAL）大小、last 最近一次清理、running 正在清理。
+export interface RetentionSettings {
+  enabled: boolean
+  days: number
+}
+export interface PurgeResult {
+  at: number
+  days: number
+  deleted: number
+  duration_ms: number
+  manual: boolean
+  error?: string
+}
+// RequestCaptureView 是"保存失败请求的正文"：开关、已存的条数和占用（压缩后），以及条数、占用、每分钟的上限。
+export interface RequestCaptureView {
+  settings: { enabled: boolean }
+  count: number
+  bytes: number
+  max_count: number
+  max_bytes: number
+  per_minute: number
+}
+export interface RetentionView {
+  settings: RetentionSettings
+  records: number
+  oldest_at: number
+  expired: number
+  db_bytes: number
+  last: PurgeResult | null
+  running: boolean
+}
+
+// 告警通知（设置 → 通知）。
+export type NotifyChannelType = 'webhook' | 'dingtalk' | 'feishu' | 'wecom' | 'telegram'
+// NotifyEvent 是可通知的事件，也是 NotifySettings.events 的键。
+export type NotifyEvent =
+  | 'account_banned'
+  | 'token_invalid'
+  | 'no_account'
+  | 'pool_pause'
+  | 'proxy_failed'
+  | 'new_version'
+  | 'disk_low'
+  | 'quota_account'
+  | 'quota_pool'
+// NotifySettings 是通知设置：各事件开关、实例名称（写进每条通知，区分多套部署）、显示时间用的时区（保存时取浏览器时区）。
+export interface NotifySettings {
+  events: Partial<Record<NotifyEvent, boolean>>
+  instance: string
+  timezone: string
+  // quota_levels 是额度告警线：credit 用掉的百分比（1～100，从小到大，最多 5 个）。
+  quota_levels: number[]
+}
+export interface NotifySettingsResponse {
+  settings: NotifySettings
+  defaults?: NotifySettings
+}
+// NotifyChannel 是通知渠道。Webhook 地址、密钥、Bot Token 不回显：hint 是目标说明（主机名和地址末 4 位，或 Chat ID），
+// has_secret 表示设了加签/签名密钥；last_error 为空且 last_sent_at 不为 0 表示最近一次发送成功。
+export interface NotifyChannel {
+  id: number
+  name: string
+  type: NotifyChannelType
+  enabled: boolean
+  hint: string
+  has_secret: boolean
+  chat_id?: string
+  last_sent_at: number
+  last_error: string
+  created_at: number
+}
+
+// 运维页（/api/admin/ops/*）。体检结论：正常、提示（不影响服务）、警告、错误；名称和"去处理"的链接按 id 由前端给（见 lib/ops.ts）。
+export type OpsCheckLevel = 'ok' | 'info' | 'warn' | 'error'
+export interface OpsCheck {
+  id: string
+  level: OpsCheckLevel
+  detail: string
+}
+export interface OpsChecksView {
+  checks: OpsCheck[]
+}
+// 进程、主机、cgroup 限额、磁盘的指标。读不到的为 null（页面显示"不可用"），非 Linux 没有 host 和 limits。
+export interface OpsProcess {
+  cpu_percent: number | null
+  rss: number | null
+  go_bytes: number
+  heap_bytes: number
+  goroutines: number
+  gc_cycles: number
+  fds: number | null
+  fd_limit: number | null
+  cores: number
+}
+export interface OpsHost {
+  cpus: number
+  cpu_percent: number | null
+  load: [number, number, number]
+  mem_total: number
+  mem_available: number
+  swap_total: number
+  swap_free: number
+}
+export interface OpsLimits {
+  mem_limit: number | null
+  mem_used: number | null
+  cpu_limit: number | null
+}
+export interface OpsDisk {
+  path: string
+  total: number
+  avail: number
+}
+export interface OpsMetrics {
+  at: number
+  process: OpsProcess
+  host?: OpsHost
+  limits?: OpsLimits
+  disk?: OpsDisk
+}
+// OpsPoint 是趋势图的一个点：进程 CPU、主机 CPU（百分比，第一次采样或读不到时为 null）和进程内存（字节）。
+export interface OpsPoint {
+  at: number
+  cpu: number | null
+  host_cpu: number | null
+  mem: number
+}
+export interface OpsService {
+  version: string
+  base_version?: string
+  deployment: 'docker' | 'systemd' | 'binary'
+  started_at: number
+  go_version: string
+  os: string
+  arch: string
+  pid: number
+  data_dir: string
+  addrs: string[]
+  gomaxprocs: number
+}
+// OpsStorage 是状态页"存储"卡片的数据：数据库文件（含预写日志）、用量记录条数和保留设置、升级前备份的合计（没有为 0）、
+// 加密密钥是不是数据目录里的 kiro2api.key（否则来自环境变量）。磁盘容量在 metrics.disk。
+export interface OpsStorage {
+  db_bytes: number
+  usage_records: number
+  retention: RetentionSettings
+  backup_bytes: number
+  key_file: boolean
+}
+export interface OpsStatus {
+  checks: OpsCheck[]
+  service: OpsService
+  storage: OpsStorage
+  metrics: OpsMetrics
+  history: OpsPoint[]
+  sample_interval_ms: number
+}
+
+// OpsTask 是一个后台任务的运行情况（启动以来，只在内存里）。时间是 Unix 毫秒，没有时为 0。
+export interface OpsTask {
+  name: string
+  interval_ms: number
+  disabled?: string
+  running: boolean
+  last_at: number
+  last_duration_ms: number
+  last_error?: string
+  last_note?: string
+  last_ok_at: number
+  next_at: number
+  runs: number
+  failures: number
+  streak: number
+  can_run: boolean
+}
+export interface OpsTasksView {
+  tasks: OpsTask[]
+}

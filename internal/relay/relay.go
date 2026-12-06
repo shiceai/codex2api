@@ -1,0 +1,1055 @@
+// Package relay 是与入站协议无关的执行层：选号、构造上游请求、按上游错误换号重试、冷却或停用账号、写用量记录。
+//
+// 入站协议（目前只有 Anthropic Messages）负责解析和回写 HTTP，把请求整理成 kiro.MessagesRequest 后交给它；
+// 失败时拿到类型化的 *Error，据此决定返回码和 Retry-After。
+package relay
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/shiceai/kiro2api/internal/kiro"
+	"github.com/shiceai/kiro2api/internal/logx"
+	"github.com/shiceai/kiro2api/internal/pool"
+	"github.com/shiceai/kiro2api/internal/pricing"
+	"github.com/shiceai/kiro2api/internal/promptcache"
+	"github.com/shiceai/kiro2api/internal/store"
+)
+
+const (
+	// 没有账号的目录里有请求的模型时刷新模型目录，最多每 catalogRefreshInterval 一次。发起请求的客户端在等它，
+	// 所以各账号并发拉取（最多 catalogRefreshParallel 个同时），整体最多 catalogRefreshTimeout。
+	catalogRefreshInterval = 5 * time.Minute
+	catalogRefreshTimeout  = 20 * time.Second
+	catalogRefreshParallel = 4
+	// 上游说声明的 Kiro 版本太旧时取官方最新版本号，最多每 versionRefreshInterval 一次。
+	versionRefreshInterval = 10 * time.Minute
+	versionRefreshTimeout  = 15 * time.Second
+	errorBodyLimit         = 1 << 20
+)
+
+// ErrNoAccount 表示当前没有可用账号。
+var ErrNoAccount = pool.ErrNoAccount
+
+// ErrModelNotFound 表示没有账号的目录里有请求的模型。
+var ErrModelNotFound = pool.ErrModelNotFound
+
+// Relay 持有号池和上游客户端。
+type Relay struct {
+	client *kiro.Client
+	pool   *pool.Pool
+	store  *store.Store
+	enc    store.Encryptor
+	usage  *usageWriter
+	// capture 是失败请求正文的后台保存（默认关，见 capture.go）。
+	capture *capturer
+	quota   *quotaRefresher // 后台额度刷新，StartQuotaRefresh 后非空
+	// onUsage 在每条用量记录排队落库前调用（API Key 的 Token 上限计数用），SetUsageHook 在开始服务前设置。
+	onUsage func(*store.UsageRecord)
+	// prices 按模型价格算用量的费用，SetPricing 在开始服务前设置；为 nil 时不算。
+	prices *pricing.Service
+
+	affinity *affinityStore // 会话粘性：对话上次用的账号
+	// overheads 是各模型测出的 Kiro 系统提示和扣除开关（见 overhead.go）。
+	overheads *overheadTable
+	// promptCache 是提示缓存模拟的缓存表，cacheOn 是开关（见 promptcache.go）。
+	promptCache *promptcache.Cache
+	cacheOn     atomic.Bool
+	// thinking 是回给客户端时省掉的思考文字，showThinking 是"始终返回思考摘要"（见 thinking.go）。
+	thinking     *thinkingCache
+	showThinking atomic.Bool
+	// alignment 是按 credit 对齐的设置（见 creditalign.go），nil 表示不对齐。
+	alignment atomic.Pointer[creditAlignment]
+
+	// onEvent 是值得告警的事件回调（见 events.go），SetEventHandler 在开始服务前设置；为 nil 时不通知。
+	onEvent func(Event)
+	// pause 是封禁后的全池暂停（见 poolpause.go），pauseMu 串行化开始、延长和结束，pauseTimer 到时结束它。
+	pause      atomic.Pointer[PoolPause]
+	pauseMu    sync.Mutex
+	pauseTimer *time.Timer
+
+	// cfg 是运行时配置快照（见 config.go），cfgMu 串行化修改。
+	cfgMu sync.Mutex
+	cfg   atomic.Pointer[runtimeConfig]
+
+	// catalogMu 串行化目录刷新，lastCatalogRefresh 用于限频。
+	catalogMu          sync.Mutex
+	lastCatalogRefresh time.Time
+	// versionMu 串行化版本号刷新，lastVersionRefresh 用于限频。
+	versionMu          sync.Mutex
+	lastVersionRefresh time.Time
+}
+
+// SetUsageHook 设置每条用量记录排队落库前的回调，只能在开始服务前调用一次。回调在请求路径上同步执行，要快。
+func (r *Relay) SetUsageHook(fn func(*store.UsageRecord)) {
+	r.onUsage = fn
+}
+
+// SetPricing 设置算用量费用的价格服务，只能在开始服务前调用一次。
+func (r *Relay) SetPricing(p *pricing.Service) {
+	r.prices = p
+}
+
+// New 构造执行层并启动用量写协程，设置为 DefaultPolicy。号池为空，使用前需调用 Reload 和 LoadCooldowns；
+// 用完调用 Close。
+func New(client *kiro.Client, st *store.Store, enc store.Encryptor) *Relay {
+	r := &Relay{client: client, pool: pool.New(st, enc), store: st, enc: enc, usage: newUsageWriter(st),
+		capture: newCapturer(st), affinity: newAffinityStore(affinityLimit), overheads: newOverheadTable(), promptCache: promptcache.New(0),
+		thinking: newThinkingCache(thinkingMaxBytes)}
+	r.cfg.Store(&runtimeConfig{})
+	r.SetPolicy(DefaultPolicy())
+	return r
+}
+
+// Client 返回上游客户端（管理端导入、同步账号用）。
+func (r *Relay) Client() *kiro.Client {
+	return r.client
+}
+
+// Accounts 返回号池里的启用账号（内存快照，含加载时算好的 credit 额度）。
+func (r *Relay) Accounts() []*pool.Account {
+	return r.pool.Accounts()
+}
+
+// Reload 从库重新加载号池。启动时和账号变更落库后调用。
+func (r *Relay) Reload(ctx context.Context) error {
+	return r.pool.Reload(ctx)
+}
+
+// LoadCooldowns 从库读回未过期的冷却。启动时调用一次。
+func (r *Relay) LoadCooldowns(ctx context.Context) error {
+	return r.pool.LoadCooldowns(ctx)
+}
+
+// Cooldowns 返回生效中的冷却，按账号分组。
+func (r *Relay) Cooldowns() map[int64][]pool.CooldownInfo {
+	return r.pool.Cooldowns()
+}
+
+// Close 停止后台额度刷新、接收用量记录和失败请求正文，等排队的写完；ctx 到期则不再等待。应在 HTTP 服务停止后调用。
+func (r *Relay) Close(ctx context.Context) error {
+	r.stopQuotaRefresh(ctx)
+	r.stopPauseTimer()
+	err := r.usage.Close(ctx)
+	if cerr := r.capture.close(ctx); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// Paused 返回因代理连不上暂停调度的账号和截止时间。
+func (r *Relay) Paused() map[int64]time.Time {
+	return r.pool.Paused()
+}
+
+// InFlight 返回各账号当前进行中的生成请求数（账号 ID → 并发占用，为 0 的不在表里）。
+func (r *Relay) InFlight() map[int64]int {
+	return r.pool.InFlightAll()
+}
+
+// WarmupStatus 返回还在新号预热的账号（账号 ID → 预热情况）；预热关闭时为 nil。
+func (r *Relay) WarmupStatus() map[int64]pool.WarmupState {
+	return r.pool.WarmupStatus(time.Now())
+}
+
+// Models 返回 scope 里启用账号模型目录的并集（scope 为空时是整个号池）。
+func (r *Relay) Models(scope pool.Scope) []kiro.ModelInfo {
+	return r.pool.Models(scope)
+}
+
+// KnownModel 报告号池目录里有没有这个模型（按 kiro.NormalizeModel 规范化后比较），只查内存、不刷新目录。
+// 模型别名解析用它判断客户端的模型名要不要映射。
+func (r *Relay) KnownModel(requested string) bool {
+	return r.HasModel(nil, requested)
+}
+
+// HasModel 报告 scope 里的账号目录有没有这个模型（按 kiro.NormalizeModel 规范化后比较），只查内存、不刷新目录。
+// 下游模型列表列别名时用它判断目标在不在，列一次模型不会因为某个目标不存在去请求上游。
+func (r *Relay) HasModel(scope pool.Scope, requested string) bool {
+	id, err := kiro.NormalizeModel(requested)
+	if err != nil {
+		return false
+	}
+	_, ok := r.pool.Lookup(scope, id)
+	return ok
+}
+
+// LookupModel 在 scope 里的账号目录中找请求的模型（先规范化），返回模型信息。找不到时先刷新模型目录（限频）再试一次。
+func (r *Relay) LookupModel(ctx context.Context, scope pool.Scope, requested string) (kiro.ModelInfo, bool) {
+	id, err := kiro.NormalizeModel(requested)
+	if err != nil {
+		return kiro.ModelInfo{}, false
+	}
+	if m, ok := r.pool.Lookup(scope, id); ok {
+		return m, true
+	}
+	if r.refreshCatalogs(ctx, id, "没有账号支持该模型") {
+		return r.pool.Lookup(scope, id)
+	}
+	return kiro.ModelInfo{}, false
+}
+
+// acquire 在 scope 里选号并占用并发名额，并发都满时最多等 wait。没有账号的目录里有这个模型时先刷新模型目录（限频）
+// 再选一次。refreshed 记录本次请求是否已经尝试过刷新，避免换号重试时重复刷新。tried 是本次请求已经试过的账号，
+// prefer 是会话粘性优先的账号（0 表示没有），waitPrefer 为 true（严格粘性）时它只是并发已满就先等它的名额。
+func (r *Relay) acquire(ctx context.Context, scope pool.Scope, model string, tried map[int64]bool, prefer int64, waitPrefer bool, refreshed *bool, wait time.Duration) (*pool.Lease, error) {
+	lease, err := r.pool.Acquire(ctx, scope, model, tried, prefer, waitPrefer, wait)
+	if errors.Is(err, ErrModelNotFound) && !*refreshed {
+		*refreshed = true
+		if r.refreshCatalogs(ctx, model, "没有账号支持该模型") {
+			lease, err = r.pool.Acquire(ctx, scope, model, tried, prefer, waitPrefer, wait)
+		}
+	}
+	return lease, err
+}
+
+// refreshCatalogs 重新拉取各账号的模型目录，落库并刷新号池，返回目录是否可能有变化。
+// 最多每 catalogRefreshInterval 刷新一次；并发请求共用一次刷新：等锁期间别人刚刷新完的，直接用新目录。
+// 不随请求取消，避免刷新到一半被打断。
+func (r *Relay) refreshCatalogs(ctx context.Context, requested, reason string) bool {
+	waitStart := time.Now()
+	r.catalogMu.Lock()
+	defer r.catalogMu.Unlock()
+	if r.lastCatalogRefresh.After(waitStart) {
+		return true
+	}
+	if time.Since(r.lastCatalogRefresh) < catalogRefreshInterval {
+		return false
+	}
+	defer func() { r.lastCatalogRefresh = time.Now() }()
+
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), catalogRefreshTimeout)
+	defer cancel()
+	accounts := r.pool.Accounts()
+	slog.InfoContext(ctx, "刷新模型目录", "reason", reason, "model", requested, "accounts", len(accounts))
+	var updated atomic.Int32
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, catalogRefreshParallel)
+	for _, a := range accounts {
+		slots <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			if r.refreshAccountCatalog(ctx, a) {
+				updated.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if updated.Load() == 0 {
+		return false
+	}
+	if err := r.pool.Reload(ctx); err != nil {
+		slog.ErrorContext(ctx, "刷新号池失败", "err", err)
+		return false
+	}
+	r.pool.ReconcileCooldowns(ctx)
+	return true
+}
+
+// refreshAccountCatalog 拉取一个账号的模型目录并落库，返回是否写入了新目录。失败只记日志。
+func (r *Relay) refreshAccountCatalog(ctx context.Context, a *pool.Account) bool {
+	models, err := r.client.ListModels(ctx, a.ProxyURL, a.Credential())
+	if err != nil {
+		slog.WarnContext(ctx, "刷新模型目录失败", "account_id", a.ID, "err", err)
+		return false
+	}
+	if len(models) == 0 {
+		return false // 空目录会让账号变成"放行任何模型"，不覆盖
+	}
+	if err := r.store.UpdateAccountModels(ctx, a.ID, kiro.MarshalModels(models)); err != nil {
+		slog.ErrorContext(ctx, "保存模型目录失败", "account_id", a.ID, "err", err)
+		return false
+	}
+	return true
+}
+
+// RefreshVersion 取官方最新的 Kiro IDE 版本号，用于控制面请求头里声明的版本（数据面的 CLI 版本固定），返回新版本号。
+func (r *Relay) RefreshVersion(ctx context.Context) (string, error) {
+	r.versionMu.Lock()
+	defer r.versionMu.Unlock()
+	return r.refreshVersionLocked(ctx)
+}
+
+func (r *Relay) refreshVersionLocked(ctx context.Context) (string, error) {
+	r.lastVersionRefresh = time.Now()
+	ctx, cancel := context.WithTimeout(ctx, versionRefreshTimeout)
+	defer cancel()
+	v, err := r.client.FetchLatestVersion(ctx, "")
+	if err != nil {
+		return "", err
+	}
+	if old := r.client.Version(); old != v {
+		r.client.SetVersion(v)
+		slog.InfoContext(ctx, "Kiro 版本号已更新", "version", v, "previous", old)
+	}
+	return v, nil
+}
+
+// refreshVersionAfterReject 在上游说声明的版本太旧后刷新版本号（限频），不随请求取消。
+func (r *Relay) refreshVersionAfterReject(ctx context.Context) {
+	r.versionMu.Lock()
+	defer r.versionMu.Unlock()
+	if time.Since(r.lastVersionRefresh) < versionRefreshInterval {
+		return
+	}
+	if _, err := r.refreshVersionLocked(context.WithoutCancel(ctx)); err != nil {
+		slog.WarnContext(ctx, "上游说 Kiro 版本太旧，取最新版本号失败", "err", err)
+	}
+}
+
+// Request 是一次生成请求。
+type Request struct {
+	// Messages 是客户端的 Anthropic Messages 请求，Messages.Model 是要用的模型名（已经过模型别名解析）。
+	Messages *kiro.MessagesRequest
+	// RequestModel 是客户端请求的原始模型名，记进用量、回给客户端；为空时同 Messages.Model。
+	RequestModel string
+	// Protocol 是入站接口（store.ProtocolAnthropic），记进用量。
+	Protocol string
+	Stream   bool
+	APIKeyID int64
+	// Groups 是 API Key 限定的账号分组：只在这些分组的账号里选号，空表示不限（见 pool.Scope）。
+	Groups []int64
+	// ClientIP、UserAgent 是调用方的 IP 和 User-Agent，记进用量。
+	ClientIP  string
+	UserAgent string
+	// Session 是客户端给的会话标识（会话头等），会话粘性按它认对话；为空时按发给上游的会话 ID 认。
+	// SessionSource 是它的来源（store.SessionClaudeCode 等），记进用量详情。
+	Session       string
+	SessionSource string
+
+	// built 是转换好的上游请求（Generate 里生成，换号重试时复用）。
+	built *kiro.Request
+	// align 是按 credit 对齐的结果（见 creditalign.go），不对齐时为 nil。
+	align *alignState
+}
+
+// model 返回请求的模型名（别名解析后）。
+func (req Request) model() string {
+	if req.built != nil {
+		return req.built.Model
+	}
+	if req.Messages != nil {
+		return req.Messages.Model
+	}
+	return ""
+}
+
+// requestModel 返回记进用量的请求模型：客户端原始的模型名。
+func (req Request) requestModel() string {
+	if req.RequestModel != "" {
+		return req.RequestModel
+	}
+	if req.Messages != nil {
+		return req.Messages.Model
+	}
+	return ""
+}
+
+// Response 是一次成功（2xx）的生成调用，Body 是 Anthropic Messages 形态（非流式为完整 JSON，流式为 SSE）。
+// 调用方读完 Body 后必须调用 Close：归还账号的并发名额，写入用量记录。
+type Response struct {
+	Status int
+	Body   io.Reader
+
+	relay     *Relay
+	cfg       *runtimeConfig // 这次请求用的配置快照
+	req       Request
+	requestID string
+	trace     *trace
+	call      *call
+	closed    bool
+	// clientDone 是客户端请求的 ctx.Done()：流式没读完就关闭时据此区分客户端断开和上游断开。
+	clientDone <-chan struct{}
+}
+
+// Close 关闭上游响应、归还并发名额并写入用量记录，重复调用无副作用。
+func (resp *Response) Close() error {
+	if resp.closed {
+		return nil
+	}
+	resp.closed = true
+	err := resp.call.up.Body.Close()
+	resp.call.lease.Release()
+	resp.relay.recordUsage(resp)
+	return err
+}
+
+// clientGone 报告客户端是否已经断开（请求的 ctx 已取消）。
+func (resp *Response) clientGone() bool {
+	select {
+	case <-resp.clientDone:
+		return true
+	default:
+		return false
+	}
+}
+
+// build 把客户端请求转成上游请求；请求本身有问题时记一条用量并返回 400。
+func (r *Relay) build(ctx context.Context, req *Request, start time.Time) *Error {
+	if req.Messages == nil {
+		return &Error{Status: http.StatusBadRequest, Code: "INVALID_ARGUMENT", Message: "missing request"}
+	}
+	r.restoreThinking(ctx, req)
+	built, err := kiro.BuildRequest(req.Messages)
+	if err != nil {
+		msg := err.Error()
+		var ie *kiro.InvalidRequestError
+		if !errors.As(err, &ie) {
+			msg = "invalid request"
+		}
+		r.RecordRejected(ctx, *req, start, http.StatusBadRequest, KindInvalidRequest, msg)
+		return &Error{Status: http.StatusBadRequest, Code: "INVALID_ARGUMENT", Message: msg, Err: err}
+	}
+	built.SetClientModel(req.requestModel())
+	if len(built.Dropped) > 0 {
+		slog.DebugContext(ctx, "去掉上游不支持的内容", "dropped", built.Dropped)
+	}
+	req.built = built
+	r.setThinkingDisplay(req)
+	return nil
+}
+
+// inlineRemoteImages 按设置把请求里的图片地址下载后内联（原地改 req.Messages），失败记一条用量并返回 400；没开时不动。
+func (r *Relay) inlineRemoteImages(ctx context.Context, cfg *runtimeConfig, req Request, start time.Time) *Error {
+	if !cfg.remoteImages || req.Messages == nil {
+		return nil
+	}
+	n, err := kiro.InlineRemoteImages(ctx, req.Messages)
+	if err != nil {
+		msg := "could not inline a remote image"
+		var rie *kiro.RemoteImageError
+		if errors.As(err, &rie) {
+			msg = rie.Error()
+		}
+		slog.InfoContext(ctx, "远程图片内联失败", "model", req.model(), "err", err)
+		r.RecordRejected(ctx, req, start, http.StatusBadRequest, KindRemoteImage, msg)
+		return &Error{Status: http.StatusBadRequest, Code: "INVALID_ARGUMENT", Message: msg, Err: err}
+	}
+	if n > 0 {
+		slog.DebugContext(ctx, "远程图片内联", "count", n, "model", req.model())
+	}
+	return nil
+}
+
+// Generate 选号并调用上游生成，成功时返回 2xx 的 Response；失败时返回 *Error。
+//
+// 非 2xx 按 decide 分类：限流、5xx、容量不足冷却后换号重试，最多 Policy.MaxAttempts 次；
+// 403 和请求本身的错误（4xx）不换号，改写后返回；Key 失效、账号停用的账号会被停用。连接失败也换号，
+// 请求没发到上游（连不上代理或上游、TLS 握手失败）时这个账号还能再选中一次（见 unsentRetryDelay）。
+// 流式先读到第一个事件才返回（见 firstFrame），第一个事件之前的错误也按上面的规则换号。
+// 请求的模型按各账号目录找（先规范化），没有账号的目录里有时先刷新目录，仍不行返回 404。
+func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
+	start := time.Now()
+	// 封禁后全池暂停中：不选号，直接拒绝。
+	if err := r.rejectIfPaused(ctx, req, start); err != nil {
+		return nil, err
+	}
+	cfg := r.config() // 整个请求（含换号重试）用同一份配置
+	if err := r.inlineRemoteImages(ctx, cfg, req, start); err != nil {
+		return nil, err
+	}
+	if err := r.build(ctx, &req, start); err != nil {
+		return nil, err
+	}
+	scope := pool.Scope(req.Groups)
+	model := req.built.Model
+	search := req.built.WebSearch != nil
+	var cachePlan *promptcache.Plan
+	if !search { // 联网搜索不经过模型、不扣 credit（见 websearch.go）
+		cachePlan = r.planCache(req, model, start)
+		req.align = r.alignFor(req, model)
+	}
+	p := cfg.policy
+	refreshed := false
+	tried := map[int64]bool{}
+	tr := &trace{start: start, webSearch: webSearchDetail(req.built)}
+	// 会话粘性：同一对话优先用绑定的账号。
+	stickyKey, stickySource := "", ""
+	var prefer int64
+	if p.Sticky != StickyOff {
+		if stickyKey, stickySource = affinityKey(req); stickyKey != "" {
+			prefer = r.affinity.get(stickyKey, start, p.StickyTTL)
+		}
+	}
+	var last *failure
+	var minCooldown time.Duration
+	// readyAt 是这一轮里试过的账号冷却最早结束的时间（试过的账号不参与选号，号池给的最早恢复时间不含它们），
+	// waitLeft 是还能等冷却的时间，见 waitCooldown。
+	var readyAt time.Time
+	waitLeft := p.CooldownWait
+	// delayNext > 0 时，下一次换号重试前先等这么久：瞬时 429 后避免一秒内把每个账号都打一遍（见 Policy.RateLimitRetryDelay）。
+	var delayNext time.Duration
+	// lastUpstream 是最近一次换号重试前的上游失败，最终失败时据此补记一条用量。
+	var lastUpstream *call
+	var lastErr kiro.UpstreamError
+	// unsent 记这次请求里没把请求发到上游过的账号：第一次不暂停、仍可选中，再失败才暂停或换号（见 unsentRetryDelay）。
+	unsent := map[int64]bool{}
+	fail := func(err *Error) (*Response, error) {
+		if lastUpstream != nil {
+			r.recordFailure(ctx, req, tr, lastUpstream, lastErr)
+		} else {
+			r.recordNoResponse(ctx, req, tr, err)
+		}
+		return nil, err
+	}
+	// canceled 结束客户端已经取消的请求：不再换号，按取消记一条用量（499），之前的上游失败只留在尝试列表里。
+	canceled := func() (*Response, error) {
+		err := errUnavailable(ctx.Err())
+		r.recordNoResponse(ctx, req, tr, err)
+		return nil, err
+	}
+	for try := 1; try <= p.MaxAttempts; try++ {
+		if delayNext > 0 {
+			if !sleepCtx(ctx, delayNext) {
+				return canceled()
+			}
+			delayNext = 0
+		}
+		attemptStart := time.Now()
+		lease, err := r.acquire(ctx, scope, model, tried, prefer, p.Sticky == StickyStrict, &refreshed, p.SlotWait)
+		// 选不到账号、而最早恢复的账号很快就能用：等到那时再选一轮，试过的账号也重新参与。
+		for err != nil && waitCooldown(ctx, err, readyAt, &waitLeft, tr, model) {
+			clear(tried)
+			readyAt = time.Time{}
+			attemptStart = time.Now()
+			lease, err = r.acquire(ctx, scope, model, tried, prefer, p.Sticky == StickyStrict, &refreshed, p.SlotWait)
+		}
+		acquireDur := time.Since(attemptStart)
+		if err != nil {
+			if errors.Is(err, ErrModelNotFound) {
+				slog.WarnContext(ctx, "没有账号支持该模型", "model", model)
+				return fail(errModelNotFound(req.requestModel()))
+			}
+			if ctx.Err() != nil {
+				return canceled()
+			}
+			slog.WarnContext(ctx, "没有可用账号", "model", model, "try", try, "err", err)
+			r.noteNoAccount(req.requestModel(), req.Groups, err, readyAt)
+			return fail(exhaustedError(err, last, minCooldown))
+		}
+		tried[lease.Account.ID] = true
+		if stickyKey != "" {
+			tr.affinity = r.affinityDetail(scope, prefer, lease, stickySource, model)
+		}
+		log := slog.With("account_id", lease.Account.ID, "model", model, "stream", req.Stream, "try", try)
+		log.DebugContext(ctx, "选号", "affinity", lease.Affinity)
+
+		up, payload, err := r.callAccount(ctx, cfg, lease, req)
+		if err != nil {
+			lease.Release()
+			if ctx.Err() != nil {
+				// 客户端断开不是账号的问题：不暂停账号（连代理时被取消也报 proxyconnect），不换号。
+				log.InfoContext(ctx, "客户端已取消，停止尝试", "err", err)
+				tr.add(try, lease, attemptStart, 0, KindCanceled, err.Error(), 0)
+				return canceled()
+			}
+			id := lease.Account.ID
+			r.pool.NoteFailure(id)
+			last = &failure{err: err}
+			if kiro.IsNotSent(err) && !unsent[id] {
+				// 请求没发到上游（代理或上游偶发连不上、TLS 握手超时）：上游没收到，不扣 credit。不暂停账号，稍等再选一次，
+				// 这个账号仍可选中（号池只有一个账号时也能重试）。
+				unsent[id] = true
+				delete(tried, id)
+				delayNext = unsentRetryDelay
+				kind := KindTransport
+				if kiro.IsProxyError(err) {
+					kind = KindProxy
+				}
+				log.WarnContext(ctx, "请求没发到上游，稍后重试", "kind", kind, "delay", unsentRetryDelay, "err", err)
+				tr.add(try, lease, attemptStart, 0, kind, err.Error(), 0)
+				continue
+			}
+			kind := r.transportFailure(ctx, id, err)
+			log.WarnContext(ctx, "上游调用失败，换号重试", "kind", kind, "err", err)
+			tr.add(try, lease, attemptStart, 0, kind, err.Error(), 0)
+			continue
+		}
+		c := &call{try: try, started: attemptStart, lease: lease, up: up, acquireDur: acquireDur, payload: payload}
+		var ue kiro.UpstreamError
+		if up.Status >= 200 && up.Status < 300 {
+			body, err := firstFrame(up, req.Stream)
+			if err == nil {
+				// 流式的首字延迟：从发出请求（选号之后）到收到第一个事件，智能选号用；非流式整段生成完才返回，不计；
+				// 联网搜索不是模型的首字，也不计。
+				var firstByte time.Duration
+				if req.Stream && !search {
+					firstByte = time.Since(attemptStart) - acquireDur
+				}
+				r.pool.NoteSuccess(lease.Account.ID, firstByte)
+				if stickyKey != "" {
+					// 临时借号成功时绑定不变、只续期；其余（新对话、沿用、改绑）绑到这次的账号。
+					if tr.affinity.Result == AffinityDiverted {
+						r.affinity.touch(stickyKey, time.Now())
+					} else {
+						r.affinity.set(stickyKey, lease.Account.ID, time.Now(), p.StickyTTL)
+					}
+				}
+				log.DebugContext(ctx, "上游响应", "status", up.Status, "proto", up.Proto, "latency_ms", time.Since(start).Milliseconds())
+				r.promptCache.Commit(cachePlan)
+				return &Response{Status: up.Status, Body: body, relay: r, cfg: cfg, req: req, requestID: logx.RequestID(ctx), trace: tr, call: c,
+					clientDone: ctx.Done()}, nil
+			}
+			// 流式在第一个事件发给客户端之前就出错：客户端什么都还没收到，可以透明地换号。错误帧按非 2xx 处理（下面），
+			// 断开、空闲超时按连接失败处理。
+			up.Body.Close()
+			var se *kiro.StreamError
+			if !errors.As(err, &se) {
+				lease.Release()
+				if ctx.Err() != nil {
+					log.InfoContext(ctx, "客户端已取消，停止尝试", "err", err)
+					tr.add(try, lease, attemptStart, 0, KindCanceled, err.Error(), 0)
+					return canceled()
+				}
+				kind := KindStreamIdle
+				if !errors.Is(err, ErrStreamIdle) {
+					kind = r.transportFailure(ctx, lease.Account.ID, err)
+				}
+				r.pool.NoteFailure(lease.Account.ID)
+				log.WarnContext(ctx, "流式第一个事件之前读取失败，换号重试", "kind", kind, "err", err)
+				tr.add(try, lease, attemptStart, up.Status, kind, err.Error(), 0)
+				last = &failure{err: err}
+				continue
+			}
+			ue = se.UpstreamError
+		} else {
+			body, _ := io.ReadAll(io.LimitReader(up.Body, errorBodyLimit))
+			up.Body.Close()
+			ue = kiro.ClassifyError(up.Status, up.Header, body, time.Now())
+		}
+
+		now := time.Now()
+		d := decide(ue, p, now)
+		cooldown, until := r.applyDecision(ctx, lease.Account, lease.Model, ue, d, p)
+		if ue.Kind == kiro.KindServerError || ue.Kind == kiro.KindRateLimit {
+			r.pool.NoteFailure(lease.Account.ID) // 账号近期的失败率，智能选号用
+		}
+		lease.Release()
+		log.WarnContext(ctx, "上游返回错误",
+			"status", ue.Status, "kind", ue.Kind, "reason", ue.Reason, "type", ue.Type, "action", d.action,
+			"cooldown", cooldown, "disable", d.disable, "message", ue.Message)
+		tr.add(try, lease, attemptStart, ue.Status, string(ue.Kind), ue.Message, cooldown)
+		if d.action == actionReturn {
+			r.recordFailure(ctx, req, tr, c, ue)
+			return nil, errFromUpstream(ue)
+		}
+		if cooldown > 0 {
+			if minCooldown == 0 || cooldown < minCooldown {
+				minCooldown = cooldown
+			}
+			if until.After(now) && (readyAt.IsZero() || until.Before(readyAt)) {
+				readyAt = until
+			}
+		}
+		// 瞬时 429（上游没给恢复时间）：换下一个账号前等一下，避免连打；只对还有下一次尝试的情况设。
+		if d.backoff && try < p.MaxAttempts {
+			delayNext = p.RateLimitRetryDelay
+		}
+		last = &failure{kind: ue.Kind, err: fmt.Errorf("upstream HTTP %d %s", ue.Status, ue.Kind), cooldown: cooldown}
+		lastUpstream, lastErr = c, ue
+	}
+	return fail(exhaustedError(nil, last, minCooldown))
+}
+
+// sleepCtx 睡 d，被 ctx 取消时提前返回 false，正常睡满返回 true。d <= 0 直接返回 true。
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return true
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+// minCooldownWait 是等冷却的最短时长：冷却刚好到期时也等这么一下，保证等待时间一定会用完，不会原地打转。
+const minCooldownWait = 100 * time.Millisecond
+
+// waitCooldown 在选不到账号时决定要不要等冷却：最早恢复的时间（号池给的，和这一轮里试过的账号冷却结束的 readyAt
+// 取较早的）在剩余的等待时间 left 内时，等到那时、记进 tr，返回 true，调用方清空试过的账号再选一轮。
+// 没有在冷却的账号、等不及或等待期间客户端取消时返回 false。
+func waitCooldown(ctx context.Context, err error, readyAt time.Time, left *time.Duration, tr *trace, model string) bool {
+	if *left <= 0 || errors.Is(err, ErrModelNotFound) {
+		return false
+	}
+	at := readyAt
+	var ue *pool.UnavailableError
+	if errors.As(err, &ue) && !ue.RetryAt.IsZero() && (at.IsZero() || ue.RetryAt.Before(at)) {
+		at = ue.RetryAt
+	}
+	if at.IsZero() {
+		return false
+	}
+	d := max(time.Until(at), minCooldownWait)
+	if d > *left {
+		return false
+	}
+	slog.InfoContext(ctx, "账号都在冷却，等最早恢复的再试", "model", model, "wait", d)
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+	}
+	*left -= d
+	tr.cooldownWait += d
+	return true
+}
+
+// firstFrame 让流式响应先读出第一块数据（第一个 Messages 事件，含 message_start）再交给客户端，返回从这块开始的
+// 响应体：上游第一个内容事件之前的错误（错误帧、连接断开、空闲超时）还能换号重试，客户端无感。流直接结束时照常返回。
+// 非流式直接返回 Body（流里的错误已经在 kiro 里换成非 2xx）。
+func firstFrame(up *kiro.Response, stream bool) (io.Reader, error) {
+	if !stream {
+		return up.Body, nil
+	}
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := up.Body.Read(buf)
+		switch {
+		case n > 0:
+			return io.MultiReader(bytes.NewReader(buf[:n]), up.Body), nil
+		case errors.Is(err, io.EOF):
+			return up.Body, nil
+		case err != nil:
+			return nil, err
+		}
+	}
+}
+
+// applyDecision 执行决定里对账号的处理：冷却（额度耗尽时账号的全部模型一起冷却）或停用；版本太旧时刷新版本号。
+// 返回实际施加的冷却时长和截止时间（没冷却时为零值）。
+func (r *Relay) applyDecision(ctx context.Context, account *pool.Account, model string, ue kiro.UpstreamError, d decision, p Policy) (time.Duration, time.Time) {
+	id := account.ID
+	if d.disable != "" {
+		r.disableAccount(ctx, id, d.disable)
+		return 0, time.Time{}
+	}
+	if ue.Kind == kiro.KindVersionUnsupported {
+		r.refreshVersionAfterReject(ctx)
+	}
+	cooldown := d.cooldown
+	if d.backoff {
+		cooldown = rateLimitBackoff(r.pool.NoteRateLimit(id), p)
+	}
+	if ue.Kind == kiro.KindQuotaExhausted && ue.ResetAt.IsZero() {
+		// 上游没给恢复时间：冷却到账号额度的重置时间（额度快照里有时），刷新额度时发现恢复了会提前解除。
+		if reset := account.CreditsResetAt(); reset.After(time.Now()) {
+			cooldown = untilReset(reset, time.Now())
+		}
+	}
+	var until time.Time
+	if cooldown > 0 {
+		models := cooledModels(account, model, ue.Kind)
+		until = time.Now().Add(cooldown)
+		r.pool.Cooldown(ctx, id, until, string(ue.Kind), models...)
+	}
+	return cooldown, until
+}
+
+// cooledModels 返回一次冷却要冷却的模型：出错的模型；额度耗尽时额度是整个账号的，再加上账号目录里的全部模型，
+// 不再挨个撞 429，额度恢复后由 ReconcileCooldowns 一起解除。出错的模型在最前。
+func cooledModels(account *pool.Account, model string, kind kiro.ErrorKind) []string {
+	models := []string{model}
+	if kind == kiro.KindQuotaExhausted {
+		for _, m := range account.ModelIDs() {
+			if m != model {
+				models = append(models, m)
+			}
+		}
+	}
+	return models
+}
+
+// disableAccount 自动停用账号并记下原因，刷新号池，发出告警事件；账号被停用（封禁）时按设置暂停号池。
+// 不随请求取消。账号已经因同一原因停用（如检测被停用的账号是否恢复，结果仍是停用）时什么都不做：不重复告警，
+// 也不再暂停号池。
+func (r *Relay) disableAccount(ctx context.Context, id int64, reason string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	changed, err := r.store.DisableAccount(ctx, id, reason)
+	if err != nil {
+		slog.ErrorContext(ctx, "自动停用账号失败", "account_id", id, "reason", reason, "err", err)
+		return
+	}
+	if !changed {
+		slog.InfoContext(ctx, "账号已因同一原因停用，不重复处理", "account_id", id, "reason", reason)
+		return
+	}
+	slog.WarnContext(ctx, "已自动停用账号", "account_id", id, "reason", reason)
+	if err := r.pool.Reload(ctx); err != nil {
+		slog.ErrorContext(ctx, "刷新号池失败", "err", err)
+	}
+	switch reason {
+	case ReasonSuspended:
+		r.emit(Event{Type: EventAccountBanned, AccountID: id})
+		r.pauseAfterBan(ctx, id)
+	case ReasonInvalidKey:
+		r.emit(Event{Type: EventTokenInvalid, AccountID: id})
+	}
+}
+
+// noteNoAccount 在选不到账号时发出没号可用的事件：支持该模型的账号都在冷却、暂停或已停用（只是并发满、
+// 等不到名额的不算，那是容量问题）。readyAt 是这次请求试过的账号冷却最早结束的时间（号池给的恢复时间不含它们），
+// 和号池的取较早的作为最早恢复时间。groups 是请求的 Key 限定的分组（不限时为空），告警里说明是哪些分组没号。
+func (r *Relay) noteNoAccount(model string, groups []int64, err error, readyAt time.Time) {
+	retryAt := readyAt
+	var ue *pool.UnavailableError
+	if errors.As(err, &ue) {
+		if ue.Busy {
+			return
+		}
+		if !ue.RetryAt.IsZero() && (retryAt.IsZero() || ue.RetryAt.Before(retryAt)) {
+			retryAt = ue.RetryAt
+		}
+	}
+	r.emit(Event{Type: EventNoAccount, Model: model, RetryAt: retryAt, Groups: groups})
+}
+
+// transportFailure 处理没拿到上游响应的失败，返回尝试记录里的分类：代理连不上时暂停这个账号一会儿
+// （换号也许能走别的代理），记 KindProxy；其余记 KindTransport。生成请求里账号第一次没把请求发到上游时不走这里
+// （见 unsentRetryDelay）。
+func (r *Relay) transportFailure(ctx context.Context, accountID int64, err error) string {
+	if !kiro.IsProxyError(err) {
+		return KindTransport
+	}
+	r.pool.Pause(accountID, time.Now().Add(proxyPause))
+	slog.WarnContext(ctx, "账号的代理连不上，暂停调度", "account_id", accountID, "pause", proxyPause)
+	return KindProxy
+}
+
+// callAccount 用选中的账号调用上游一次，返回上游响应和发出的请求体（失败时保存正文用）。
+func (r *Relay) callAccount(ctx context.Context, cfg *runtimeConfig, lease *pool.Lease, req Request) (*kiro.Response, []byte, error) {
+	account := lease.Account
+	built := req.built
+	if built.WebSearch != nil {
+		return r.callWebSearch(ctx, account, req)
+	}
+	if m, ok := account.Model(lease.Model); ok && m.MaxInputTokens > 0 {
+		built.SetContextWindow(m.MaxInputTokens)
+	}
+	// 测量请求要的就是含系统提示的原始值，不扣。
+	overhead := 0
+	if req.APIKeyID != MeasureKeyID {
+		overhead = r.systemOverhead(lease.Model)
+	}
+	built.SetSystemOverhead(overhead)
+	payload, err := built.MarshalBody()
+	if err != nil {
+		return nil, nil, err
+	}
+	// 时间限制见 stream.go。流式响应需要在读取期间保持 ctx，故不能在此 defer cancel；交由 body 关闭时回收。
+	callCtx, cancel, headerArrived, headerTimedOut := startCall(ctx, req.Stream)
+	resp, err := r.client.Generate(callCtx, account.ProxyURL, account.Credential(), built, req.Stream)
+	headerArrived()
+	if err != nil {
+		cancel()
+		if headerTimedOut() {
+			err = errHeaderTimeout
+		}
+		return nil, payload, err
+	}
+	if req.Stream && resp.Status >= 200 && resp.Status < 300 {
+		resp.Body = watchIdle(resp, cfg.policy.StreamIdleTimeout, cancel)
+	} else {
+		resp.Body = withCancel(resp.Body, cancel)
+	}
+	return resp, payload, nil
+}
+
+// userAgentLimit 是记进用量的 User-Agent 最大长度。
+const userAgentLimit = 512
+
+// usageRecord 生成一条用量记录的公共部分：c 是最终那次尝试。
+func usageRecord(requestID string, req Request, tr *trace, c *call) *store.UsageRecord {
+	now := time.Now()
+	return &store.UsageRecord{
+		RequestID:     requestID,
+		APIKeyID:      req.APIKeyID,
+		AccountID:     c.lease.Account.ID,
+		RequestModel:  req.requestModel(),
+		ResolvedModel: c.lease.Model,
+		Protocol:      req.Protocol,
+		Reasoning:     reasoningLabel(req),
+		StatusCode:    c.up.Status,
+		Stream:        req.Stream,
+		LatencyMs:     now.Sub(tr.start).Milliseconds(),
+		CreatedAt:     now.UnixMilli(),
+		ClientIP:      req.ClientIP,
+		UserAgent:     clientUA(req.UserAgent),
+	}
+}
+
+// reasoningLabel 是记进用量的推理强度：发给上游的 effort；客户端要了思考但没带强度时记思考方式（adaptive、budget:N）。
+func reasoningLabel(req Request) string {
+	if req.built != nil && req.built.Effort != "" {
+		return req.built.Effort
+	}
+	if req.Messages == nil || req.Messages.Thinking == nil {
+		return ""
+	}
+	switch t := req.Messages.Thinking; t.Type {
+	case "adaptive":
+		return "adaptive"
+	case "enabled":
+		return fmt.Sprintf("budget:%d", t.BudgetTokens)
+	}
+	return ""
+}
+
+// recordUsage 在成功响应关闭时生成用量记录，交给写协程异步落库，避开请求热路径。
+// 成功的那次尝试在这里才记进尝试列表：耗时要算到流读完。
+//
+// 流式中途出错时客户端收到的是 200 加一个错误事件，用量记成失败，Token 记已收到的部分：空闲断开记 504；
+// 上游推来错误帧记它的状态码，并且和非 2xx 一样处理账号（冷却、停用）；上游连接中途断开记 502。
+// 客户端在输出中途断开时记 499：上游请求随之取消，Kiro 只在流结束时计量，不报用量也不扣 credit。
+func (r *Relay) recordUsage(resp *Response) {
+	c, up := resp.call, resp.call.up
+	rec := usageRecord(resp.requestID, resp.req, resp.trace, c)
+	usage := up.Usage
+	if usage == nil {
+		usage = up.StreamUsage()
+	}
+	var uerr *store.UsageError
+	switch se := up.StreamError(); {
+	case streamIdled(up.Body):
+		uerr = &store.UsageError{Kind: KindStreamIdle,
+			Message: fmt.Sprintf("upstream stream idle timeout: no data for %s, disconnected", resp.cfg.policy.StreamIdleTimeout)}
+		rec.StatusCode = http.StatusGatewayTimeout
+		resp.trace.add(c.try, c.lease, c.started, up.Status, KindStreamIdle, uerr.Message, 0)
+	case se != nil:
+		cooldown := r.midStreamError(resp, se.UpstreamError)
+		uerr = &store.UsageError{Kind: string(se.Kind), Reason: se.Reason, Message: se.Message}
+		rec.StatusCode = se.Status
+		resp.trace.add(c.try, c.lease, c.started, se.Status, string(se.Kind), se.Message, cooldown)
+	case usage != nil:
+		resp.trace.add(c.try, c.lease, c.started, up.Status, "success", "", 0)
+	case resp.clientGone() || up.StreamReadError() == nil:
+		// 没读完：请求的 ctx 取消了，或者读上游没出错却停了（转发给客户端失败），都是客户端断开。
+		uerr = &store.UsageError{Kind: KindCanceled, Message: "客户端在输出中途断开，上游未计费"}
+		rec.StatusCode = StatusClientClosed
+		resp.trace.add(c.try, c.lease, c.started, up.Status, KindCanceled, uerr.Message, 0)
+	default:
+		err := up.StreamReadError()
+		uerr = &store.UsageError{Kind: KindTransport, Message: "upstream connection lost mid-stream: " + err.Error()}
+		rec.StatusCode = http.StatusBadGateway
+		resp.trace.add(c.try, c.lease, c.started, up.Status, KindTransport, uerr.Message, 0)
+		slog.WarnContext(logx.WithRequestID(context.Background(), resp.requestID), "上游在流式中途断开",
+			"account_id", c.lease.Account.ID, "model", c.lease.Model, "err", err)
+	}
+	if usage != nil {
+		fillUsage(rec, usage)
+		resp.trace.systemTokens = usage.SystemTokens
+		resp.trace.inputEstimate = usage.InputEstimate
+		resp.trace.stopReason, resp.trace.upstreamStop = usage.StopReason, usage.UpstreamStopReason
+		if usage.CacheSimulated {
+			resp.trace.cache = &store.UsageCache{Simulated: true, Write1h: usage.CacheWrite1hTokens}
+			if a := resp.req.align; a != nil && a.done {
+				c := resp.trace.cache
+				c.Aligned, c.SimRead, c.SimWrite, c.Capped = true, a.simRead, a.simWrite, !a.full
+				c.AlignRate, c.CreditPrice = a.cfg.Rate, a.cfg.Price
+			}
+		}
+		// 上游原始的计量（上下文占用百分比、credit）是缓存计量校准要用的数据，进调试日志。
+		slog.DebugContext(logx.WithRequestID(context.Background(), resp.requestID), "上游计量",
+			"model", c.lease.Model, "context_percent", usage.ContextPercent, "credits", usage.Credits, "estimated", usage.Estimated,
+			"input", usage.InputTokens, "output", usage.OutputTokens, "system", usage.SystemTokens, "input_estimate", usage.InputEstimate)
+		if usage.Estimated && usage.ContextPercent > 0 && resp.req.APIKeyID != MeasureKeyID {
+			r.noteContextUsage(c.lease.Account, c.lease.Model)
+		}
+	}
+	var searches int64
+	if ws := resp.trace.webSearch; ws != nil && usage != nil && usage.WebSearches > 0 {
+		ws.Requests, ws.Results = usage.WebSearches, up.SearchResults
+		searches = ws.Requests
+	}
+	cost := r.cost(rec, resp.trace.cache, searches)
+	if cost != nil {
+		rec.CostNanos = &cost.Nanos
+	}
+	rec.FirstTokenMs = offset(resp.trace.start, up.FirstTokenAt())
+	rec.Detail = resp.trace.detail(c, uerr, cost)
+	r.enqueueUsage(rec)
+}
+
+// fillUsage 把上游用量写进用量记录：输入 token 含缓存读写；上游没报缓存读写（本地估算）、也没模拟提示缓存时
+// 这两项留空；credit 上游没报时留空。
+func fillUsage(rec *store.UsageRecord, u *kiro.Usage) {
+	rec.PromptTokens = u.InputTokens + u.CacheReadTokens + u.CacheWriteTokens
+	rec.OutputTokens = u.OutputTokens
+	rec.TotalTokens = rec.PromptTokens + rec.OutputTokens
+	if !u.Estimated || u.CacheSimulated {
+		read, write := u.CacheReadTokens, u.CacheWriteTokens
+		rec.CachedTokens, rec.CacheWriteTokens = &read, &write
+	}
+	if u.Credits > 0 {
+		credits := u.Credits
+		rec.Credits = &credits
+	}
+}
+
+// midStreamError 处理上游在流式中途推来的错误帧：和非 2xx 一样冷却或停用账号。这次请求已经开始输出，不再换号。
+// 返回施加的冷却时长。在响应关闭时调用，请求的 ctx 可能已经取消，日志另带请求 ID。
+func (r *Relay) midStreamError(resp *Response, ue kiro.UpstreamError) time.Duration {
+	ctx := logx.WithRequestID(context.Background(), resp.requestID)
+	lease, p := resp.call.lease, resp.cfg.policy
+	d := decide(ue, p, time.Now())
+	cooldown, _ := r.applyDecision(ctx, lease.Account, lease.Model, ue, d, p)
+	slog.WarnContext(ctx, "上游在流式中途返回错误",
+		"account_id", lease.Account.ID, "model", lease.Model,
+		"status", ue.Status, "kind", ue.Kind, "reason", ue.Reason, "cooldown", cooldown, "disable", d.disable, "message", ue.Message)
+	return cooldown
+}
+
+// recordFailure 为最终失败的请求记一条用量：c 是决定了结果的那次尝试（没有 token），状态码记分类时用的上游状态码
+// （2xx 里带错误的按错误的状态码），详情里带上全部尝试和失败原因。换号重试中途的失败只进尝试列表，不单独记。
+func (r *Relay) recordFailure(ctx context.Context, req Request, tr *trace, c *call, ue kiro.UpstreamError) {
+	requestID := logx.RequestID(ctx)
+	rec := usageRecord(requestID, req, tr, c)
+	rec.StatusCode = ue.Status
+	// 上游拒绝的请求：记结构摘要（默认）和上游错误原文，开了"保存失败请求的正文"时把发出的请求体交给后台保存。
+	tr.request = summarizeRequest(req.Messages, len(c.payload))
+	tr.requestBody = r.capture.offer(requestID, c.payload, time.Now())
+	rec.Detail = tr.detail(c, &store.UsageError{Kind: string(ue.Kind), Reason: ue.Reason, Message: ue.Message, Raw: ue.Raw}, nil)
+	r.enqueueUsage(rec)
+}
+
+// cost 按记录时的价格算费用（实际发给上游的模型），searches 是联网搜索次数（另加搜索费）；没有价格服务、没有 token
+// 或没有价格时返回 nil，之后有了价格再补算。
+func (r *Relay) cost(rec *store.UsageRecord, cache *store.UsageCache, searches int64) *store.UsageCost {
+	if r.prices == nil {
+		return nil
+	}
+	u := pricing.Usage{Prompt: rec.PromptTokens, Output: rec.OutputTokens, WebSearches: searches}
+	if rec.CachedTokens != nil {
+		u.Cached = *rec.CachedTokens
+	}
+	if rec.CacheWriteTokens != nil {
+		u.CacheWrite = *rec.CacheWriteTokens
+	}
+	if cache != nil {
+		u.CacheWrite1h = cache.Write1h
+	}
+	return r.prices.Cost(rec.ResolvedModel, time.UnixMilli(rec.CreatedAt), u)
+}
+
+// enqueueUsage 调用用量回调后把记录交给写协程。
+func (r *Relay) enqueueUsage(rec *store.UsageRecord) {
+	if r.onUsage != nil {
+		r.onUsage(rec)
+	}
+	r.usage.Enqueue(rec)
+}

@@ -1,0 +1,379 @@
+package server
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/shiceai/kiro2api/internal/kiro"
+	"github.com/shiceai/kiro2api/internal/mockupstream"
+	"github.com/shiceai/kiro2api/internal/pool"
+	"github.com/shiceai/kiro2api/internal/relay"
+	"github.com/shiceai/kiro2api/internal/store"
+)
+
+// scriptedUpstream 让生成接口返回给定的状态和错误体（headers 是成对的响应头），其它接口（导入用的控制面）交给模拟上游。
+func scriptedUpstream(status int, body string, headers ...string) (http.Handler, *atomic.Int32) {
+	mock := mockupstream.Handler()
+	var calls atomic.Int32
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isGenerate(r) {
+			calls.Add(1)
+			for i := 0; i+1 < len(headers); i += 2 {
+				w.Header().Set(headers[i], headers[i+1])
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
+			return
+		}
+		mock.ServeHTTP(w, r)
+	}), &calls
+}
+
+// 上游错误按分类改写后返回（Messages 的错误格式）：429 带 Retry-After；403 改成 503 且不带上游说明；400 保留说明。
+func TestUpstreamErrorsRewritten(t *testing.T) {
+	cases := []struct {
+		name       string
+		status     int
+		body       string
+		headers    []string
+		wantStatus int
+		wantHas    string
+		leak       string // 不应出现在响应里的上游细节
+		retryAfter bool
+	}{
+		{"额度耗尽", 429, `{"message":"You have reached the limit.","reason":"MONTHLY_REQUEST_COUNT"}`, []string{"Retry-After", "7200"},
+			429, "rate_limit_error", "reached the limit", true},
+		{"账号被停用", 403, `{"message":"Your account is suspended. We have locked your account."}`, nil,
+			503, "overloaded_error", "suspended", false},
+		{"请求格式错误", 400, `{"message":"Improperly formed request.","reason":"SECRET_REASON"}`, nil,
+			400, "Improperly formed request.", "SECRET_REASON", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream, _ := scriptedUpstream(tc.status, tc.body, tc.headers...)
+			svc, _ := newTestServiceWith(t, upstream)
+			srv := httptest.NewServer(svc.Router())
+			defer srv.Close()
+			auth := importAndKey(t, srv)
+
+			resp := doReq(t, srv, http.MethodPost, "/v1/messages", auth, messagesBody("hi"))
+			body := readBody(resp)
+			if resp.StatusCode != tc.wantStatus || !strings.Contains(body, tc.wantHas) || strings.Contains(body, tc.leak) {
+				t.Fatalf("期望 %d 含 %q 且不含 %q，实际 %d %s", tc.wantStatus, tc.wantHas, tc.leak, resp.StatusCode, body)
+			}
+			if ra := resp.Header.Get("Retry-After"); tc.retryAfter {
+				if secs, err := strconv.Atoi(ra); err != nil || secs < 7100 || secs > 7200 {
+					t.Fatalf("Retry-After 应约为 7200 秒，实际 %q", ra)
+				}
+			} else if ra != "" {
+				t.Fatalf("不应带 Retry-After，实际 %q", ra)
+			}
+
+			// 被停用的账号账号列表里能看到原因；额度耗尽时账号的全部模型冷却。
+			var list struct {
+				Accounts []accountView `json:"accounts"`
+			}
+			decode(t, doReq(t, srv, http.MethodGet, "/api/admin/accounts", nil, ""), &list)
+			a := list.Accounts[0]
+			switch tc.name {
+			case "账号被停用":
+				if a.Status != store.StatusDisabled || a.DisabledReason != relay.ReasonSuspended {
+					t.Fatalf("账号应被停用并带原因：%+v", a)
+				}
+			case "额度耗尽":
+				var cooled []string
+				for _, c := range a.Cooldowns {
+					if c.Reason == "quota_exhausted" {
+						cooled = append(cooled, c.Model)
+					}
+				}
+				slices.Sort(cooled)
+				want := slices.Clone(mockupstream.DefaultModels)
+				slices.Sort(want)
+				if !slices.Equal(cooled, want) {
+					t.Fatalf("账号的全部模型都应冷却：%+v", a.Cooldowns)
+				}
+			}
+		})
+	}
+}
+
+// 调度设置：GET 返回当前值和默认值；PUT 校验范围、落库、立即生效，缺省字段保持原值；重启后从库加载。
+func TestSchedulingSettings(t *testing.T) {
+	svc, st := newTestService(t)
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+
+	var got struct {
+		Settings schedulingView `json:"settings"`
+		Defaults schedulingView `json:"defaults"`
+	}
+	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/settings/scheduling", nil, ""), &got)
+	if got.Settings != got.Defaults || got.Defaults.ConcurrencyFree != 2 || got.Defaults.ConcurrencyPro != 5 ||
+		got.Defaults.ConcurrencyUltra != 10 || got.Defaults.Concurrency != 5 ||
+		got.Defaults.QuotaRefresh != 900 || got.Defaults.LowQuota != 10 || got.Defaults.Strategy != pool.StrategyRoundRobin {
+		t.Fatalf("未配置时应为默认值：%+v", got)
+	}
+
+	for _, bad := range []string{
+		`{"concurrency":0}`,
+		`{"concurrency":65}`,
+		`{"concurrency_free":0}`,
+		`{"concurrency_ultra":65}`,
+		`{"rate_limit_base":120,"rate_limit_max":60}`,
+		`{"max_attempts":11}`,
+		`{"quota_refresh":60}`,
+		`{"quota_refresh":7201}`,
+		`{"low_quota":51}`,
+		`{"strategy":"random"}`,
+	} {
+		if resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil, bad); resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("%s 应返回 400，实际 %d %s", bad, resp.StatusCode, readBody(resp))
+		}
+	}
+
+	resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil,
+		`{"concurrency":4,"server_error_cooldown":0,"quota_refresh":0,"low_quota":20,"strategy":"smart"}`)
+	decode(t, resp, &got)
+	// 只给统一的并发上限（旧客户端、升级前存的设置）：三档都用它。
+	if got.Settings.ConcurrencyFree != 4 || got.Settings.ConcurrencyPro != 4 || got.Settings.ConcurrencyUltra != 4 || got.Settings.Concurrency != 4 ||
+		got.Settings.ServerErrorCooldown != 0 || got.Settings.MaxAttempts != 3 {
+		t.Fatalf("应只改给出的字段：%+v", got.Settings)
+	}
+	p := svc.relay.Policy()
+	if p.Concurrency != pool.UniformConcurrency(4) || p.ServerErrorCooldown != 0 || p.QuotaRefresh != 0 || p.LowQuota != 0.2 || p.Strategy != pool.StrategySmart {
+		t.Fatalf("修改应立即生效：%+v", p)
+	}
+
+	// 新服务（相当于重启）从库加载。
+	other, err := NewService(context.Background(), svc.cfg, st, svc.enc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close(context.Background())
+	if p := other.relay.Policy(); p.Concurrency != pool.UniformConcurrency(4) {
+		t.Fatalf("重启后应从库加载：%+v", p)
+	}
+
+	// 按档次分别设置：统一的上限跟着写成 Pro 档（撤销升级后的旧版本读它），重启后照样生效。
+	resp = doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil, `{"concurrency_free":3,"concurrency_pro":8,"concurrency_ultra":16}`)
+	decode(t, resp, &got)
+	want := pool.TierConcurrency{Free: 3, Pro: 8, Ultra: 16}
+	if got.Settings.Concurrency != 8 || svc.relay.Policy().Concurrency != want {
+		t.Fatalf("按档次设置：%+v %+v", got.Settings, svc.relay.Policy().Concurrency)
+	}
+	again, err := NewService(context.Background(), svc.cfg, st, svc.enc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close(context.Background())
+	if p := again.relay.Policy(); p.Concurrency != want {
+		t.Fatalf("重启后按档次的上限应从库加载：%+v", p.Concurrency)
+	}
+}
+
+// 会话粘性的方式：默认严格；升级前存的设置只有 sticky 开关时，开着的换成严格、关着的换成关闭；
+// 保存时 sticky 跟着方式写，撤销升级后的旧版本照样能读；方式取值校验。
+func TestSchedulingStickyMode(t *testing.T) {
+	svc, st := newTestService(t)
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	ctx := context.Background()
+
+	if p := svc.relay.Policy(); p.Sticky != relay.StickyStrict {
+		t.Fatalf("默认应为严格：%q", p.Sticky)
+	}
+	for raw, want := range map[string]string{
+		`{"sticky":false}`:                          relay.StickyOff,
+		`{"sticky":true}`:                           relay.StickyStrict,
+		`{"sticky":true,"sticky_mode":"preferred"}`: relay.StickyPreferred,
+		`{"concurrency":4}`:                         relay.StickyStrict,
+	} {
+		if err := st.SetSetting(ctx, schedulingSetting.key, raw); err != nil {
+			t.Fatal(err)
+		}
+		other, err := NewService(ctx, svc.cfg, st, svc.enc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := other.relay.Policy(); p.Sticky != want {
+			t.Errorf("%s 加载后应为 %q，实际 %q", raw, want, p.Sticky)
+		}
+		other.Close(ctx)
+	}
+
+	var got struct {
+		Settings schedulingView `json:"settings"`
+	}
+	decode(t, doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil, `{"sticky_mode":"off"}`), &got)
+	if got.Settings.StickyMode != relay.StickyOff || got.Settings.Sticky || svc.relay.Policy().Sticky != relay.StickyOff {
+		t.Fatalf("关闭后 sticky 应为 false：%+v", got.Settings)
+	}
+	if raw, _, _ := st.GetSetting(ctx, schedulingSetting.key); !strings.Contains(raw, `"sticky":false`) || !strings.Contains(raw, `"sticky_mode":"off"`) {
+		t.Fatalf("库里应同时写 sticky 和 sticky_mode：%s", raw)
+	}
+	if resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil, `{"sticky_mode":"always"}`); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("不认识的方式应返回 400，实际 %d", resp.StatusCode)
+	}
+}
+
+// 账号设置：单独设置并发上限，0 表示跟随全局；范围校验；账号不存在返回 404。
+func TestAccountSettings(t *testing.T) {
+	svc, _ := newTestService(t)
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	importAndKey(t, srv)
+
+	var list struct {
+		Accounts            []accountView        `json:"accounts"`
+		ConcurrencyDefaults pool.TierConcurrency `json:"concurrency_defaults"`
+	}
+	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/accounts", nil, ""), &list)
+	if list.ConcurrencyDefaults != pool.DefaultConcurrency || list.Accounts[0].MaxConcurrency != 0 {
+		t.Fatalf("默认应跟随按档次的默认值：%+v", list)
+	}
+	if limit := svc.relay.ConcurrencyLimit(list.Accounts[0].ID); limit != pool.DefaultConcurrency.Pro {
+		t.Fatalf("Pro 账号应按 Pro 档的默认值 %d，实际 %d", pool.DefaultConcurrency.Pro, limit)
+	}
+	id := strconv.FormatInt(list.Accounts[0].ID, 10)
+
+	var updated struct {
+		Account accountView `json:"account"`
+	}
+	decode(t, doReq(t, srv, http.MethodPut, "/api/admin/accounts/"+id+"/settings", nil, `{"max_concurrency":3}`), &updated)
+	if updated.Account.MaxConcurrency != 3 {
+		t.Fatalf("应设为 3：%+v", updated.Account)
+	}
+	if limit := svc.relay.ConcurrencyLimit(list.Accounts[0].ID); limit != 3 {
+		t.Fatalf("号池应已按新设置生效，实际 %d", limit)
+	}
+	for path, want := range map[string]int{
+		"/api/admin/accounts/" + id + "/settings": http.StatusBadRequest,
+		"/api/admin/accounts/999/settings":        http.StatusNotFound,
+	} {
+		body := `{"max_concurrency":65}`
+		if want == http.StatusNotFound {
+			body = `{"max_concurrency":2}`
+		}
+		if resp := doReq(t, srv, http.MethodPut, path, nil, body); resp.StatusCode != want {
+			t.Fatalf("%s 应返回 %d，实际 %d", path, want, resp.StatusCode)
+		}
+	}
+	decode(t, doReq(t, srv, http.MethodPut, "/api/admin/accounts/"+id+"/settings", nil, `{"max_concurrency":0}`), &updated)
+	if updated.Account.MaxConcurrency != 0 || svc.relay.ConcurrencyLimit(list.Accounts[0].ID) != pool.DefaultConcurrency.Pro {
+		t.Fatalf("设回 0 应跟随全局：%+v", updated.Account)
+	}
+}
+
+// streamUpstream 让生成接口先回一个正文事件，再按 then 处理（挂住或推错误帧），其它接口交给模拟上游。
+func streamUpstream(then func(w http.ResponseWriter, r *http.Request)) http.Handler {
+	mock := mockupstream.Handler()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isGenerate(r) {
+			mock.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
+		_, _ = w.Write(kiro.EncodeEvent("assistantResponseEvent", []byte(`{"content":"partial"}`)))
+		w.(http.Flusher).Flush()
+		then(w, r)
+	})
+}
+
+// 流式中途上游不再发数据：断开后客户端在已收到的内容后面收到一个 error 事件。
+func TestStreamIdleSendsErrorEvent(t *testing.T) {
+	svc, _ := newTestServiceWith(t, streamUpstream(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	p := svc.relay.Policy()
+	p.StreamIdleTimeout = 200 * time.Millisecond
+	svc.relay.SetPolicy(p)
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	auth := importAndKey(t, srv)
+
+	resp := doReq(t, srv, http.MethodPost, "/v1/messages", auth, strings.Replace(messagesBody("hi"), `"max_tokens"`, `"stream":true,"max_tokens"`, 1))
+	body := readBody(resp)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "partial") ||
+		!strings.Contains(body, "event: error") || !strings.Contains(body, "upstream stream idle timeout") || !strings.HasSuffix(body, "\n\n") {
+		t.Fatalf("stream: %d %q", resp.StatusCode, body)
+	}
+}
+
+// 流式中途上游断开连接：客户端在已收到的内容后面收到 502 的 error 事件，不再把截断的回复当成正常结束。
+func TestStreamUpstreamDropSendsErrorEvent(t *testing.T) {
+	svc, _ := newTestServiceWith(t, streamUpstream(func(w http.ResponseWriter, _ *http.Request) {
+		if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+			conn.Close()
+		}
+	}))
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	auth := importAndKey(t, srv)
+
+	resp := doReq(t, srv, http.MethodPost, "/v1/messages", auth, strings.Replace(messagesBody("hi"), `"max_tokens"`, `"stream":true,"max_tokens"`, 1))
+	body := readBody(resp)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "partial") || !strings.Contains(body, "event: error") ||
+		!strings.Contains(body, "api_error") || !strings.Contains(body, "upstream connection lost mid-stream") || !strings.HasSuffix(body, "\n\n") {
+		t.Fatalf("stream: %d %q", resp.StatusCode, body)
+	}
+}
+
+// 客户端在输出中途断开：上游请求随之取消，用量记成客户端取消（499），不记成成功。
+func TestStreamClientLeftRecordsCanceled(t *testing.T) {
+	svc, st := newTestServiceWith(t, streamUpstream(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	auth := importAndKey(t, srv)
+
+	resp := doReq(t, srv, http.MethodPost, "/v1/messages", auth, strings.Replace(messagesBody("hi"), `"max_tokens"`, `"stream":true,"max_tokens"`, 1))
+	var got []byte
+	buf := make([]byte, 4096)
+	for !strings.Contains(string(got), "partial") {
+		n, err := resp.Body.Read(buf)
+		got = append(got, buf[:n]...)
+		if err != nil {
+			t.Fatalf("断开前应收到第一段内容：%q %v", got, err)
+		}
+	}
+	resp.Body.Close()
+
+	for i := 0; ; i++ {
+		recs, _ := st.RecentUsage(context.Background(), 10)
+		if len(recs) > 0 && recs[0].APIKeyID > 0 {
+			r := recs[0]
+			if r.StatusCode != relay.StatusClientClosed || r.Credits != nil || !strings.Contains(string(r.Detail), `"kind":"canceled"`) ||
+				!strings.Contains(string(r.Detail), "输出中途断开") {
+				t.Fatalf("客户端中途断开应记成取消：%+v %s", r, r.Detail)
+			}
+			return
+		}
+		if i == 100 {
+			t.Fatal("没等到用量记录")
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+}
+
+// 流式中途上游推来异常帧：客户端在已收到的内容后面收到改写过的 error 事件，不带上游原文。
+func TestStreamErrorFrameSendsErrorEvent(t *testing.T) {
+	svc, _ := newTestServiceWith(t, streamUpstream(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(kiro.EncodeException("InternalServerException", []byte(`{"message":"backend shard 42 failed"}`)))
+	}))
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	auth := importAndKey(t, srv)
+
+	resp := doReq(t, srv, http.MethodPost, "/v1/messages", auth, strings.Replace(messagesBody("hi"), `"max_tokens"`, `"stream":true,"max_tokens"`, 1))
+	body := readBody(resp)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "partial") || strings.Contains(body, "shard 42") ||
+		!strings.Contains(body, "event: error") || !strings.Contains(body, "overloaded_error") || !strings.HasSuffix(body, "\n\n") {
+		t.Fatalf("stream: %d %q", resp.StatusCode, body)
+	}
+}

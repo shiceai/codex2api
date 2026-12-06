@@ -1,0 +1,108 @@
+package relay
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/shiceai/kiro2api/internal/kiro"
+	"github.com/shiceai/kiro2api/internal/logx"
+)
+
+// useRuntime 换一个数据面地址重建 relay（控制面仍是模拟上游，调度设置照旧），模拟连不上上游或上游中途断开。
+func (e *env) useRuntime(base string) {
+	e.t.Helper()
+	p := e.relay.Policy()
+	if err := e.relay.Close(context.Background()); err != nil {
+		e.t.Fatal(err)
+	}
+	client := kiro.NewClient(kiro.Options{RuntimeBase: base, ManagementBase: e.base, VersionURL: e.base + "/metadata"})
+	e.relay = New(client, e.store, e.enc)
+	e.relay.SetPolicy(p)
+	if err := e.relay.Reload(context.Background()); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// dropConns 起一个接上连接就断开的监听，返回地址：TCP 能连上，TLS 握手失败。
+func dropConns(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	return l.Addr().String()
+}
+
+// 到上游的 TLS 握手一直失败（线上见过经代理的 TLS handshake timeout）：请求没发到上游，号池只有一个账号也等一下
+// 再试一次，仍失败才回 503；不是代理故障，不暂停账号，用量记连不上上游。
+func TestUnsentRetriedOnSameAccount(t *testing.T) {
+	e := newEnv(t, "a")
+	e.useRuntime("https://" + dropConns(t))
+	ctx := logx.WithRequestID(context.Background(), "r-unsent")
+	start := time.Now()
+	_, err := e.relay.Generate(ctx, Request{Messages: messages(sonnet)})
+	var re *Error
+	if !errors.As(err, &re) || re.Status != http.StatusServiceUnavailable {
+		t.Fatalf("应回 503，实际 %v", err)
+	}
+	if took := time.Since(start); took < unsentRetryDelay {
+		t.Fatalf("重试前应等 %s，实际 %s 就返回了", unsentRetryDelay, took)
+	}
+	if paused := e.relay.Paused(); len(paused) != 0 {
+		t.Fatalf("不是代理故障，不应暂停账号：%v", paused)
+	}
+	rec, d := e.usageByRequest("r-unsent")
+	if rec.StatusCode != http.StatusServiceUnavailable || d.Error == nil || d.Error.Kind != KindTransport || len(d.Attempts) != 2 {
+		t.Fatalf("用量应记 503 连不上上游、两次尝试：status %d error %+v attempts %+v", rec.StatusCode, d.Error, d.Attempts)
+	}
+	for _, a := range d.Attempts {
+		if a.Result != KindTransport || a.AccountID != e.ids["a"] {
+			t.Fatalf("两次尝试都应是账号 a 连不上上游：%+v", d.Attempts)
+		}
+	}
+}
+
+// 请求发到上游之后连接断开：上游可能已经开始生成、扣了 credit，不在同一账号重试，只换号；只有一个账号时直接回 503。
+func TestSentFailureNotRetriedOnSameAccount(t *testing.T) {
+	e := newEnv(t, "a")
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = io.ReadAll(r.Body)
+		if c, _, err := http.NewResponseController(w).Hijack(); err == nil {
+			c.Close()
+		}
+	}))
+	defer srv.Close()
+	e.useRuntime(srv.URL)
+	ctx := logx.WithRequestID(context.Background(), "r-sent")
+	_, err := e.relay.Generate(ctx, Request{Messages: messages(sonnet)})
+	var re *Error
+	if !errors.As(err, &re) || re.Status != http.StatusServiceUnavailable {
+		t.Fatalf("应回 503，实际 %v", err)
+	}
+	if n := hits.Load(); n != 1 {
+		t.Fatalf("请求已经发到上游，不应在同一账号重发：上游收到 %d 次", n)
+	}
+	rec, d := e.usageByRequest("r-sent")
+	if rec.StatusCode != http.StatusServiceUnavailable || len(d.Attempts) != 1 || d.Attempts[0].Result != KindTransport {
+		t.Fatalf("用量应记 503、一次连不上上游的尝试：status %d attempts %+v", rec.StatusCode, d.Attempts)
+	}
+}

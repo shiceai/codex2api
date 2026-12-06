@@ -1,0 +1,72 @@
+# 检查：推送到 main 和收到 PR 时跑 scripts/check.sh（gofmt、go.mod 整洁、vet、staticcheck、带 -race 的测试、
+# 前端类型检查），再构建一次前端；另外构建一次镜像（只构建不推送），Dockerfile 出问题在合并时就发现，不拖到发版。
+# 发版流程（release.yml）也调用它。第三方 Action 按提交 SHA 固定，注释里是对应版本。
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# 同一个 PR 推了新提交时取消旧的检查；main 和发版的检查都跑完。
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PNPM_VERSION: 12.21.0
+  NODE_VERSION: '24'
+
+jobs:
+  check:
+    name: 检查
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: 完整检查（gofmt、vet、staticcheck、带 -race 的测试、前端类型检查）
+        run: bash scripts/check.sh
+      - name: 前端构建
+        working-directory: web
+        run: pnpm build
+
+  image:
+    name: 镜像构建
+    # 发版时 release.yml 在标签上调用本工作流，它自己的镜像任务会完整构建并推送，这里不重复。
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # 只构建 amd64：Dockerfile 缺文件、编译失败这类问题单架构就能发现，不用装 QEMU 模拟 arm64。
+      - name: 构建镜像（只构建，不推送）
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          build-args: VERSION=ci
+          tags: kiro2api:ci
+          load: true
+          push: false
+      - name: 冒烟：镜像能运行，版本号是构建时传入的
+        run: |
+          got=$(docker run --rm kiro2api:ci -version)
+          echo "镜像版本：$got"
+          [ "$got" = ci ]

@@ -1,0 +1,703 @@
+{
+  "models": [
+    {
+      "id": "auto",
+      "name": "Auto",
+      "max_input_tokens": 1000000,
+      "max_output_tokens": 64000
+    },
+    {
+      "id": "claude-opus-5.5",
+      "name": "Claude Opus 5.5",
+      "max_input_tokens": 1000000,
+      "max_output_tokens": 64000
+    },
+    {
+      "id": "claude-sonnet-5.5",
+      "name": "Claude Sonnet 5.5",
+      "max_input_tokens": 1000000,
+      "max_output_tokens": 64000
+    },
+    {
+      "id": "claude-haiku-5.5",
+      "name": "Claude Haiku 5.5",
+      "max_input_tokens": 1000000,
+      "max_output_tokens": 64000
+    },
+    {
+      "id": "amazon-ergo",
+      "name": "Amazon Ergo",
+      "max_input_tokens": 1000000,
+      "max_output_tokens": 64000
+    },
+    {
+      "id": "gpt-6.2-astra",
+      "name": "GPT 6.2 Astra",
+      "max_input_tokens": 986000,
+      "max_output_tokens": 64000
+    },
+    {
+      "id": "gpt-6-luna",
+      "name": "GPT 6 Luna",
+      "max_input_tokens": 986000,
+      "max_output_tokens": 64000
+    },
+    {
+      "id": "gpt-5.6-sol",
+      "name": "GPT 5.6 Sol",
+      "max_input_tokens": 986000,
+      "max_output_tokens": 64000
+    },
+    {
+      "id": "gpt-5.6-terra",
+      "name": "GPT 5.6 Terra",
+      "max_input_tokens": 986000,
+      "max_output_tokens": 64000
+    },
+    {
+      "id": "gpt-5.6-luna",
+      "name": "GPT 5.6 Luna",
+      "max_input_tokens": 986000,
+      "max_output_tokens": 64000
+    },
+    {
+      "id": "grok-4.7",
+      "name": "Grok 4.7",
+      "max_input_tokens": 500000,
+      "max_output_tokens": 64000
+    },
+    {
+      "id": "claude-opus-5",
+      "name": "Claude Opus 5",
+      "max_input_tokens": 1000000,
+      "max_output_tokens": 64000
+    },
+    {
+      "id": "claude-sonnet-5",
+      "name": "Claude Sonnet 5",
+      "max_input_tokens": 1000000,
+      "max_output_tokens": 64000
+    },
+    {
+      "id": "claude-opus-4.8",
+      "name": "Claude Opus 4.8",
+      "max_input_tokens": 1000000,
+      "max_output_tokens": 64000
+    },
+    {
+      "id": "claude-opus-4.7",
+      "name": "Claude Opus 4.7",
+      "max_input_tokens": 1000000,
+      "max_output_tokens": 64000
+    },
+    {
+      "id": "claude-opus-4.6",
+      "name": "Claude Opus 4.6",
+      "max_input_tokens": 1000000,
+      "max_output_tokens": 64000
+    },
+    {
+      "id": "claude-sonnet-4.6",
+      "name": "Claude Sonnet 4.6",
+      "max_input_tokens": 1000000,
+      "max_output_tokens": 64000
+    },
+    {
+      "id": "claude-opus-4.5",
+      "name": "Claude Opus 4.5",
+      "max_input_tokens": 200000,
+      "max_output_tokens": 64000
+    },
+    {
+      "id": "claude-sonnet-4.5",
+      "name": "Claude Sonnet 4.5",
+      "max_input_tokens": 200000,
+      "max_output_tokens": 64000
+    },
+    {
+      "id": "claude-haiku-4.5",
+      "name": "Claude Haiku 4.5",
+      "max_input_tokens": 200000,
+      "max_output_tokens": 64000
+    },
+    {
+      "id": "deepseek-3.2",
+      "name": "Deepseek v3.2",
+      "max_input_tokens": 164000,
+      "max_output_tokens": 64000
+    },
+    {
+      "id": "minimax-m2.5",
+      "name": "MiniMax M2.5",
+      "max_input_tokens": 196000,
+      "max_output_tokens": 64000
+    },
+    {
+      "id": "minimax-m2.1",
+      "name": "MiniMax M2.1",
+      "max_input_tokens": 196000,
+      "max_output_tokens": 64000
+    },
+    {
+      "id": "glm-5",
+      "name": "GLM 5",
+      "max_input_tokens": 200000,
+      "max_output_tokens": 64000
+    },
+    {
+      "id": "qwen3-coder-next",
+      "name": "Qwen3 Coder Next",
+      "max_input_tokens": 256000,
+      "max_output_tokens": 64000
+    }
+  ],
+  "prices": {
+    "status": {
+      "attempt_at": 1796305702979,
+      "sources": [
+        {
+          "vendor": "anthropic",
+          "url": "https://platform.claude.com/docs/en/about-claude/pricing.md",
+          "ok": true,
+          "prices": 17,
+          "success_at": 1796305702979
+        }
+      ]
+    },
+    "auto_sync": true,
+    "models": [
+      {
+        "model": "amazon-ergo",
+        "ids": [
+          "amazon-ergo"
+        ],
+        "price": null,
+        "official": null
+      },
+      {
+        "model": "auto",
+        "ids": [
+          "auto"
+        ],
+        "price": null,
+        "official": null
+      },
+      {
+        "model": "claude-haiku-4.5",
+        "ids": [
+          "claude-haiku-4.5"
+        ],
+        "price": {
+          "model": "claude-haiku-4-5",
+          "source": "official",
+          "vendor": "anthropic",
+          "name": "Claude Haiku 4.5",
+          "price": {
+            "input": 1000000,
+            "output": 5000000,
+            "cache_read": 100000,
+            "cache_write": 1250000,
+            "cache_write_1h": 2000000
+          },
+          "updated_at": 1796305702979
+        },
+        "official": {
+          "model": "claude-haiku-4-5",
+          "source": "official",
+          "vendor": "anthropic",
+          "name": "Claude Haiku 4.5",
+          "price": {
+            "input": 1000000,
+            "output": 5000000,
+            "cache_read": 100000,
+            "cache_write": 1250000,
+            "cache_write_1h": 2000000
+          },
+          "updated_at": 1796305702979
+        }
+      },
+      {
+        "model": "claude-haiku-5.5",
+        "ids": [
+          "claude-haiku-5.5"
+        ],
+        "price": {
+          "model": "claude-haiku-5-5",
+          "source": "official",
+          "vendor": "anthropic",
+          "name": "Claude Haiku 5.5",
+          "price": {
+            "input": 100000,
+            "output": 500000,
+            "cache_read": 10000,
+            "cache_write": 125000,
+            "cache_write_1h": 200000,
+            "tier": {
+              "threshold": 100000,
+              "input": 500000,
+              "output": 2500000,
+              "cache_read": 50000,
+              "cache_write": 625000,
+              "cache_write_1h": 1000000
+            }
+          },
+          "updated_at": 1796305702979
+        },
+        "official": {
+          "model": "claude-haiku-5-5",
+          "source": "official",
+          "vendor": "anthropic",
+          "name": "Claude Haiku 5.5",
+          "price": {
+            "input": 100000,
+            "output": 500000,
+            "cache_read": 10000,
+            "cache_write": 125000,
+            "cache_write_1h": 200000,
+            "tier": {
+              "threshold": 100000,
+              "input": 500000,
+              "output": 2500000,
+              "cache_read": 50000,
+              "cache_write": 625000,
+              "cache_write_1h": 1000000
+            }
+          },
+          "updated_at": 1796305702979
+        }
+      },
+      {
+        "model": "claude-opus-4.5",
+        "ids": [
+          "claude-opus-4.5"
+        ],
+        "price": {
+          "model": "claude-opus-4-5",
+          "source": "official",
+          "vendor": "anthropic",
+          "name": "Claude Opus 4.5",
+          "price": {
+            "input": 5000000,
+            "output": 25000000,
+            "cache_read": 500000,
+            "cache_write": 6250000,
+            "cache_write_1h": 10000000
+          },
+          "updated_at": 1796305702979
+        },
+        "official": {
+          "model": "claude-opus-4-5",
+          "source": "official",
+          "vendor": "anthropic",
+          "name": "Claude Opus 4.5",
+          "price": {
+            "input": 5000000,
+            "output": 25000000,
+            "cache_read": 500000,
+            "cache_write": 6250000,
+            "cache_write_1h": 10000000
+          },
+          "updated_at": 1796305702979
+        }
+      },
+      {
+        "model": "claude-opus-4.6",
+        "ids": [
+          "claude-opus-4.6"
+        ],
+        "price": {
+          "model": "claude-opus-4-6",
+          "source": "official",
+          "vendor": "anthropic",
+          "name": "Claude Opus 4.6",
+          "price": {
+            "input": 5000000,
+            "output": 25000000,
+            "cache_read": 500000,
+            "cache_write": 6250000,
+            "cache_write_1h": 10000000
+          },
+          "updated_at": 1796305702979
+        },
+        "official": {
+          "model": "claude-opus-4-6",
+          "source": "official",
+          "vendor": "anthropic",
+          "name": "Claude Opus 4.6",
+          "price": {
+            "input": 5000000,
+            "output": 25000000,
+            "cache_read": 500000,
+            "cache_write": 6250000,
+            "cache_write_1h": 10000000
+          },
+          "updated_at": 1796305702979
+        }
+      },
+      {
+        "model": "claude-opus-4.7",
+        "ids": [
+          "claude-opus-4.7"
+        ],
+        "price": {
+          "model": "claude-opus-4-7",
+          "source": "official",
+          "vendor": "anthropic",
+          "name": "Claude Opus 4.7",
+          "price": {
+            "input": 5000000,
+            "output": 25000000,
+            "cache_read": 500000,
+            "cache_write": 6250000,
+            "cache_write_1h": 10000000
+          },
+          "updated_at": 1796305702979
+        },
+        "official": {
+          "model": "claude-opus-4-7",
+          "source": "official",
+          "vendor": "anthropic",
+          "name": "Claude Opus 4.7",
+          "price": {
+            "input": 5000000,
+            "output": 25000000,
+            "cache_read": 500000,
+            "cache_write": 6250000,
+            "cache_write_1h": 10000000
+          },
+          "updated_at": 1796305702979
+        }
+      },
+      {
+        "model": "claude-opus-4.8",
+        "ids": [
+          "claude-opus-4.8"
+        ],
+        "price": {
+          "model": "claude-opus-4-8",
+          "source": "official",
+          "vendor": "anthropic",
+          "name": "Claude Opus 4.8",
+          "price": {
+            "input": 5000000,
+            "output": 25000000,
+            "cache_read": 500000,
+            "cache_write": 6250000,
+            "cache_write_1h": 10000000
+          },
+          "updated_at": 1796305702979
+        },
+        "official": {
+          "model": "claude-opus-4-8",
+          "source": "official",
+          "vendor": "anthropic",
+          "name": "Claude Opus 4.8",
+          "price": {
+            "input": 5000000,
+            "output": 25000000,
+            "cache_read": 500000,
+            "cache_write": 6250000,
+            "cache_write_1h": 10000000
+          },
+          "updated_at": 1796305702979
+        }
+      },
+      {
+        "model": "claude-opus-5",
+        "ids": [
+          "claude-opus-5"
+        ],
+        "price": {
+          "model": "claude-opus-5",
+          "source": "official",
+          "vendor": "anthropic",
+          "name": "Claude Opus 5",
+          "price": {
+            "input": 5000000,
+            "output": 25000000,
+            "cache_read": 500000,
+            "cache_write": 6250000,
+            "cache_write_1h": 10000000
+          },
+          "updated_at": 1796305702979
+        },
+        "official": {
+          "model": "claude-opus-5",
+          "source": "official",
+          "vendor": "anthropic",
+          "name": "Claude Opus 5",
+          "price": {
+            "input": 5000000,
+            "output": 25000000,
+            "cache_read": 500000,
+            "cache_write": 6250000,
+            "cache_write_1h": 10000000
+          },
+          "updated_at": 1796305702979
+        }
+      },
+      {
+        "model": "claude-opus-5.5",
+        "ids": [
+          "claude-opus-5.5"
+        ],
+        "price": {
+          "model": "claude-opus-5-5",
+          "source": "official",
+          "vendor": "anthropic",
+          "name": "Claude Opus 5.5",
+          "price": {
+            "input": 4000000,
+            "output": 20000000,
+            "cache_read": 200000,
+            "cache_write": 5000000,
+            "cache_write_1h": 8000000
+          },
+          "updated_at": 1796305702979
+        },
+        "official": {
+          "model": "claude-opus-5-5",
+          "source": "official",
+          "vendor": "anthropic",
+          "name": "Claude Opus 5.5",
+          "price": {
+            "input": 4000000,
+            "output": 20000000,
+            "cache_read": 200000,
+            "cache_write": 5000000,
+            "cache_write_1h": 8000000
+          },
+          "updated_at": 1796305702979
+        }
+      },
+      {
+        "model": "claude-sonnet-4.5",
+        "ids": [
+          "claude-sonnet-4.5"
+        ],
+        "price": null,
+        "official": null
+      },
+      {
+        "model": "claude-sonnet-4.6",
+        "ids": [
+          "claude-sonnet-4.6"
+        ],
+        "price": {
+          "model": "claude-sonnet-4-6",
+          "source": "official",
+          "vendor": "anthropic",
+          "name": "Claude Sonnet 4.6",
+          "price": {
+            "input": 3000000,
+            "output": 15000000,
+            "cache_read": 300000,
+            "cache_write": 3750000,
+            "cache_write_1h": 6000000
+          },
+          "updated_at": 1796305702979
+        },
+        "official": {
+          "model": "claude-sonnet-4-6",
+          "source": "official",
+          "vendor": "anthropic",
+          "name": "Claude Sonnet 4.6",
+          "price": {
+            "input": 3000000,
+            "output": 15000000,
+            "cache_read": 300000,
+            "cache_write": 3750000,
+            "cache_write_1h": 6000000
+          },
+          "updated_at": 1796305702979
+        }
+      },
+      {
+        "model": "claude-sonnet-5",
+        "ids": [
+          "claude-sonnet-5"
+        ],
+        "price": {
+          "model": "claude-sonnet-5",
+          "source": "official",
+          "vendor": "anthropic",
+          "name": "Claude Sonnet 5",
+          "price": {
+            "input": 2000000,
+            "output": 10000000,
+            "cache_read": 200000,
+            "cache_write": 2500000,
+            "cache_write_1h": 4000000
+          },
+          "updated_at": 1796305702979
+        },
+        "official": {
+          "model": "claude-sonnet-5",
+          "source": "official",
+          "vendor": "anthropic",
+          "name": "Claude Sonnet 5",
+          "price": {
+            "input": 2000000,
+            "output": 10000000,
+            "cache_read": 200000,
+            "cache_write": 2500000,
+            "cache_write_1h": 4000000
+          },
+          "updated_at": 1796305702979
+        }
+      },
+      {
+        "model": "claude-sonnet-5.5",
+        "ids": [
+          "claude-sonnet-5.5"
+        ],
+        "price": {
+          "model": "claude-sonnet-5-5",
+          "source": "official",
+          "vendor": "anthropic",
+          "name": "Claude Sonnet 5.5",
+          "price": {
+            "input": 2000000,
+            "output": 10000000,
+            "cache_read": 100000,
+            "cache_write": 2500000,
+            "cache_write_1h": 4000000
+          },
+          "updated_at": 1796305702979
+        },
+        "official": {
+          "model": "claude-sonnet-5-5",
+          "source": "official",
+          "vendor": "anthropic",
+          "name": "Claude Sonnet 5.5",
+          "price": {
+            "input": 2000000,
+            "output": 10000000,
+            "cache_read": 100000,
+            "cache_write": 2500000,
+            "cache_write_1h": 4000000
+          },
+          "updated_at": 1796305702979
+        }
+      },
+      {
+        "model": "deepseek-3.2",
+        "ids": [
+          "deepseek-3.2"
+        ],
+        "price": null,
+        "official": null
+      },
+      {
+        "model": "glm-5",
+        "ids": [
+          "glm-5"
+        ],
+        "price": null,
+        "official": null
+      },
+      {
+        "model": "gpt-5.6-luna",
+        "ids": [
+          "gpt-5.6-luna"
+        ],
+        "price": null,
+        "official": null
+      },
+      {
+        "model": "gpt-5.6-sol",
+        "ids": [
+          "gpt-5.6-sol"
+        ],
+        "price": null,
+        "official": null
+      },
+      {
+        "model": "gpt-5.6-terra",
+        "ids": [
+          "gpt-5.6-terra"
+        ],
+        "price": null,
+        "official": null
+      },
+      {
+        "model": "gpt-6-luna",
+        "ids": [
+          "gpt-6-luna"
+        ],
+        "price": null,
+        "official": null
+      },
+      {
+        "model": "gpt-6.2-astra",
+        "ids": [
+          "gpt-6.2-astra"
+        ],
+        "price": null,
+        "official": null
+      },
+      {
+        "model": "grok-4.7",
+        "ids": [
+          "grok-4.7"
+        ],
+        "price": null,
+        "official": null
+      },
+      {
+        "model": "minimax-m2.1",
+        "ids": [
+          "minimax-m2.1"
+        ],
+        "price": null,
+        "official": null
+      },
+      {
+        "model": "minimax-m2.5",
+        "ids": [
+          "minimax-m2.5"
+        ],
+        "price": null,
+        "official": null
+      },
+      {
+        "model": "qwen3-coder-next",
+        "ids": [
+          "qwen3-coder-next"
+        ],
+        "price": null,
+        "official": null
+      }
+    ]
+  },
+  "model_names": {
+    "families": [],
+    "models": [
+      "amazon-ergo",
+      "auto",
+      "claude-haiku-4.5",
+      "claude-haiku-5.5",
+      "claude-opus-4.5",
+      "claude-opus-4.6",
+      "claude-opus-4.7",
+      "claude-opus-4.8",
+      "claude-opus-5",
+      "claude-opus-5.5",
+      "claude-sonnet-4.5",
+      "claude-sonnet-4.6",
+      "claude-sonnet-5",
+      "claude-sonnet-5.5",
+      "deepseek-3.2",
+      "glm-5",
+      "gpt-5.6-luna",
+      "gpt-5.6-sol",
+      "gpt-5.6-terra",
+      "gpt-6-luna",
+      "gpt-6.2-astra",
+      "grok-4.7",
+      "minimax-m2.1",
+      "minimax-m2.5",
+      "qwen3-coder-next"
+    ]
+  }
+}

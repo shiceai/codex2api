@@ -1,0 +1,145 @@
+import type { FailureSource, UsageAffinity, UsageRecord } from '@/api/client'
+
+// 用量和冷却里的结果分类对应的中文名：后端 kiro.ErrorKind（上游错误），加上 success、transport，
+// 以及没拿到上游响应的失败（relay 的 Kind* 常量）和流式中途断开。
+export const resultLabels: Record<string, string> = {
+  success: '成功',
+  transport: '连接失败',
+  proxy: '代理故障',
+  unauthorized: 'Key 失效',
+  tos_violation: '账号被停用',
+  version_unsupported: '版本太旧',
+  forbidden: '无权访问',
+  quota_exhausted: '额度耗尽',
+  rate_limit: '限流',
+  model_capacity: '容量不足',
+  server_error: '上游 5xx',
+  client_error: '请求错误',
+  invalid_request: '请求格式不对',
+  request_too_large: '请求体太大',
+  remote_image: '图片链接处理失败',
+  no_account: '无可用账号',
+  model_not_found: '模型不存在',
+  canceled: '客户端取消',
+  key_quota: '密钥额度用完',
+  model_not_allowed: '密钥不允许该模型',
+  stream_idle: '流式空闲超时',
+  pool_paused: '号池暂停',
+}
+
+// 失败来源：状态列在状态码前标出错误是谁给的（label），悬停说明里写全（hint）。
+export const sourceLabels: Record<FailureSource, string> = { upstream: '上游', gateway: '网关', network: '网络', client: '客户端' }
+export const sourceHints: Record<FailureSource, string> = {
+  upstream: '上游返回错误',
+  gateway: '网关拦截或中止',
+  network: '连不上上游',
+  client: '客户端在拿到结果前断开',
+}
+
+export function resultLabel(kind: string): string {
+  return resultLabels[kind] ?? kind
+}
+
+// User-Agent 的第一段（产品名/版本），如 "Python-urllib/3.15"；表格里放不下整串。
+export function uaShort(ua: string): string {
+  return ua.trim().split(/\s+/)[0] ?? ''
+}
+
+// 推理强度：档位原样显示；"budget:N" 显示为思考预算。
+export function reasoningText(v: string): string {
+  if (!v.startsWith('budget:')) return v
+  const n = Number(v.slice('budget:'.length))
+  if (n < 0) return '动态'
+  return n === 0 ? '不思考' : `预算 ${n.toLocaleString()}`
+}
+export function reasoningClass(v: string): string {
+  const tones: Record<string, string> = {
+    low: 'border-border text-muted-foreground',
+    medium: 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+    high: 'border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300',
+    xhigh: 'border-orange-500/30 bg-orange-500/10 text-orange-700 dark:text-orange-300',
+  }
+  return tones[v] ?? 'border-border text-foreground'
+}
+
+export function isOK(code: number): boolean {
+  return code >= 200 && code < 300
+}
+
+// 速率 = (输出 + 推理) ÷ 总耗时，即整个请求的实际吞吐（含排队和首字前的时间）。不用"总耗时 − 首字"：上游常把
+// 流式回复憋到最后一次发完（首字几乎等于总耗时），分母只剩几毫秒，会算出几千甚至上百万 tok/s。
+// 按快慢上色：≥ 30 tok/s 绿，10～30 橙，< 10 红。输出加推理不足 20 个 token 时不评价（输出太短，速率主要被
+// 固定开销拉低），显示灰色。出错或没有输出时不算。
+const rateFast = 30
+const rateSlow = 10
+const rateMinTokens = 20
+export interface Rate {
+  text: string
+  tone: string
+  note: string
+}
+export function rateOf(r: UsageRecord): Rate {
+  const tokens = r.output_tokens + (r.thoughts_tokens ?? 0)
+  const ms = r.latency_ms
+  if (!isOK(r.status_code) || tokens <= 0 || ms <= 0) return { text: '—', tone: 'text-muted-foreground', note: '' }
+  const v = (tokens / ms) * 1000
+  const text = `${v >= 100 ? Math.round(v) : v.toFixed(1)} tok/s`
+  if (tokens < rateMinTokens) return { text, tone: 'text-muted-foreground', note: `输出太少（${tokens} 个 token），速率不具参考性` }
+  if (v >= rateFast) return { text, tone: 'text-emerald-700 dark:text-emerald-400', note: `快（≥ ${rateFast} tok/s）` }
+  if (v >= rateSlow) return { text, tone: 'text-amber-700 dark:text-amber-400', note: `一般（${rateSlow}～${rateFast} tok/s）` }
+  return { text, tone: 'text-red-600 dark:text-red-400', note: `慢（< ${rateSlow} tok/s）` }
+}
+
+// 管理端的账号检测记进用量时密钥 ID 为 0（真实的 Key 从 1 开始），显示为"账号检测"；测量 Kiro 系统提示的请求
+// （设置 → 价格的"扣除 Kiro 系统提示"）为 -1，显示为"系统提示测量"。
+export const PROBE_KEY_ID = 0
+export const PROBE_KEY_LABEL = '账号检测'
+export const MEASURE_KEY_ID = -1
+export const MEASURE_KEY_LABEL = '系统提示测量'
+
+// 会话粘性换号的原因（原账号这次为什么不能接）。临时借号时原账号很快能恢复，改绑时恢复不了。
+const affinityReasons: Record<string, string> = {
+  unavailable: '原账号不可用（停用、删除、代理停用，或不支持这个模型）',
+  failed: '原账号这次请求失败，换号重试',
+  paused: '原账号的代理连不上',
+  cooldown: '原账号这个模型在冷却',
+  busy: '原账号并发已满',
+  low_quota: '原账号这个模型的额度低于避让阈值',
+}
+
+// 结束原因（Messages 的 stop_reason）：label 是详情里的写法；short、hint 只有回复不完整的几种有，是列表上标出的小字和悬停说明。
+const stopReasons: Record<string, { label: string; short?: string; hint?: string }> = {
+  end_turn: { label: '正常结束' },
+  tool_use: { label: '调用工具' },
+  stop_sequence: { label: '遇到停止序列' },
+  max_tokens: { label: '达到输出上限', short: '截断', hint: '输出到了 max_tokens 上限，回复不完整' },
+  refusal: { label: '拒答', short: '拒答', hint: '上游内容过滤，拒绝回答' },
+  model_context_window_exceeded: { label: '上下文已满', short: '上下文满', hint: '对话占满了模型的上下文窗口，回复不完整' },
+}
+
+// stopReasonInfo 返回结束原因的写法，没记（失败的请求、老记录）时为 undefined；不认识的值原样显示。
+export function stopReasonInfo(reason?: string): { label: string; short?: string; hint?: string } | undefined {
+  if (!reason) return undefined
+  return stopReasons[reason] ?? { label: reason }
+}
+
+// 会话粘性按什么认的对话（老记录没有，当时都按首条消息）。
+const affinitySources: Record<string, string> = {
+  claude_code: '按 Claude Code 会话',
+  claude_code_agent: '按 Claude Code 子代理',
+  header: '按 X-Session-Id',
+  prompt_cache_key: '按 prompt_cache_key',
+  first_message: '按首条消息',
+}
+
+// affinityText 是用量详情里"会话"一行：沿用绑定的账号、临时借号或改绑（原因）、新对话；灰色补充原账号和认对话的依据。
+export function affinityText(a: UsageAffinity): { value: string; muted?: string } {
+  const source = a.source ? affinitySources[a.source] : undefined
+  if (a.result === 'hit') return { value: '沿用绑定的账号', muted: source }
+  if (a.result === 'new') return { value: '新对话', muted: source }
+  const from = a.from_account || (a.from_account_id ? `#${a.from_account_id}` : '')
+  const muted = [from ? `原 ${from}` : '', source ?? ''].filter(Boolean).join(' · ')
+  const reason = affinityReasons[a.reason ?? ''] ?? '原账号不能接'
+  if (a.result === 'diverted') return { value: `临时借号：${reason}`, muted: [muted, '之后仍用原账号'].filter(Boolean).join(' · ') }
+  return { value: `换号并改绑：${reason}`, muted: muted || undefined }
+}

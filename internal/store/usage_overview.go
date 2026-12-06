@@ -1,0 +1,188 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+)
+
+// 概览页用的用量统计：一段时间的合计、全部用量的总计、请求健康的分桶、成功请求的耗时、按账号的用量。
+
+// UsageSummary 是一段时间内的用量合计。
+type UsageSummary struct {
+	Requests     int64 `json:"requests"`
+	Successes    int64 `json:"successes"` // 2xx 的请求数
+	PromptTokens int64 `json:"prompt_tokens"`
+	OutputTokens int64 `json:"output_tokens"`
+	CachedTokens int64 `json:"cached_tokens"` // 输入里命中缓存的部分（含在 PromptTokens 里）
+	TotalTokens  int64 `json:"total_tokens"`
+	CostNanos    int64 `json:"cost_nanos"`
+	// Unpriced 是有 Token 却没算出费用的请求数（模型没有价格），费用合计因此偏低。
+	Unpriced int64 `json:"unpriced"`
+	// Credits 是上游计量的 credit 消耗合计。
+	Credits float64 `json:"credits"`
+}
+
+// summaryColumns 是 UsageSummary 各字段的聚合表达式，按字段顺序；用量清理归档时用同一组表达式（见 PurgeUsageBatch）。
+const summaryColumns = `COUNT(*), COALESCE(SUM(status_code BETWEEN 200 AND 299), 0),
+	COALESCE(SUM(prompt_tokens), 0), COALESCE(SUM(output_tokens), 0), COALESCE(SUM(cached_tokens), 0),
+	COALESCE(SUM(total_tokens), 0), COALESCE(SUM(cost_nanos), 0),
+	COALESCE(SUM(cost_nanos IS NULL AND total_tokens > 0), 0), COALESCE(SUM(credits), 0)`
+
+func (u *UsageSummary) scanArgs() []any {
+	return []any{&u.Requests, &u.Successes, &u.PromptTokens, &u.OutputTokens, &u.CachedTokens, &u.TotalTokens,
+		&u.CostNanos, &u.Unpriced, &u.Credits}
+}
+
+func (u *UsageSummary) add(o UsageSummary) {
+	u.Requests += o.Requests
+	u.Successes += o.Successes
+	u.PromptTokens += o.PromptTokens
+	u.OutputTokens += o.OutputTokens
+	u.CachedTokens += o.CachedTokens
+	u.TotalTokens += o.TotalTokens
+	u.CostNanos += o.CostNanos
+	u.Unpriced += o.Unpriced
+	u.Credits += o.Credits
+}
+
+// UsageSummaryBetween 返回 [from, to)（Unix 毫秒）内的用量合计；to 为 0 时不设上限。
+func (s *Store) UsageSummaryBetween(ctx context.Context, from, to int64) (UsageSummary, error) {
+	var u UsageSummary
+	q := `SELECT ` + summaryColumns + ` FROM usage_records WHERE created_at >= ?`
+	args := []any{from}
+	if to > 0 {
+		q += ` AND created_at < ?`
+		args = append(args, to)
+	}
+	err := s.reader.QueryRowContext(ctx, q, args...).Scan(u.scanArgs()...)
+	return u, err
+}
+
+// UsageTotals 是全部用量的总计：清理掉的（usage_archive）加还在的记录，不受保留天数影响。
+// Since 是统计起点：最早一条记录的时间（Unix 毫秒），没有任何记录时为 0。
+type UsageTotals struct {
+	UsageSummary
+	Since int64 `json:"since"`
+}
+
+// UsageTotals 返回全部用量的总计。
+func (s *Store) UsageTotals(ctx context.Context) (UsageTotals, error) {
+	var t UsageTotals
+	var oldest sql.NullInt64
+	args := append(t.scanArgs(), &oldest)
+	if err := s.reader.QueryRowContext(ctx, `SELECT `+summaryColumns+`, MIN(created_at) FROM usage_records`).
+		Scan(args...); err != nil {
+		return t, err
+	}
+	t.Since = oldest.Int64
+	var archived UsageSummary
+	var first int64
+	err := s.reader.QueryRowContext(ctx, `
+		SELECT requests, successes, prompt_tokens, output_tokens, cached_tokens, total_tokens, cost_nanos, unpriced, credits, first_at
+		FROM usage_archive WHERE id = 1`).Scan(append(archived.scanArgs(), &first)...)
+	switch {
+	case err == sql.ErrNoRows:
+		return t, nil
+	case err != nil:
+		return t, err
+	}
+	t.add(archived)
+	if first > 0 && (t.Since == 0 || first < t.Since) {
+		t.Since = first
+	}
+	return t, nil
+}
+
+// HealthCount 是请求健康的一格（从 since 起每 bucketMs 一格）里同一结果的请求数：OK 为 2xx，Kind 是失败分类
+// （用量详情的 error.kind，成功或没有分类的老记录为空）。
+type HealthCount struct {
+	Bucket int64 // 这一格的起点，Unix 毫秒
+	OK     bool
+	Kind   string
+	Count  int64
+}
+
+// UsageHealth 返回 since 以来按 bucketMs 分格、按结果和失败分类汇总的请求数，只含有记录的格子。
+func (s *Store) UsageHealth(ctx context.Context, since, bucketMs int64) ([]HealthCount, error) {
+	rows, err := s.reader.QueryContext(ctx, `
+		SELECT ((created_at - ?1) / ?2) * ?2 + ?1 AS bucket, status_code BETWEEN 200 AND 299 AS ok,
+		       COALESCE(CASE WHEN json_valid(detail_json) THEN json_extract(detail_json, '$.error.kind') END, '') AS kind,
+		       COUNT(*)
+		FROM usage_records WHERE created_at >= ?1
+		GROUP BY bucket, ok, kind ORDER BY bucket`, since, bucketMs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []HealthCount
+	for rows.Next() {
+		var h HealthCount
+		if err := rows.Scan(&h.Bucket, &h.OK, &h.Kind, &h.Count); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+// UsageLatency 是一条成功请求的耗时：FirstTokenMs 是首字时间（只有流式有），LatencyMs 是总耗时。
+type UsageLatency struct {
+	CreatedAt    int64
+	FirstTokenMs *int64
+	LatencyMs    int64
+}
+
+// UsageLatencies 返回 since 以来成功（2xx）请求的耗时，按时间升序，供算每小时的分位数。
+func (s *Store) UsageLatencies(ctx context.Context, since int64) ([]UsageLatency, error) {
+	rows, err := s.reader.QueryContext(ctx, `
+		SELECT created_at, first_token_ms, latency_ms FROM usage_records
+		WHERE created_at >= ? AND status_code BETWEEN 200 AND 299 ORDER BY created_at`, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []UsageLatency
+	for rows.Next() {
+		var l UsageLatency
+		var first sql.NullInt64
+		if err := rows.Scan(&l.CreatedAt, &first, &l.LatencyMs); err != nil {
+			return nil, err
+		}
+		l.FirstTokenMs = nullInt(first)
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
+// AccountUsageStat 是一个账号在一段时间内的用量。
+type AccountUsageStat struct {
+	AccountID   int64 `json:"account_id"`
+	Requests    int64 `json:"requests"`
+	Errors      int64 `json:"errors"` // 非 2xx 的请求数
+	TotalTokens int64 `json:"total_tokens"`
+	// Credits 是上游计量的 credit 消耗合计。
+	Credits float64 `json:"credits"`
+	LastAt  int64   `json:"last_at"` // 最近一次请求的时间，Unix 毫秒
+}
+
+// UsageByAccount 返回 since 以来各账号的用量（没选到账号就失败的请求不算），按请求数降序。
+func (s *Store) UsageByAccount(ctx context.Context, since int64) ([]*AccountUsageStat, error) {
+	rows, err := s.reader.QueryContext(ctx, `
+		SELECT account_id, COUNT(*), COALESCE(SUM(status_code NOT BETWEEN 200 AND 299), 0),
+		       COALESCE(SUM(total_tokens), 0), COALESCE(SUM(credits), 0), MAX(created_at)
+		FROM usage_records WHERE created_at >= ? AND account_id > 0
+		GROUP BY account_id ORDER BY COUNT(*) DESC, account_id`, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*AccountUsageStat
+	for rows.Next() {
+		var a AccountUsageStat
+		if err := rows.Scan(&a.AccountID, &a.Requests, &a.Errors, &a.TotalTokens, &a.Credits, &a.LastAt); err != nil {
+			return nil, err
+		}
+		out = append(out, &a)
+	}
+	return out, rows.Err()
+}

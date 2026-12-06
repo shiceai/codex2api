@@ -1,0 +1,145 @@
+package relay
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/shiceai/kiro2api/internal/pool"
+	"github.com/shiceai/kiro2api/internal/store"
+)
+
+// 会话粘性：同一对话优先用上次的账号。上游的隐式缓存按账号，换号就命中不了；账号变了派生出的会话 ID
+// 也会变，绑了代理时还会在几个出口之间跳。
+//
+// 对话按"API Key + 请求的模型名 + 会话标识"认：客户端给了会话标识（Claude Code 的会话头、X-Session-Id，
+// 见 Request.Session）就用它，没有时用发给上游的会话 ID。记下对话绑定的账号。只在内存里，闲置超过 Policy.StickyTTL 失效，最多 affinityLimit
+// 个对话，重启后清空（对话重新选号）。
+//
+// 绑定的账号这次接不了时换号：它在 pool.HoldWindow 内能恢复（并发满、短冷却、代理暂停）就只是临时借号，
+// 绑定不变，下个请求回到它；恢复不了（停用、额度耗尽、长冷却、额度低于避让阈值等）才改绑到这次成功的账号。
+// 严格方式下它只是并发已满时先等它的名额（最多 Policy.SlotWait），等不到再临时借号。
+
+// 会话粘性的方式（Policy.Sticky）。
+const (
+	StickyOff       = "off"       // 关闭：每个请求按选号方式选账号
+	StickyPreferred = "preferred" // 优先：绑定的账号暂时接不了时临时借号，不改绑
+	StickyStrict    = "strict"    // 严格：在优先的基础上，绑定的账号并发已满时先等它的名额
+)
+
+// affinityLimit 是最多记住的对话数。
+const affinityLimit = 50_000
+
+// 会话粘性的结果（用量详情里的 affinity.result）。
+const (
+	AffinityHit      = "hit"      // 沿用绑定的账号
+	AffinityDiverted = "diverted" // 绑定的账号暂时接不了，临时借了别的账号，绑定不变（原因见 pool.Affinity*）
+	AffinitySwitched = "switched" // 绑定的账号恢复不了，换号并改绑到新账号（原因见 pool.Affinity*）
+	AffinityNew      = "new"      // 新对话：没有记录，或已经过期
+)
+
+type affinityEntry struct {
+	accountID int64
+	used      time.Time
+}
+
+// affinityStore 是对话到账号的记录，可并发使用。
+type affinityStore struct {
+	mu      sync.Mutex
+	entries map[string]affinityEntry
+	limit   int
+}
+
+func newAffinityStore(limit int) *affinityStore {
+	return &affinityStore{entries: map[string]affinityEntry{}, limit: limit}
+}
+
+// get 返回对话上次用的账号；没有记录或闲置超过 ttl 时返回 0。
+func (s *affinityStore) get(key string, now time.Time, ttl time.Duration) int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.entries[key]
+	if !ok {
+		return 0
+	}
+	if now.Sub(e.used) > ttl {
+		delete(s.entries, key)
+		return 0
+	}
+	return e.accountID
+}
+
+// set 记下对话这次用的账号。满了先清过期的，还满就清掉最久没用的十分之一。
+func (s *affinityStore) set(key string, accountID int64, now time.Time, ttl time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.entries[key]; !ok && len(s.entries) >= s.limit {
+		for k, e := range s.entries {
+			if now.Sub(e.used) > ttl {
+				delete(s.entries, k)
+			}
+		}
+		if len(s.entries) >= s.limit {
+			keys := make([]string, 0, len(s.entries))
+			for k := range s.entries {
+				keys = append(keys, k)
+			}
+			sort.Slice(keys, func(i, j int) bool { return s.entries[keys[i]].used.Before(s.entries[keys[j]].used) })
+			for _, k := range keys[:max(len(keys)/10, 1)] {
+				delete(s.entries, k)
+			}
+		}
+	}
+	s.entries[key] = affinityEntry{accountID: accountID, used: now}
+}
+
+// touch 续期对话的绑定，账号不变（临时借号成功时用）；没有记录时什么都不做。
+func (s *affinityStore) touch(key string, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e, ok := s.entries[key]; ok {
+		e.used = now
+		s.entries[key] = e
+	}
+}
+
+// affinityKey 返回请求所属对话的粘性键和认对话的依据（store.Session*）：客户端给了会话标识就用它，否则用发给上游的
+// 会话 ID（Claude Code 的会话，或按系统提示和第一条用户消息派生，见 kiro.Request.ConversationID）。
+// 依据也进哈希，不同来源的标识不会撞在一起。
+func affinityKey(req Request) (key, source string) {
+	id, source := req.Session, req.SessionSource
+	if id == "" && req.built != nil {
+		id, source = req.built.ConversationID, store.SessionFirstMessage
+	}
+	if id == "" {
+		return "", ""
+	}
+	sum := sha256.Sum256([]byte(fmt.Sprintf("key:%d", req.APIKeyID) + "\x00" + req.model() + "\x00" + source + "\x00" + id))
+	return hex.EncodeToString(sum[:16]), source
+}
+
+// affinityDetail 是用量详情里的会话粘性：prefer 是绑定的账号（0 表示新对话），lease 是这次选中的账号，
+// source 是认对话的依据。换了账号时按绑定的账号能否在 pool.HoldWindow 内恢复，分成临时借号和改绑；
+// 绑定的账号已不在 scope 里（改了分组）算改绑。
+func (r *Relay) affinityDetail(scope pool.Scope, prefer int64, lease *pool.Lease, source, model string) *store.UsageAffinity {
+	switch {
+	case prefer == 0:
+		return &store.UsageAffinity{Result: AffinityNew, Source: source}
+	case lease.Account.ID == prefer:
+		return &store.UsageAffinity{Result: AffinityHit, Source: source}
+	}
+	result := AffinitySwitched
+	if r.pool.Recoverable(scope, prefer, model, pool.HoldWindow) {
+		result = AffinityDiverted
+	}
+	d := &store.UsageAffinity{Result: result, Reason: lease.Affinity, FromAccountID: prefer, Source: source}
+	for _, a := range r.pool.Accounts() {
+		if a.ID == prefer {
+			d.FromAccount = a.Label()
+		}
+	}
+	return d
+}
