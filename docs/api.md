@@ -22,6 +22,8 @@
   （Anthropic SDK、Claude Code 都带）时返回 Anthropic 格式，否则返回 OpenAI 格式。
 - API Key 放在 `x-api-key` 或 `Authorization: Bearer` 里。请求体最大 32 MiB（和官方一样），超过时返回 413，用量里记一条
   "请求体太大"（模型取请求体前面读到的部分，取不到时为空）。
+- 请求体可以按 `Content-Encoding` 压缩（`gzip`、`deflate`、`zstd`，Codex 会压缩请求体），32 MiB 的上限按解压后算；
+  不支持的编码返回 400。
 - 错误按各自接口的格式返回：Anthropic 是 `{"type":"error","error":{...}}`，OpenAI（Chat Completions、Responses）是
   `{"error":{"message":...,"type":...}}`。流式响应开始后上游再出错时，流里补一个错误事件（Anthropic 是 `error` 事件，
   Chat Completions 是一个只有 `error` 的数据块再加 `data: [DONE]`，Responses 是 `response.failed` 事件），客户端据此知道
