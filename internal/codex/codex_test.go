@@ -1,0 +1,431 @@
+package codex
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/klauspost/compress/zstd"
+
+	"github.com/shiceai/codex2api/internal/upstream"
+)
+
+// makeJWT 造一个不签名的 JWT（适配只解码不验签）。
+func makeJWT(t *testing.T, claims map[string]any) string {
+	t.Helper()
+	enc := func(v any) string {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return base64.RawURLEncoding.EncodeToString(raw)
+	}
+	return enc(map[string]string{"alg": "RS256", "typ": "JWT"}) + "." + enc(claims) + ".sig"
+}
+
+func accessToken(t *testing.T, exp time.Time, plan string) string {
+	return makeJWT(t, map[string]any{"exp": exp.Unix(), "https://api.openai.com/profile": map[string]any{"email": "alice@example.com"},
+		"https://api.openai.com/auth": map[string]any{"chatgpt_account_id": "acct-1", "chatgpt_user_id": "user-1", "chatgpt_plan_type": plan}})
+}
+
+// fakeBackend 是假的 ChatGPT 后端和 OAuth：记下收到的请求，令牌刷新时轮换 refresh token。
+type fakeBackend struct {
+	t           *testing.T
+	mu          sync.Mutex
+	refreshes   int
+	refreshErr  string // 非空时刷新回 400，error.code 是它
+	rt          string // 当前有效的 refresh token
+	newAccess   string
+	lastHeader  http.Header
+	lastBody    map[string]any
+	genStatus   int
+	genBody     string
+	usageStatus int
+}
+
+func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch r.URL.Path {
+	case "/oauth/token":
+		var req map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if req["client_id"] != oauthClientID || req["grant_type"] != "refresh_token" {
+			f.t.Errorf("刷新请求不对：%v", req)
+		}
+		f.refreshes++
+		if f.refreshErr != "" || req["refresh_token"] != f.rt {
+			code := f.refreshErr
+			if code == "" {
+				code = "refresh_token_reused"
+			}
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":{"code":"`+code+`","message":"bad refresh token `+req["refresh_token"]+`"}}`)
+			return
+		}
+		f.rt = "rt-new"
+		_ = json.NewEncoder(w).Encode(map[string]string{"access_token": f.newAccess, "refresh_token": f.rt})
+	case "/backend-api/codex/models":
+		f.lastHeader = r.Header.Clone()
+		if r.URL.Query().Get("client_version") != clientVersion {
+			f.t.Errorf("模型目录没带 client_version：%s", r.URL.RawQuery)
+		}
+		_, _ = io.WriteString(w, `{"models":[{"slug":"gpt-5.5","display_name":"GPT-5.5","priority":1,"context_window":272000},
+			{"slug":"gpt-5.5-codex-mini","display_name":"GPT-5.5-Codex-Mini","priority":5},
+			{"slug":"gpt-5.3-codex-spark","display_name":"GPT-5.3-Codex-Spark","priority":3}]}`)
+	case "/backend-api/wham/usage":
+		if f.usageStatus != 0 {
+			w.WriteHeader(f.usageStatus)
+			_, _ = io.WriteString(w, `{"detail":"Unauthorized"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"plan_type":"pro","rate_limit":{"allowed":true,"limit_reached":false,
+			"primary_window":{"used_percent":25,"limit_window_seconds":18000,"reset_at":1900000000},
+			"secondary_window":{"used_percent":60,"limit_window_seconds":604800,"reset_after_seconds":3600}},
+			"additional_rate_limits":[{"limit_name":"GPT-5.3-Codex-Spark","rate_limit":{"primary_window":{"used_percent":100,"limit_window_seconds":604800,"reset_at":1900000100}}},
+			{"limit_name":"unknown-model","rate_limit":{"primary_window":{"used_percent":5}}}]}`)
+	case "/backend-api/codex/responses":
+		f.lastHeader = r.Header.Clone()
+		zr, err := zstd.NewReader(r.Body)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		raw, err := io.ReadAll(zr)
+		if err != nil {
+			f.t.Errorf("请求体不是 zstd：%v", err)
+		}
+		f.lastBody = nil
+		_ = json.Unmarshal(raw, &f.lastBody)
+		if f.genStatus != 0 {
+			w.WriteHeader(f.genStatus)
+			_, _ = io.WriteString(w, f.genBody)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}\n\n"+
+			"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n"+
+			"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"output\":[],"+
+			"\"usage\":{\"input_tokens\":10,\"input_tokens_details\":{\"cached_tokens\":4},\"output_tokens\":7,\"output_tokens_details\":{\"reasoning_tokens\":3}}}}\n\n")
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func newTestAdapter(t *testing.T, f *fakeBackend, now time.Time) (*Adapter, *http.Client) {
+	t.Helper()
+	f.t = t
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
+	return &Adapter{now: func() time.Time { return now }, backend: srv.URL + "/backend-api", token: srv.URL + "/oauth/token"}, srv.Client()
+}
+
+func TestParseImport(t *testing.T) {
+	at := makeJWT(t, map[string]any{"exp": 1})
+	cases := []struct {
+		name, raw             string
+		access, refresh, acct string
+		bad                   bool
+	}{
+		{name: "auth.json", raw: `{"OPENAI_API_KEY":null,"tokens":{"id_token":"x.y.z","access_token":"` + at + `","refresh_token":"rt-1","account_id":"acct-9"},"last_refresh":"2026-12-01T00:00:00Z"}`,
+			access: at, refresh: "rt-1", acct: "acct-9"},
+		{name: "驼峰三件套", raw: `{"accessToken":"` + at + `","refreshToken":"rt-2"}`, access: at, refresh: "rt-2"},
+		{name: "accounts 一项", raw: `{"accounts":[{"credentials":{"refresh_token":"rt-3"}}]}`, refresh: "rt-3"},
+		{name: "data.accounts 一项", raw: `{"data":{"accounts":[{"refreshToken":"rt-4"}]}}`, refresh: "rt-4"},
+		{name: "单个 access token", raw: at, access: at},
+		{name: "单个 refresh token", raw: "rt_abc", refresh: "rt_abc"},
+		{name: "accounts 多项", raw: `{"accounts":[{"refresh_token":"a"},{"refresh_token":"b"}]}`, bad: true},
+		{name: "没有令牌", raw: `{"OPENAI_API_KEY":"sk-x"}`, bad: true},
+		{name: "带空白的文本", raw: "not a token", bad: true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := parseImport(c.raw)
+			if c.bad {
+				if !errors.Is(err, upstream.ErrInvalidCredential) {
+					t.Fatalf("应拒绝：%v %+v", err, got)
+				}
+				return
+			}
+			if err != nil || got.access != c.access || got.refresh != c.refresh || got.accountID != c.acct {
+				t.Fatalf("got %+v err %v", got, err)
+			}
+		})
+	}
+}
+
+// 只有 refresh token 时导入先换一份令牌；身份、套餐、目录（mini 排最前）、额度窗口都从上游认出，凭据存的是轮换后的。
+func TestImportWithRefreshToken(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	f := &fakeBackend{rt: "rt-old"}
+	f.newAccess = accessToken(t, now.Add(10*24*time.Hour), "plus")
+	a, hc := newTestAdapter(t, f, now)
+	imp, err := a.Import(context.Background(), hc, `{"refresh_token":"rt-old"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if imp.Identity != "acct-1/user-1" || imp.Hint != "a***@example.com" || f.refreshes != 1 {
+		t.Fatalf("身份不对：%+v refreshes=%d", imp, f.refreshes)
+	}
+	c, err := parseCredential(imp.Credential)
+	if err != nil || c.RefreshToken != "rt-new" || c.AccessToken != f.newAccess || c.InstallationID == "" || c.AccountID != "acct-1" {
+		t.Fatalf("凭据不对：%+v %v", c, err)
+	}
+	s := imp.Snapshot
+	if s.Email != "alice@example.com" || s.Plan != "Pro" || s.Tier != upstream.TierUltra {
+		t.Fatalf("快照不对（额度接口的套餐优先）：%+v", s)
+	}
+	if len(s.Models) != 3 || s.Models[0].ID != "gpt-5.5-codex-mini" || s.Models[1].ID != "gpt-5.5" || s.Models[1].MaxInputTokens != 272000 {
+		t.Fatalf("目录不对：%+v", s.Models)
+	}
+	if len(s.Quota) != 3 {
+		t.Fatalf("额度窗口应有 3 个（未知模型的跳过）：%+v", s.Quota)
+	}
+	five, week, spark := s.Quota[0], s.Quota[1], s.Quota[2]
+	if five.Name != "5 小时" || five.Remaining != 0.75 || !five.Reset.Equal(time.Unix(1900000000, 0)) || five.Period != 5*time.Hour {
+		t.Fatalf("5 小时窗口不对：%+v", five)
+	}
+	if week.Name != "每周" || week.Remaining != 0.4 || !week.Reset.Equal(now.Add(time.Hour)) {
+		t.Fatalf("每周窗口不对：%+v", week)
+	}
+	if spark.Remaining != 0 || len(spark.Models) != 1 || spark.Models[0] != "gpt-5.3-codex-spark" {
+		t.Fatalf("单独计额度的模型窗口不对：%+v", spark)
+	}
+	if got := f.lastHeader.Get("Chatgpt-Account-Id"); got != "acct-1" {
+		t.Fatalf("没带账号头：%v", f.lastHeader)
+	}
+}
+
+func TestImportRejectsExpiredAccessOnly(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	a, hc := newTestAdapter(t, &fakeBackend{}, now)
+	_, err := a.Import(context.Background(), hc, accessToken(t, now.Add(-time.Hour), "plus"))
+	if !errors.Is(err, upstream.ErrInvalidCredential) {
+		t.Fatalf("过期又不能续期的 access token 应拒绝：%v", err)
+	}
+}
+
+// 令牌还早不刷新；快过期时刷新并轮换；refresh token 被重复使用是凭据失效；没有 refresh token 时 force 也是凭据失效。
+func TestTokenRefresh(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	f := &fakeBackend{rt: "rt-1"}
+	f.newAccess = accessToken(t, now.Add(10*24*time.Hour), "plus")
+	a, hc := newTestAdapter(t, f, now)
+	fresh := &credential{AccessToken: accessToken(t, now.Add(time.Hour), "plus"), RefreshToken: "rt-1", AccountID: "acct-1", InstallationID: "inst"}
+	acc := upstream.Account{ID: 1, Credential: fresh.encode()}
+
+	tok, err := a.Token(context.Background(), hc, acc, false)
+	if err != nil || tok.Access != fresh.AccessToken || tok.Credential != "" || f.refreshes != 0 {
+		t.Fatalf("令牌还早，不该刷新：%+v %v refreshes=%d", tok, err, f.refreshes)
+	}
+	tok, err = a.Token(context.Background(), hc, acc, true)
+	if err != nil || tok.Access != f.newAccess || f.refreshes != 1 {
+		t.Fatalf("force 应刷新：%+v %v", tok, err)
+	}
+	c, _ := parseCredential(tok.Credential)
+	if c.RefreshToken != "rt-new" || c.InstallationID != "inst" || c.RefreshedAt != now.UnixMilli() {
+		t.Fatalf("新凭据应轮换 refresh token、保留安装身份：%+v", c)
+	}
+	// 用旧的 refresh token 再刷：上游说已用过，凭据失效，错误里不带 refresh token。
+	_, err = a.Token(context.Background(), hc, acc, true)
+	var uf *upstream.Failure
+	if !errors.As(err, &uf) || uf.Kind != upstream.KindUnauthorized || uf.Reason != "refresh_token_reused" || strings.Contains(uf.Raw, "rt-1") {
+		t.Fatalf("旧 refresh token 应判凭据失效：%v", err)
+	}
+
+	expiring := &credential{AccessToken: accessToken(t, now.Add(time.Minute), "plus"), AccountID: "acct-1"}
+	tok, err = a.Token(context.Background(), hc, upstream.Account{Credential: expiring.encode()}, false)
+	if err != nil || tok.Access != expiring.AccessToken {
+		t.Fatalf("没有 refresh token 时快过期的令牌照用：%+v %v", tok, err)
+	}
+	_, err = a.Token(context.Background(), hc, upstream.Account{Credential: expiring.encode()}, true)
+	if !errors.As(err, &uf) || uf.Kind != upstream.KindUnauthorized {
+		t.Fatalf("没有 refresh token 时 force 是凭据失效：%v", err)
+	}
+
+	f.refreshErr = "server_error"
+	f.rt = "rt-x"
+	_, err = a.Token(context.Background(), hc, upstream.Account{Credential: (&credential{RefreshToken: "rt-x", AccountID: "a"}).encode()}, true)
+	if !errors.As(err, &uf) || uf.Kind != upstream.KindServerError {
+		t.Fatalf("其它刷新失败稍后再试，不停用：%v", err)
+	}
+}
+
+// 发请求：改写请求体（流式、补字段、展开字符串 input、去掉不收的字段、搜索工具改名、安装身份），zstd 压缩，带身份头；
+// 读回的事件流能取到用量。
+func TestSend(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	f := &fakeBackend{}
+	a, hc := newTestAdapter(t, f, now)
+	c := &credential{AccessToken: "at-1", AccountID: "acct-1", InstallationID: "inst-1"}
+	body := `{"model":"alias","input":"你好 <b>","max_output_tokens":10,"temperature":0.2,"top_p":1,"service_tier":"priority",
+		"tools":[{"type":"web_search_preview"}],"stream_options":{"include_usage":true},"client_metadata":{"k":"v"}}`
+	call, err := a.Send(context.Background(), hc, upstream.Account{Credential: c.encode()}, "at-live", &upstream.Request{Model: "gpt-5.5", Body: []byte(body)})
+	if err != nil || call.Status != http.StatusOK || call.Stream == nil {
+		t.Fatalf("send: %+v %v", call, err)
+	}
+	if _, err := io.ReadAll(call.Stream); err != nil && !errors.Is(err, io.EOF) {
+		t.Fatal(err)
+	}
+	u := call.Stream.Usage()
+	if u == nil || u.InputTokens != 10 || u.CachedTokens != 4 || u.OutputTokens != 7 || u.ReasoningTokens != 3 {
+		t.Fatalf("用量不对：%+v", u)
+	}
+	h := f.lastHeader
+	for k, want := range map[string]string{"Authorization": "Bearer at-live", "Chatgpt-Account-Id": "acct-1", "Originator": clientOriginator,
+		"Version": clientVersion, "User-Agent": clientUserAgent, "Accept": "text/event-stream", "Content-Encoding": "zstd",
+		"X-Codex-Installation-Id": "inst-1", "X-Codex-Routing-Hint": "model=gpt-5.5;tier=priority"} {
+		if got := h.Get(k); got != want {
+			t.Errorf("请求头 %s = %q，应为 %q", k, got, want)
+		}
+	}
+	b := f.lastBody
+	if b["model"] != "gpt-5.5" || b["stream"] != true || b["store"] != false || b["instructions"] != "" {
+		t.Fatalf("请求体基本字段不对：%v", b)
+	}
+	for _, k := range []string{"max_output_tokens", "temperature", "top_p", "stream_options"} {
+		if _, ok := b[k]; ok {
+			t.Errorf("应去掉 %s：%v", k, b)
+		}
+	}
+	items, _ := b["input"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("字符串 input 应展开成一条消息：%v", b["input"])
+	}
+	msg, _ := items[0].(map[string]any)
+	parts, _ := msg["content"].([]any)
+	part, _ := parts[0].(map[string]any)
+	if msg["type"] != "message" || msg["role"] != "user" || part["type"] != "input_text" || part["text"] != "你好 <b>" {
+		t.Errorf("字符串 input 应展开成 user 消息：%v", msg)
+	}
+	if tools, _ := json.Marshal(b["tools"]); string(tools) != `[{"type":"web_search"}]` {
+		t.Errorf("搜索工具应改名：%s", tools)
+	}
+	if meta, _ := b["client_metadata"].(map[string]any); meta["x-codex-installation-id"] != "inst-1" || meta["k"] != "v" {
+		t.Errorf("client_metadata 应带安装身份：%v", meta)
+	}
+	if !strings.Contains(string(call.Sent), `"input_text"`) || !strings.Contains(string(call.Sent), `你好 <b>`) {
+		t.Errorf("Sent 应是未压缩、不转义 HTML 的请求体：%s", call.Sent)
+	}
+}
+
+func TestPrepareBodyMessages(t *testing.T) {
+	raw := `{"input":[{"type":"message","role":"system","content":"rules"},
+		{"type":"reasoning","status":"completed","encrypted_content":"enc","content":[{"type":"reasoning_text","text":"x"}],"summary":[]},
+		{"type":"reasoning","encrypted_content":"","content":[{"type":"reasoning_text","text":"keep"}]}],
+		"instructions":"be brief","store":true,"truncation":"disabled","stop_sequences":[],"n":12345678901234567890}`
+	out, err := prepareBody([]byte(raw), "m", "inst")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b map[string]any
+	if err := json.Unmarshal(out, &b); err != nil {
+		t.Fatal(err)
+	}
+	items := b["input"].([]any)
+	if items[0].(map[string]any)["role"] != "developer" {
+		t.Errorf("system 应改成 developer：%v", items[0])
+	}
+	r1 := items[1].(map[string]any)
+	if _, ok := r1["status"]; ok {
+		t.Errorf("reasoning 应去掉 status：%v", r1)
+	}
+	if _, ok := r1["content"]; ok {
+		t.Errorf("带加密内容的 reasoning 应去掉明文：%v", r1)
+	}
+	if _, ok := items[2].(map[string]any)["content"]; !ok {
+		t.Errorf("没有加密内容的 reasoning 保留明文：%v", items[2])
+	}
+	if b["instructions"] != "be brief" || b["store"] != true {
+		t.Errorf("客户端给的 instructions、store 保留：%v", b)
+	}
+	if _, ok := b["truncation"]; ok {
+		t.Errorf("truncation=disabled 应去掉")
+	}
+	if _, ok := b["stop_sequences"]; ok {
+		t.Errorf("空 stop_sequences 应去掉")
+	}
+	if !strings.Contains(string(out), `"n":12345678901234567890`) {
+		t.Errorf("大整数应原样保留：%s", out)
+	}
+}
+
+func TestClassify(t *testing.T) {
+	a := &Adapter{}
+	now := time.Unix(1_800_000_000, 0)
+	cases := []struct {
+		name   string
+		status int
+		header http.Header
+		body   string
+		kind   upstream.Kind
+		reset  time.Time
+	}{
+		{"额度用完", 429, nil, `{"error":{"type":"usage_limit_reached","message":"The usage limit has been reached","resets_in_seconds":600}}`,
+			upstream.KindQuotaExhausted, now.Add(10 * time.Minute)},
+		{"额度用完 resets_at", 429, nil, `{"error":{"type":"usage_limit_reached","resets_at":1800000900}}`, upstream.KindQuotaExhausted, time.Unix(1800000900, 0)},
+		{"临时限流", 429, http.Header{"Retry-After": {"30"}}, `{"error":{"type":"rate_limit_error","code":"rate_limit_exceeded"}}`,
+			upstream.KindRateLimit, now.Add(30 * time.Second)},
+		{"过载", 503, nil, `{"error":{"type":"server_error","code":"server_is_overloaded","message":"overloaded"}}`, upstream.KindModelCapacity, time.Time{}},
+		{"401", 401, nil, `{"detail":"Unauthorized"}`, upstream.KindUnauthorized, time.Time{}},
+		{"令牌被撤销", 403, nil, `{"error":{"code":"token_revoked"}}`, upstream.KindUnauthorized, time.Time{}},
+		{"封禁", 403, nil, `{"error":{"code":"account_deactivated","message":"Your account has been deactivated"}}`, upstream.KindTOSViolation, time.Time{}},
+		{"身份验证", 403, nil, `{"error":{"code":"identity_verification_required"}}`, KindVerification, time.Time{}},
+		{"Cloudflare", 403, nil, `<html><title>Just a moment...</title></html>`, KindChallenge, time.Time{}},
+		{"模型不可用", 404, nil, `{"error":{"code":"model_not_found","message":"The model does not exist"}}`, KindModelUnsupported, time.Time{}},
+		{"参数不支持", 400, nil, `{"error":{"type":"invalid_request_error","code":"unsupported_parameter","message":"Unsupported parameter: foo"}}`,
+			upstream.KindClientError, time.Time{}},
+		{"其它 403", 403, nil, `{"error":{"message":"forbidden"}}`, upstream.KindForbidden, time.Time{}},
+		{"5xx", 502, nil, `bad gateway`, upstream.KindServerError, time.Time{}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := a.Classify(c.status, c.header, []byte(c.body), now)
+			if f.Kind != c.kind || !f.ResetAt.Equal(c.reset) {
+				t.Fatalf("got kind=%s reset=%v，应为 %s %v（%+v）", f.Kind, f.ResetAt, c.kind, c.reset, f)
+			}
+			if (f.Kind == KindModelUnsupported || f.Kind == KindVerification || f.Kind == KindChallenge) != (f.Advice != nil) {
+				t.Fatalf("特有分类才带建议：%+v", f)
+			}
+		})
+	}
+}
+
+func TestClassifyEvent(t *testing.T) {
+	a := &Adapter{}
+	for _, c := range []struct {
+		data   string
+		kind   upstream.Kind
+		status int
+	}{
+		{`{"type":"response.failed","response":{"error":{"code":"rate_limit_exceeded","message":"slow down"}}}`, upstream.KindRateLimit, 429},
+		{`{"type":"response.failed","response":{"error":{"code":"usage_limit_reached","message":"limit"}}}`, upstream.KindQuotaExhausted, 429},
+		{`{"type":"error","error":{"type":"invalid_request_error","code":"invalid_prompt","message":"bad"}}`, upstream.KindClientError, 400},
+		{`{"type":"error","code":"server_is_overloaded","message":"busy"}`, upstream.KindModelCapacity, 503},
+		{`{"type":"response.failed","response":{"error":{"code":"server_error","message":"oops"}}}`, upstream.KindServerError, 502},
+	} {
+		f := a.classifyEvent([]byte(c.data))
+		if f.Kind != c.kind || f.Status != c.status {
+			t.Errorf("%s: got %s %d", c.data, f.Kind, f.Status)
+		}
+	}
+}
+
+func TestPlan(t *testing.T) {
+	for plan, want := range map[string][2]string{
+		"free": {"Free", upstream.TierFree}, "plus": {"Plus", upstream.TierPro}, "team": {"Business", upstream.TierPro},
+		"pro": {"Pro", upstream.TierUltra}, "prolite": {"ProLite", upstream.TierUltra}, "enterprise": {"Enterprise", upstream.TierUltra},
+		"": {"", ""}, "mystery": {"mystery", upstream.TierPro},
+	} {
+		if got := [2]string{planName(plan), planTier(plan)}; got != want {
+			t.Errorf("%q: got %v want %v", plan, got, want)
+		}
+	}
+}

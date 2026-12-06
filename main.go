@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/shiceai/codex2api/internal/codex"
 	"github.com/shiceai/codex2api/internal/config"
 	"github.com/shiceai/codex2api/internal/cryptox"
 	"github.com/shiceai/codex2api/internal/logx"
@@ -22,6 +23,7 @@ import (
 	"github.com/shiceai/codex2api/internal/server"
 	"github.com/shiceai/codex2api/internal/store"
 	"github.com/shiceai/codex2api/internal/upgrade"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
 // version 由构建脚本通过 -ldflags "-X main.version=..." 注入。
@@ -60,13 +62,13 @@ func main() {
 
 // run 启动服务，直到收到退出信号或需要重启（在线升级、撤销），关停后返回是否要重启。
 func run(cfg config.Config) (restart bool) {
-	// Codex 上游还没接入，只能接内置模拟上游（同进程另起一个假上游，适配指向它）开发联调。
-	if !cfg.EmbedMock {
-		fatal("Codex 上游还没接入；本机开发设 CODEX2API_EMBED_MOCK=true 接内置模拟上游")
+	// 上游默认是 Codex；开发联调时可以接内置模拟上游（同进程另起一个假上游，适配指向它）。
+	var up upstream.Upstream = &codex.Adapter{}
+	if cfg.EmbedMock {
+		base := startMockUpstream(cfg.MockAddr)
+		up = &mockupstream.Adapter{Base: base}
+		slog.Info("模拟上游已启动，不连 Codex", "base", base)
 	}
-	base := startMockUpstream(cfg.MockAddr)
-	up := &mockupstream.Adapter{Base: base}
-	slog.Info("模拟上游已启动", "base", base)
 
 	if cfg.AdminPassword == "" && !cfg.AllowNoAdminAuth {
 		fatal("CODEX2API_ADMIN_PASSWORD 未设置；本机开发可设 CODEX2API_ALLOW_NO_ADMIN_AUTH=true 跳过管理端鉴权")

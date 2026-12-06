@@ -4,6 +4,7 @@ go 1.27.4
 
 require (
 	github.com/go-chi/chi/v5 v5.5.0
+	github.com/klauspost/compress v1.20.4
 	github.com/tidwall/gjson v1.20.6
 	golang.org/x/sys v0.49.0
 	modernc.org/sqlite v1.63.0

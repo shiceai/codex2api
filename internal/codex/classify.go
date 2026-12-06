@@ -1,0 +1,355 @@
+package codex
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/shiceai/codex2api/internal/upstream"
+)
+
+// Codex 特有的失败分类，带处理建议（Advice）。
+const (
+	// KindModelUnsupported：账号用不了这个模型（model_not_found），冷却这个账号的这个模型、换号。
+	KindModelUnsupported upstream.Kind = "model_unsupported"
+	// KindVerification：账号要先完成身份验证，人工处理前不能用，停用、换号。
+	KindVerification upstream.Kind = "identity_verification"
+	// KindChallenge：被 Cloudflare 拦了（人机验证页、路径被挡），多半和出口有关，冷却一会儿、换号。
+	KindChallenge upstream.Kind = "cloudflare_challenge"
+)
+
+const (
+	modelUnsupportedCooldown = 30 * time.Minute
+	challengeCooldown        = 5 * time.Minute
+)
+
+// apiError 是 Codex 的错误体：{"error":{"type","code","message","resets_at","resets_in_seconds"}}，也有
+// {"detail":"…"} 和顶层 code、message 的写法。
+type apiError struct {
+	Type            string `json:"type"`
+	Code            string `json:"code"`
+	Message         string `json:"message"`
+	ResetsAt        int64  `json:"resets_at"`
+	ResetsInSeconds int64  `json:"resets_in_seconds"`
+}
+
+func parseAPIError(body []byte) apiError {
+	var v struct {
+		apiError
+		Error  json.RawMessage `json:"error"`
+		Detail any             `json:"detail"`
+	}
+	_ = json.Unmarshal(body, &v)
+	e := v.apiError
+	var nested apiError
+	if json.Unmarshal(v.Error, &nested) == nil {
+		e = mergeError(e, nested)
+	} else {
+		var code string
+		if json.Unmarshal(v.Error, &code) == nil && e.Code == "" {
+			e.Code = code
+		}
+	}
+	if e.Message == "" {
+		if s, ok := v.Detail.(string); ok {
+			e.Message = s
+		}
+	}
+	return e
+}
+
+// mergeError 用 b 的非空字段补 a。
+func mergeError(a, b apiError) apiError {
+	if b.Type != "" {
+		a.Type = b.Type
+	}
+	if b.Code != "" {
+		a.Code = b.Code
+	}
+	if b.Message != "" {
+		a.Message = b.Message
+	}
+	if b.ResetsAt != 0 {
+		a.ResetsAt = b.ResetsAt
+	}
+	if b.ResetsInSeconds != 0 {
+		a.ResetsInSeconds = b.ResetsInSeconds
+	}
+	return a
+}
+
+// Classify 给非 2xx 的响应分类。错误代码未实抓核对。
+func (a *Adapter) Classify(status int, h http.Header, body []byte, now time.Time) upstream.Failure {
+	e := parseAPIError(body)
+	msg := e.Message
+	if msg == "" {
+		msg = strings.TrimSpace(string(body))
+		if msg == "" {
+			msg = http.StatusText(status)
+		}
+	}
+	f := upstream.NewFailure(status, classify(status, e, string(body), false), msg, body)
+	f.Reason, f.Type = e.Code, e.Type
+	if f.Reason == "" {
+		f.Reason = e.Type
+	}
+	f.ResetAt = resetAt(e, h, now)
+	f.Advice = advice(f.Kind)
+	return f
+}
+
+// classifyEvent 给流里的错误事件分类：response.failed 的错误在 response.error，error 事件的在 error 或顶层
+// （顶层的 type 是事件名，不是错误类型）。
+func (a *Adapter) classifyEvent(data []byte) upstream.Failure {
+	var v struct {
+		Code     string    `json:"code"`
+		Message  string    `json:"message"`
+		Error    *apiError `json:"error"`
+		Response struct {
+			Error *apiError `json:"error"`
+		} `json:"response"`
+	}
+	_ = json.Unmarshal(data, &v)
+	e := apiError{Code: v.Code, Message: v.Message}
+	if v.Error != nil {
+		e = mergeError(e, *v.Error)
+	}
+	if v.Response.Error != nil {
+		e = mergeError(e, *v.Response.Error)
+	}
+	kind := classify(0, e, "", true)
+	status := map[upstream.Kind]int{
+		upstream.KindQuotaExhausted: http.StatusTooManyRequests, upstream.KindRateLimit: http.StatusTooManyRequests,
+		upstream.KindModelCapacity: http.StatusServiceUnavailable, upstream.KindClientError: http.StatusBadRequest,
+		upstream.KindUnauthorized: http.StatusUnauthorized, upstream.KindTOSViolation: http.StatusForbidden,
+		upstream.KindForbidden: http.StatusForbidden, KindModelUnsupported: http.StatusNotFound,
+		KindVerification: http.StatusForbidden,
+	}[kind]
+	if status == 0 {
+		status = http.StatusBadGateway
+	}
+	f := upstream.NewFailure(status, kind, e.Message, data)
+	f.Reason, f.Type = e.Code, e.Type
+	if f.Reason == "" {
+		f.Reason = e.Type
+	}
+	f.ResetAt = resetAt(e, nil, time.Now())
+	f.Advice = advice(kind)
+	return f
+}
+
+// classify 是分类规则。stream 为真时是流里的错误事件（没有 HTTP 状态码，status 为 0）。
+func classify(status int, e apiError, body string, stream bool) upstream.Kind {
+	code := strings.ToLower(strings.TrimSpace(e.Code))
+	typ := strings.ToLower(strings.TrimSpace(e.Type))
+	msg := strings.ToLower(e.Message)
+	body = strings.ToLower(body)
+	switch {
+	case isCapacity(code, typ, msg):
+		// 容量不足可能是 400、429、503，只认结构化字段。
+		return upstream.KindModelCapacity
+	case !stream && status == http.StatusTooManyRequests:
+		// 429 只有 type=usage_limit_reached 才是额度用完，其余是临时限流。
+		if typ == "usage_limit_reached" {
+			return upstream.KindQuotaExhausted
+		}
+		return upstream.KindRateLimit
+	case code == "unsupported_value", stream && code == "invalid_prompt":
+		return upstream.KindClientError
+	case code == "model_not_found" && (stream || status == 400 || status == 403 || status == 404):
+		return KindModelUnsupported
+	}
+	signals := []string{code, typ, msg, body}
+	switch {
+	case anyOf(signals, isVerification):
+		return KindVerification
+	case anyOf(signals, isBanned):
+		return upstream.KindTOSViolation
+	case anyOf([]string{code, typ}, isExpiredCredential), status == http.StatusUnauthorized,
+		(status == http.StatusForbidden) && anyOf([]string{msg, body}, isExpiredCredential):
+		return upstream.KindUnauthorized
+	case status == http.StatusForbidden && isChallenge(body):
+		return KindChallenge
+	case !stream && status == http.StatusNotFound && strings.TrimSpace(body) == "":
+		return KindChallenge
+	case anyOf([]string{code, typ}, isQuotaSignal), status == http.StatusPaymentRequired:
+		return upstream.KindQuotaExhausted
+	case anyOf([]string{code, typ}, isUsageLimit):
+		return upstream.KindQuotaExhausted
+	case anyOf([]string{code, typ}, isRateLimit):
+		return upstream.KindRateLimit
+	case strings.Contains(msg, "usage limit") || strings.Contains(body, "usage limit"):
+		return upstream.KindQuotaExhausted
+	case isQuotaMessage(msg) || isQuotaMessage(body):
+		return upstream.KindQuotaExhausted
+	case strings.Contains(msg, "rate limit") || strings.Contains(body, "rate limit"):
+		return upstream.KindRateLimit
+	case status == http.StatusTooManyRequests:
+		return upstream.KindRateLimit
+	case stream && typ == "invalid_request_error":
+		return upstream.KindClientError
+	}
+	switch {
+	case status == 400 || status == 404 || status == 409 || status == 422:
+		return upstream.KindClientError
+	case status == http.StatusForbidden:
+		return upstream.KindForbidden
+	}
+	return upstream.KindServerError // 408、5xx、流里没认出的错误
+}
+
+func anyOf(values []string, pred func(string) bool) bool {
+	for _, v := range values {
+		if v != "" && pred(v) {
+			return true
+		}
+	}
+	return false
+}
+
+func isCapacity(code, typ, msg string) bool {
+	switch typ {
+	case "", "server_error", "service_unavailable_error", "invalid_request_error", "rate_limit_error",
+		"server_is_overloaded", "slow_down":
+	default:
+		return false
+	}
+	if code == "server_is_overloaded" || code == "slow_down" {
+		return true
+	}
+	if code != "" && code != "server_error" && code != "service_unavailable_error" {
+		return false
+	}
+	return typ == "server_is_overloaded" || typ == "slow_down" || msg == "server_is_overloaded" || msg == "slow_down" ||
+		strings.Contains(msg, "selected model is at capacity") || strings.Contains(msg, "server is overloaded") ||
+		strings.Contains(msg, "server_overloaded")
+}
+
+func isVerification(v string) bool {
+	return v == "identity_verification_required" || v == "verification_required" ||
+		strings.Contains(v, "identity verification is required")
+}
+
+func isBanned(v string) bool {
+	switch v {
+	case "account_banned", "account_deactivated", "account_disabled", "account_suspended", "deactivated_workspace",
+		"organization_disabled", "workspace_deactivated":
+		return true
+	}
+	for _, s := range []string{"account is banned", "account has been banned", "account deactivated",
+		"account has been deactivated", "account disabled", "account has been disabled", "account suspended",
+		"organization has been disabled", "workspace has been deactivated", "deactivated_workspace"} {
+		if strings.Contains(v, s) {
+			return true
+		}
+	}
+	return false
+}
+
+func isExpiredCredential(v string) bool {
+	switch v {
+	case "token_invalid", "token_invalidated", "token_expired", "token_revoked", "refresh_token_invalidated",
+		"unauthorized", "invalid_api_key", "authentication_error", "access_token_expired":
+		return true
+	}
+	for _, s := range []string{"token revoked", "token invalidated", "token invalid", "token expired", "unauthorized",
+		"invalid api key"} {
+		if strings.Contains(v, s) {
+			return true
+		}
+	}
+	return false
+}
+
+func isUsageLimit(v string) bool {
+	return v == "usage_limit_reached" || v == "workspace_owner_usage_limit_reached" ||
+		v == "workspace_member_usage_limit_reached"
+}
+
+func isRateLimit(v string) bool {
+	return v == "rate_limit_exceeded" || v == "rate_limit_reached" || v == "rate_limit_error"
+}
+
+func isQuotaSignal(v string) bool {
+	switch v {
+	case "quota_exhausted", "quota_exceeded", "payment_required", "insufficient_quota",
+		"workspace_owner_credits_depleted", "workspace_member_credits_depleted":
+		return true
+	}
+	return strings.HasPrefix(v, "billing_limit")
+}
+
+func isQuotaMessage(v string) bool {
+	return strings.Contains(v, "quota") || strings.Contains(v, "payment required") || strings.Contains(v, "billing limit")
+}
+
+func isChallenge(body string) bool {
+	for _, s := range []string{"cf-mitigated", "cf-chl-bypass", "_cf_chl", "cf_chl", "attention required", "just a moment"} {
+		if strings.Contains(body, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// resetAt 取恢复时间：错误体的 resets_at、resets_in_seconds，其次 Retry-After 头。已过的不算。
+func resetAt(e apiError, h http.Header, now time.Time) time.Time {
+	var t time.Time
+	switch {
+	case e.ResetsAt > 0:
+		t = time.Unix(e.ResetsAt, 0)
+	case e.ResetsInSeconds > 0:
+		t = now.Add(time.Duration(e.ResetsInSeconds) * time.Second)
+	case h != nil:
+		if d, ok := upstream.RetryAfter(h, now); ok {
+			t = now.Add(d)
+		}
+	}
+	if !t.After(now) {
+		return time.Time{}
+	}
+	return t
+}
+
+// advice 给 Codex 特有的分类处理建议，通用分类返回 nil（执行层按通用规则处理）。
+func advice(k upstream.Kind) *upstream.Advice {
+	switch k {
+	case KindModelUnsupported:
+		return &upstream.Advice{Retry: true, Cooldown: modelUnsupportedCooldown}
+	case KindVerification:
+		return &upstream.Advice{Retry: true, Disable: "账号要先完成身份验证"}
+	case KindChallenge:
+		return &upstream.Advice{Retry: true, Cooldown: challengeCooldown}
+	}
+	return nil
+}
+
+// classifyRefresh 给刷新令牌的失败分类：refresh token 过期、
+// 被重复使用、被作废是凭据失效；账号被停用是封禁；其余（含 401，可能是临时的授权故障）按上游出错处理，稍后再试。
+func classifyRefresh(status int, body []byte) upstream.Failure {
+	e := parseAPIError(body)
+	code := strings.ToLower(e.Code)
+	msg := e.Message
+	switch {
+	case code == "refresh_token_expired":
+		msg = "refresh token 已过期，要重新登录"
+	case code == "refresh_token_reused":
+		msg = "refresh token 已经用过（可能在别处刷新了），要重新登录"
+	case code == "refresh_token_invalidated":
+		msg = "refresh token 已作废，要重新登录"
+	}
+	kind := upstream.KindServerError
+	switch {
+	case code == "refresh_token_expired" || code == "refresh_token_reused" || code == "refresh_token_invalidated":
+		kind = upstream.KindUnauthorized
+	case strings.Contains(strings.ToLower(e.Message), "account has been deactivated"):
+		kind = upstream.KindTOSViolation
+	case msg == "":
+		msg = fmt.Sprintf("刷新令牌失败（HTTP %d）", status)
+	}
+	f := upstream.NewFailure(status, kind, msg, body)
+	f.Reason, f.Type = e.Code, e.Type
+	return f
+}

@@ -46,7 +46,7 @@ type Config struct {
 	// UpdateAPI 换查新版本用的 GitHub API 地址，只用于测试，只能是本机地址；留空用 https://api.github.com。
 	UpdateAPI string
 
-	// EmbedMock 在同进程启动模拟上游并接上它的适配，仅用于本机开发（Codex 上游接入前也是唯一能用的上游）。
+	// EmbedMock 在同进程启动模拟上游并接上它的适配（不连 Codex），仅用于本机开发。
 	EmbedMock bool
 	// MockAddr 是内置模拟上游的监听地址。
 	MockAddr string

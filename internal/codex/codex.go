@@ -1,0 +1,342 @@
+// Package codex 是 Codex 上游的适配：ChatGPT 账号（官方 Codex CLI 登录的 OAuth 令牌）经 chatgpt.com 的 Codex 后端
+// 调用模型。
+//
+// 请求形态（端点、请求头、客户端身份、请求体改写、刷新令牌的请求）还没有用官方 Codex CLI 实抓核对
+// （标"未实抓核对"的地方）。
+package codex
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"time"
+
+	"github.com/klauspost/compress/zstd"
+
+	"github.com/shiceai/codex2api/internal/outbound"
+	"github.com/shiceai/codex2api/internal/upstream"
+)
+
+// 上游地址。未实抓核对。
+const (
+	backendBase   = "https://chatgpt.com/backend-api"
+	responsesPath = "/codex/responses"
+	modelsPath    = "/codex/models"
+	usagePath     = "/wham/usage"
+	tokenURL      = "https://auth.openai.com/oauth/token"
+	oauthClientID = "app_EMoamEEZ73f0CkXaXp7hrann" // 设备码登录的实抓里也是它（0.174.0，2026-12-06）
+)
+
+// 客户端身份：官方 Codex CLI，版本是 2026-12-06 npm 上的最新版。UA 是"originator/版本 (系统 系统版本; 架构) 终端"。
+// 未实抓核对：originator 和 UA 的格式。
+const (
+	clientOriginator = "codex_cli_rs"
+	clientVersion    = "0.174.0"
+	clientUserAgent  = clientOriginator + "/" + clientVersion + " (Linux 6.8.0; x86_64) unknown"
+)
+
+const (
+	// refreshMargin 是 access token 离过期不到这么久时提前刷新（同执行层的令牌缓存）。
+	refreshMargin = 5 * time.Minute
+	// controlBodyLimit 是控制面响应（令牌、模型目录、额度）读取的上限。
+	controlBodyLimit = 4 << 20
+)
+
+// Adapter 是 Codex 上游适配，零值可用。
+type Adapter struct {
+	// 测试替换：now 是当前时间（nil 用 time.Now），backend、token 是上游地址（空用 backendBase、tokenURL）。
+	now     func() time.Time
+	backend string
+	token   string
+}
+
+func (a *Adapter) backendURL(path string) string {
+	if a.backend != "" {
+		return a.backend + path
+	}
+	return backendBase + path
+}
+
+func (a *Adapter) tokenEndpoint() string {
+	if a.token != "" {
+		return a.token
+	}
+	return tokenURL
+}
+
+var _ upstream.Upstream = (*Adapter)(nil)
+
+func (a *Adapter) clock() time.Time {
+	if a.now != nil {
+		return a.now()
+	}
+	return time.Now()
+}
+
+// Import 认出粘贴的凭据（见 parseImport）：没有 access token 或它已过期时用 refresh token 换一份，从令牌里认出账号，
+// 生成安装身份，再取模型目录和额度作为第一份快照。
+func (a *Adapter) Import(ctx context.Context, hc *http.Client, raw string) (*upstream.Imported, error) {
+	t, err := parseImport(raw)
+	if err != nil {
+		return nil, err
+	}
+	c := &credential{AccessToken: t.access, RefreshToken: t.refresh, IDToken: t.id, AccountID: t.accountID,
+		InstallationID: newInstallationID()}
+	exp := expiry(c.AccessToken)
+	switch {
+	case c.AccessToken == "", !exp.IsZero() && exp.Sub(a.clock()) <= refreshMargin && c.RefreshToken != "":
+		if err := a.refresh(ctx, hc, c); err != nil {
+			return nil, err
+		}
+	case !exp.IsZero() && !exp.After(a.clock()):
+		return nil, fmt.Errorf("%w：access token 已过期，又没有 refresh token，无法续期", upstream.ErrInvalidCredential)
+	}
+	c.applyClaims()
+	if c.AccountID == "" {
+		return nil, fmt.Errorf("%w：令牌里没有 ChatGPT 账号 ID（account_id）", upstream.ErrInvalidCredential)
+	}
+	snap, err := a.snapshot(ctx, hc, c, upstream.PartModels|upstream.PartQuota)
+	if err != nil {
+		return nil, err
+	}
+	return &upstream.Imported{Identity: c.identity(), Credential: c.encode(), Hint: c.hint(), Snapshot: snap}, nil
+}
+
+// Token 返回 access token：离过期还早时直接给，快过期、已过期或 force 时用 refresh token 刷新（三个令牌各自轮换，
+// 没给的沿用旧的），返回新凭据。没有 refresh token 的账号令牌过期后不能续期，按凭据失效处理。
+func (a *Adapter) Token(ctx context.Context, hc *http.Client, acc upstream.Account, force bool) (upstream.Token, error) {
+	c, err := parseCredential(acc.Credential)
+	if err != nil {
+		return upstream.Token{}, err
+	}
+	exp := expiry(c.AccessToken)
+	now := a.clock()
+	fresh := c.AccessToken != "" && (exp.IsZero() || exp.Sub(now) > refreshMargin)
+	if !force && fresh {
+		return upstream.Token{Access: c.AccessToken, Expires: exp}, nil
+	}
+	if c.RefreshToken == "" {
+		if !force && c.AccessToken != "" && exp.After(now) {
+			return upstream.Token{Access: c.AccessToken, Expires: exp}, nil
+		}
+		f := upstream.NewFailure(http.StatusUnauthorized, upstream.KindUnauthorized,
+			"access token 已失效，账号没有 refresh token，无法续期", nil)
+		return upstream.Token{}, &f
+	}
+	if err := a.refresh(ctx, hc, c); err != nil {
+		return upstream.Token{}, err
+	}
+	return upstream.Token{Access: c.AccessToken, Expires: expiry(c.AccessToken), Credential: c.encode()}, nil
+}
+
+// Refresh 取模型目录和（或）额度。邮箱、套餐取自凭据，额度接口给了套餐时以它为准。
+func (a *Adapter) Refresh(ctx context.Context, hc *http.Client, acc upstream.Account, token string, what upstream.Parts) (upstream.Snapshot, error) {
+	c, err := parseCredential(acc.Credential)
+	if err != nil {
+		return upstream.Snapshot{}, err
+	}
+	c.AccessToken = token
+	return a.snapshot(ctx, hc, c, what)
+}
+
+func (a *Adapter) snapshot(ctx context.Context, hc *http.Client, c *credential, what upstream.Parts) (upstream.Snapshot, error) {
+	snap := upstream.Snapshot{Email: c.Email}
+	plan := c.PlanType
+	if what&upstream.PartModels != 0 {
+		models, err := a.fetchModels(ctx, hc, c)
+		if err != nil {
+			return snap, err
+		}
+		snap.Models = models
+	}
+	if what&upstream.PartQuota != 0 {
+		u, err := a.fetchUsage(ctx, hc, c)
+		if err != nil {
+			return snap, err
+		}
+		snap.Quota = u.windows(snap.Models)
+		if u.PlanType != "" {
+			plan = u.PlanType
+		}
+	}
+	snap.Plan, snap.Tier = planName(plan), planTier(plan)
+	return snap, nil
+}
+
+// modelHeaders 是模型接口（生成、模型目录）的请求头：客户端身份、版本、令牌和账号。未实抓核对。
+func modelHeaders(h http.Header, c *credential) {
+	h.Set("Authorization", "Bearer "+c.AccessToken)
+	h.Set("Chatgpt-Account-Id", c.AccountID)
+	h.Set("Originator", clientOriginator)
+	h.Set("Version", clientVersion)
+	h.Set("User-Agent", clientUserAgent)
+}
+
+// accountHeaders 是账号接口（额度）的请求头：不带 originator 和版本。未实抓核对。
+func accountHeaders(h http.Header, c *credential) {
+	h.Set("Authorization", "Bearer "+c.AccessToken)
+	h.Set("Chatgpt-Account-Id", c.AccountID)
+	h.Set("User-Agent", clientUserAgent)
+}
+
+// getJSON 发一个控制面 GET，2xx 时把正文解到 out；非 2xx 返回分好类的 *upstream.Failure。
+func (a *Adapter) getJSON(ctx context.Context, hc *http.Client, u string, headers func(http.Header), out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return err
+	}
+	headers(req.Header)
+	req.Header.Set("Accept", "application/json")
+	resp, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, controlBodyLimit))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode/100 != 2 {
+		f := a.Classify(resp.StatusCode, resp.Header, raw, a.clock())
+		return &f
+	}
+	if err := json.Unmarshal(raw, out); err != nil {
+		return fmt.Errorf("codex: decode %s: %w", u, err)
+	}
+	return nil
+}
+
+// Send 按 Codex 的要求改写请求体（见 prepareBody），zstd 压缩后流式发出。请求头未实抓核对。
+func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Account, token string, req *upstream.Request) (*upstream.Call, error) {
+	c, err := parseCredential(acc.Credential)
+	if err != nil {
+		return nil, err
+	}
+	c.AccessToken = token
+	sent, err := prepareBody(req.Body, req.Model, c.InstallationID)
+	if err != nil {
+		return nil, err
+	}
+	compressed, err := compress(sent)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := outbound.Post(ctx, hc, a.backendURL(responsesPath), compressed, func(h http.Header) {
+		modelHeaders(h, c)
+		h.Set("Accept", "text/event-stream")
+		h.Set("Content-Type", "application/json")
+		h.Set("Content-Encoding", "zstd")
+		h.Set("X-Client-Request-Id", newInstallationID())
+		h.Set("X-Codex-Installation-Id", c.InstallationID)
+		h.Set("X-Codex-Routing-Hint", routingHint(sent, req.Model))
+	})
+	if err != nil {
+		return nil, err
+	}
+	call := &upstream.Call{Status: resp.StatusCode, Proto: resp.Proto, Header: resp.Header, HeaderAt: time.Now(),
+		RequestID: requestID(resp.Header), Body: resp.Body, Sent: sent}
+	if resp.StatusCode/100 == 2 {
+		call.Stream = upstream.NewStream(resp.Body, call.HeaderAt, a.classifyEvent)
+		call.Body = call.Stream
+	}
+	return call, nil
+}
+
+// requestID 取上游给的请求 ID：x-request-id，没有时用 Cloudflare 的 cf-ray。
+func requestID(h http.Header) string {
+	if id := h.Get("X-Request-Id"); id != "" {
+		return id
+	}
+	return h.Get("Cf-Ray")
+}
+
+// routingHint 是 x-codex-routing-hint 头："model=<模型>"，请求带 service_tier 时加 ";tier=<档位>"。
+// 未实抓核对（据说官方 CLI 0.155 起每个请求都带）。
+func routingHint(body []byte, model string) string {
+	var v struct {
+		ServiceTier string `json:"service_tier"`
+	}
+	_ = json.Unmarshal(body, &v)
+	if v.ServiceTier != "" {
+		return "model=" + model + ";tier=" + v.ServiceTier
+	}
+	return "model=" + model
+}
+
+var zstdEncoder, _ = zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault))
+
+// compress 用 zstd 压缩请求体（官方 CLI 默认开了请求压缩，未实抓核对）。
+func compress(b []byte) ([]byte, error) {
+	if zstdEncoder == nil {
+		return nil, fmt.Errorf("codex: zstd encoder unavailable")
+	}
+	return zstdEncoder.EncodeAll(b, make([]byte, 0, len(b)/3)), nil
+}
+
+// fetchModels 取账号的模型目录。
+func (a *Adapter) fetchModels(ctx context.Context, hc *http.Client, c *credential) ([]upstream.Model, error) {
+	var out modelsResponse
+	u := a.backendURL(modelsPath) + "?" + url.Values{"client_version": {clientVersion}}.Encode()
+	if err := a.getJSON(ctx, hc, u, func(h http.Header) { modelHeaders(h, c) }, &out); err != nil {
+		return nil, err
+	}
+	return out.catalog(), nil
+}
+
+// fetchUsage 取账号的额度。
+func (a *Adapter) fetchUsage(ctx context.Context, hc *http.Client, c *credential) (*usageResponse, error) {
+	var out usageResponse
+	if err := a.getJSON(ctx, hc, a.backendURL(usagePath), func(h http.Header) { accountHeaders(h, c) }, &out); err != nil {
+		return nil, err
+	}
+	out.now = a.clock()
+	return &out, nil
+}
+
+// refresh 用 refresh token 换一份新令牌，写回 c：没给的 refresh token、id token 沿用旧的，再从新令牌里更新身份。
+// 未实抓核对：JSON 体，带客户端身份头。
+func (a *Adapter) refresh(ctx context.Context, hc *http.Client, c *credential) error {
+	body, _ := json.Marshal(map[string]string{"client_id": oauthClientID, "grant_type": "refresh_token",
+		"refresh_token": c.RefreshToken})
+	resp, err := outbound.Post(ctx, hc, a.tokenEndpoint(), body, func(h http.Header) {
+		h.Set("Content-Type", "application/json")
+		h.Set("Accept", "application/json")
+		h.Set("Originator", clientOriginator)
+		h.Set("User-Agent", clientUserAgent)
+	})
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode/100 != 2 {
+		f := classifyRefresh(resp.StatusCode, bytes.ReplaceAll(raw, []byte(c.RefreshToken), []byte("[REDACTED]")))
+		return &f
+	}
+	var out struct {
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+		IDToken      string `json:"id_token"`
+	}
+	if json.Unmarshal(raw, &out) != nil || out.AccessToken == "" {
+		f := upstream.NewFailure(http.StatusBadGateway, upstream.KindServerError, "刷新令牌的响应里没有 access token", nil)
+		return &f
+	}
+	c.AccessToken = out.AccessToken
+	if out.RefreshToken != "" {
+		c.RefreshToken = out.RefreshToken
+	}
+	if out.IDToken != "" {
+		c.IDToken = out.IDToken
+	}
+	c.RefreshedAt = a.clock().UnixMilli()
+	c.applyClaims()
+	return nil
+}

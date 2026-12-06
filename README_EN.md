@@ -4,9 +4,9 @@
 
 <p align="center"><a href="README.md">简体中文</a> | English</p>
 
-> **Work in progress, not usable yet.** The code starts from its sibling [Kiro2API](https://github.com/shiceai/kiro2api)
-> and the upstream is being switched to Codex. Until then the program still behaves like Kiro2API, and the
-> documents under `docs/` have not been updated.
+> **Work in progress, not ready for use.** The code starts from its sibling [Kiro2API](https://github.com/shiceai/kiro2api).
+> The upstream is now Codex and the only inbound API so far is OpenAI Responses; the documents under `docs/` are
+> not fully updated yet.
 
 Goal: manage multiple Codex accounts (signed in with ChatGPT), handling account selection, cooldown recovery, failover
 and quota avoidance, and expose the OpenAI Responses, Chat Completions and Anthropic Messages APIs (Codex, Claude Code,
