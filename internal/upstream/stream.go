@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -39,6 +40,9 @@ type Stream struct {
 	done     bool // 收到了 response.completed 或 response.incomplete
 	usage    *Usage
 	final    json.RawMessage
+	// items 是 response.output_item.done 交出的输出项（按 output_index）：有的上游（如 Codex）只在这些事件里给
+	// 输出项，response.completed 里的 output 是空的，Final 用它们补上。
+	items    map[int]json.RawMessage
 	firstAt  time.Time
 	lastRead atomic.Int64
 	maxGap   atomic.Int64
@@ -123,8 +127,10 @@ func (s *Stream) next() {
 // handle 处理一个事件：错误事件转成 StreamError（不交出原文），其余原样交出，顺带取用量和第一个输出的时间。
 func (s *Stream) handle(raw []byte, event string, data []byte) {
 	var head struct {
-		Type     string          `json:"type"`
-		Response json.RawMessage `json:"response"`
+		Type        string          `json:"type"`
+		Response    json.RawMessage `json:"response"`
+		OutputIndex *int            `json:"output_index"`
+		Item        json.RawMessage `json:"item"`
 	}
 	_ = json.Unmarshal(data, &head)
 	typ := head.Type
@@ -140,6 +146,17 @@ func (s *Stream) handle(raw []byte, event string, data []byte) {
 		s.done = true
 		s.final = head.Response
 		s.usage = parseUsage(head.Response)
+	case typ == "response.output_item.done":
+		if len(head.Item) > 0 {
+			if s.items == nil {
+				s.items = map[int]json.RawMessage{}
+			}
+			i := len(s.items)
+			if head.OutputIndex != nil {
+				i = *head.OutputIndex
+			}
+			s.items[i] = head.Item
+		}
 	case s.firstAt.IsZero() && strings.HasSuffix(typ, ".delta"):
 		s.firstAt = time.Now()
 	}
@@ -187,8 +204,36 @@ func (s *Stream) Close() error { return s.src.Close() }
 // Usage 返回用量：收到 response.completed（或 response.incomplete）之后才有，之前为 nil。
 func (s *Stream) Usage() *Usage { return s.usage }
 
-// Final 返回 response.completed 里的响应对象（非流式回给客户端的就是它），还没收到时为 nil。
-func (s *Stream) Final() []byte { return s.final }
+// Final 返回 response.completed 里的响应对象（非流式回给客户端的就是它），还没收到时为 nil。里面的 output 是空的
+// 时，用 response.output_item.done 交出的输出项按顺序补上。
+func (s *Stream) Final() []byte {
+	if s.final == nil || len(s.items) == 0 {
+		return s.final
+	}
+	var resp map[string]json.RawMessage
+	if json.Unmarshal(s.final, &resp) != nil {
+		return s.final
+	}
+	var output []json.RawMessage
+	if raw, ok := resp["output"]; ok && json.Unmarshal(raw, &output) == nil && len(output) > 0 {
+		return s.final
+	}
+	idx := make([]int, 0, len(s.items))
+	for i := range s.items {
+		idx = append(idx, i)
+	}
+	slices.Sort(idx)
+	output = make([]json.RawMessage, 0, len(idx))
+	for _, i := range idx {
+		output = append(output, s.items[i])
+	}
+	resp["output"], _ = json.Marshal(output)
+	patched, err := json.Marshal(resp)
+	if err != nil {
+		return s.final
+	}
+	return patched
+}
 
 // Failure 返回上游在流里推来的错误，没有时为 nil。
 func (s *Stream) Failure() *StreamError {
@@ -226,5 +271,5 @@ func Collect(s *Stream) ([]byte, error) {
 	if s.final == nil {
 		return nil, ErrIncomplete
 	}
-	return s.final, nil
+	return s.Final(), nil
 }

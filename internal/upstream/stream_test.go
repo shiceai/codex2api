@@ -58,6 +58,24 @@ func TestCollect(t *testing.T) {
 	}
 }
 
+// response.completed 里的 output 是空的（Codex 这样）：用 output_item.done 交出的项按 output_index 补上；
+// output 不空时原样返回。
+func TestCollectFillsOutputFromItems(t *testing.T) {
+	itemMsg := `{"type":"response.output_item.done","output_index":1,"item":{"type":"message","id":"msg_1"}}`
+	itemRs := `{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"rs_1"}}`
+	empty := `{"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[]}}`
+	final, err := Collect(newTestStream(sse(evCreated, itemMsg, itemRs, empty)))
+	if err != nil || !strings.Contains(string(final), `"output":[{"type":"reasoning","id":"rs_1"},{"type":"message","id":"msg_1"}]`) ||
+		!strings.Contains(string(final), `"id":"resp_1"`) {
+		t.Fatalf("collect: %v %s", err, final)
+	}
+	full := `{"type":"response.completed","response":{"id":"resp_1","output":[{"type":"message","id":"msg_9"}]}}`
+	final, err = Collect(newTestStream(sse(evCreated, itemMsg, full)))
+	if err != nil || string(final) != `{"id":"resp_1","output":[{"type":"message","id":"msg_9"}]}` {
+		t.Fatalf("collect full: %v %s", err, final)
+	}
+}
+
 // 错误事件：先交出之前的事件，再返回适配分好类的 StreamError，错误事件本身不交出。
 func TestStreamErrorEvent(t *testing.T) {
 	errEv := `{"type":"error","code":"rate_limit_exceeded","message":"slow down"}`
