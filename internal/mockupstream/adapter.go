@@ -29,7 +29,11 @@ const tokenMaxLen = 512
 var (
 	_ upstream.Upstream      = (*Adapter)(nil)
 	_ upstream.QuotaReporter = (*Adapter)(nil)
+	_ upstream.KindLister    = (*Adapter)(nil)
 )
+
+// Kinds 列出假上游特有的失败分类。
+func (a *Adapter) Kinds() []upstream.Kind { return []upstream.Kind{KindUnsupported} }
 
 // QuotaFromHeader 取假上游在响应头 X-Mock-Quota 里带的额度窗口（整组换掉）。
 func (a *Adapter) QuotaFromHeader(h http.Header, _ []upstream.QuotaWindow, _ time.Time) ([]upstream.QuotaWindow, bool) {

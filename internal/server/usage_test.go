@@ -250,7 +250,7 @@ func TestUsageFailureSource(t *testing.T) {
 	}
 	if err := st.InsertUsage(context.Background(),
 		rec(200, ""), rec(429, "rate_limit"), rec(429, "quota_exhausted"), rec(400, "invalid_request"),
-		rec(503, "transport"), rec(499, "canceled"), rec(500, "")); err != nil {
+		rec(503, "transport"), rec(499, "canceled"), rec(500, ""), rec(400, "mock_unsupported")); err != nil {
 		t.Fatal(err)
 	}
 	type logs struct {
@@ -272,14 +272,14 @@ func TestUsageFailureSource(t *testing.T) {
 	all := sources("")
 	want := map[string]string{
 		"r-200-": "", "r-429-rate_limit": "upstream", "r-429-quota_exhausted": "upstream", "r-400-invalid_request": "gateway",
-		"r-503-transport": "network", "r-499-canceled": "client", "r-500-": "",
+		"r-503-transport": "network", "r-499-canceled": "client", "r-500-": "", "r-400-mock_unsupported": "upstream",
 	}
 	for id, src := range want {
 		if got, ok := all[id]; !ok || got != src {
 			t.Fatalf("%s 的来源应为 %q，实际 %q（%v）", id, src, got, all)
 		}
 	}
-	if up := sources("upstream"); len(up) != 2 || up["r-429-rate_limit"] != "upstream" || up["r-429-quota_exhausted"] != "upstream" {
+	if up := sources("upstream"); len(up) != 3 || up["r-429-rate_limit"] != "upstream" || up["r-400-mock_unsupported"] != "upstream" {
 		t.Fatalf("上游错误：%v", up)
 	}
 	if local := sources("local"); len(local) != 3 || local["r-400-invalid_request"] != "gateway" || local["r-499-canceled"] != "client" {

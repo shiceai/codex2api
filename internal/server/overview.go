@@ -115,7 +115,7 @@ func (s *Service) adminOverview(w http.ResponseWriter, r *http.Request) {
 		fail(err)
 		return
 	}
-	v.Health = healthBuckets(since, counts)
+	v.Health = healthBuckets(since, counts, s.relay.FailureSource)
 	accounts, err := s.store.ListAccounts(ctx, s.enc)
 	if err != nil {
 		fail(err)
@@ -164,8 +164,8 @@ func percentile(vals []int64, p int) *int64 {
 	return &v
 }
 
-// healthBuckets 把按格、结果、失败分类汇总的请求数整理成从 since 起连续的 24 小时（96 格）。
-func healthBuckets(since int64, counts []store.HealthCount) []healthBucketView {
+// healthBuckets 把按格、结果、失败分类汇总的请求数整理成从 since 起连续的 24 小时（96 格）。source 给失败分类的来源。
+func healthBuckets(since int64, counts []store.HealthCount, source func(kind string) string) []healthBucketView {
 	step := healthBucket.Milliseconds()
 	n := int((24 * time.Hour).Milliseconds() / step)
 	out := make([]healthBucketView, n)
@@ -183,7 +183,7 @@ func healthBuckets(since int64, counts []store.HealthCount) []healthBucketView {
 			b.Success += c.Count
 		case relay.CallerFailure(c.Kind):
 			b.Caller += c.Count
-		case relay.FailureSource(c.Kind) == relay.SourceGateway, relay.FailureSource(c.Kind) == relay.SourceNetwork:
+		case source(c.Kind) == relay.SourceGateway, source(c.Kind) == relay.SourceNetwork:
 			b.Local += c.Count
 		default: // 上游，以及没有分类的老记录
 			b.Upstream += c.Count

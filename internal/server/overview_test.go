@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/shiceai/codex2api/internal/pool"
+	"github.com/shiceai/codex2api/internal/relay"
 	"github.com/shiceai/codex2api/internal/store"
 )
 
@@ -43,7 +44,7 @@ func TestHealthBuckets(t *testing.T) {
 		{Bucket: since + step, Kind: "proxy", Count: 1},
 		{Bucket: since + step, Kind: "", Count: 1},
 		{Bucket: since + 200*step, OK: true, Count: 9}, // 超出 24 小时
-	})
+	}, new(relay.Relay).FailureSource)
 	if len(got) != 96 || got[95].Start != since+95*step {
 		t.Fatalf("buckets = %d, last start %d", len(got), got[len(got)-1].Start)
 	}

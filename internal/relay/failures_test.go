@@ -90,25 +90,29 @@ func TestClientCancelMidCallStopsRetry(t *testing.T) {
 	}
 }
 
-// 每个失败分类都有来源（新加分类时要在 failureSources 里归类），上游错误和本地错误不重叠。
+// 每个失败分类都有来源（新加分类时要在 failureSources 里归类，适配特有的算上游），上游错误和本地错误不重叠。
 func TestFailureSources(t *testing.T) {
+	r := &Relay{upKinds: adapterKinds(&mockupstream.Adapter{})}
 	kinds := []string{
 		string(upstream.KindUnauthorized), string(upstream.KindTOSViolation),
 		string(upstream.KindForbidden), string(upstream.KindQuotaExhausted),
 		string(upstream.KindRateLimit), string(upstream.KindModelCapacity), string(upstream.KindServerError), string(upstream.KindClientError),
 		KindNoAccount, KindModelNotFound, KindCanceled, KindTransport, KindProxy, KindKeyQuota, KindModelNotAllowed,
-		KindInvalidRequest, KindRequestTooLarge, KindPoolPaused, KindStreamIdle,
+		KindInvalidRequest, KindRequestTooLarge, KindPoolPaused, KindStreamIdle, string(mockupstream.KindUnsupported),
 	}
 	for _, k := range kinds {
-		if FailureSource(k) == "" {
+		if r.FailureSource(k) == "" {
 			t.Errorf("失败分类 %s 没有来源", k)
 		}
 	}
-	if FailureSource("") != "" || FailureSource("nope") != "" {
+	if r.FailureSource("") != "" || r.FailureSource("nope") != "" {
 		t.Fatal("不认识的分类不应有来源")
 	}
-	up := FailureKinds(SourceUpstream)
-	local := FailureKinds(SourceGateway, SourceNetwork, SourceClient)
+	if r.FailureSource(string(mockupstream.KindUnsupported)) != SourceUpstream {
+		t.Fatal("适配特有的分类应算上游")
+	}
+	up := r.FailureKinds(SourceUpstream)
+	local := r.FailureKinds(SourceGateway, SourceNetwork, SourceClient)
 	if len(up)+len(local) != len(kinds) {
 		t.Fatalf("上游 %d + 本地 %d 应等于全部 %d", len(up), len(local), len(kinds))
 	}

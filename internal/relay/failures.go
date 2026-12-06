@@ -36,8 +36,8 @@ const (
 	SourceClient   = "client"   // 客户端在拿到结果前断开
 )
 
-// failureSources 是各失败分类（用量详情的 error.kind）的来源。没有可用账号、流式空闲超时算网关：起因常在上游，
-// 但不再发、断开是网关按设置做的决定。
+// failureSources 是通用失败分类（用量详情的 error.kind）的来源，适配特有的分类（upstream.KindLister）都算上游。
+// 没有可用账号、流式空闲超时算网关：起因常在上游，但不再发、断开是网关按设置做的决定。
 var failureSources = map[string]string{
 	string(upstream.KindUnauthorized):   SourceUpstream,
 	string(upstream.KindTOSViolation):   SourceUpstream,
@@ -60,9 +60,28 @@ var failureSources = map[string]string{
 	KindCanceled:                        SourceClient,
 }
 
-// FailureSource 返回失败分类的来源（Source*），不认识的分类（老记录没有分类）返回空。
-func FailureSource(kind string) string {
-	return failureSources[kind]
+// adapterKinds 返回适配特有的失败分类（适配没实现 upstream.KindLister 时为空）。
+func adapterKinds(up upstream.Upstream) map[string]bool {
+	out := map[string]bool{}
+	if l, ok := up.(upstream.KindLister); ok {
+		for _, k := range l.Kinds() {
+			if _, generic := failureSources[string(k)]; !generic && k != "" {
+				out[string(k)] = true
+			}
+		}
+	}
+	return out
+}
+
+// FailureSource 返回失败分类的来源（Source*），不认识的分类（老记录没有分类）返回空。零值的 Relay 只认通用分类。
+func (r *Relay) FailureSource(kind string) string {
+	if src, ok := failureSources[kind]; ok {
+		return src
+	}
+	if r.upKinds[kind] {
+		return SourceUpstream
+	}
+	return ""
 }
 
 // callerKinds 是调用方自己造成的失败：请求本身有错（上游回 4xx 或转换时就发现）、客户端断开、被 Key 的额度或允许的
@@ -82,11 +101,16 @@ func CallerFailure(kind string) bool {
 	return callerKinds[kind]
 }
 
-// FailureKinds 返回来源是 sources 之一的失败分类，按字母排序。
-func FailureKinds(sources ...string) []string {
+// FailureKinds 返回来源是 sources 之一的失败分类（含适配特有的），按字母排序。
+func (r *Relay) FailureKinds(sources ...string) []string {
 	var out []string
 	for kind, src := range failureSources {
 		if slices.Contains(sources, src) {
+			out = append(out, kind)
+		}
+	}
+	if slices.Contains(sources, SourceUpstream) {
+		for kind := range r.upKinds {
 			out = append(out, kind)
 		}
 	}

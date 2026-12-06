@@ -80,9 +80,9 @@ func (s *Service) adminUsageLogs(w http.ResponseWriter, r *http.Request) {
 	switch f.Status {
 	case "", "success", "error":
 	case "upstream":
-		f.Status, f.ErrorKinds = "error", relay.FailureKinds(relay.SourceUpstream)
+		f.Status, f.ErrorKinds = "error", s.relay.FailureKinds(relay.SourceUpstream)
 	case "local":
-		f.Status, f.ErrorKinds = "error", relay.FailureKinds(relay.SourceGateway, relay.SourceNetwork, relay.SourceClient)
+		f.Status, f.ErrorKinds = "error", s.relay.FailureKinds(relay.SourceGateway, relay.SourceNetwork, relay.SourceClient)
 	default:
 		adminError(w, http.StatusBadRequest, "status must be success, error, upstream or local")
 		return
@@ -121,13 +121,13 @@ func (s *Service) adminUsageLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, l := range logs {
-		fillFailureSource(l)
+		s.fillFailureSource(l)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"records": logs, "total": total})
 }
 
 // fillFailureSource 按用量详情里的失败分类填失败来源（成功的、没有分类的老记录不填）。
-func fillFailureSource(l *store.UsageLog) {
+func (s *Service) fillFailureSource(l *store.UsageLog) {
 	if len(l.Detail) == 0 || (l.StatusCode >= 200 && l.StatusCode < 300) {
 		return
 	}
@@ -137,7 +137,7 @@ func fillFailureSource(l *store.UsageLog) {
 		} `json:"error"`
 	}
 	if json.Unmarshal(l.Detail, &d) == nil && d.Error != nil {
-		l.Source = relay.FailureSource(d.Error.Kind)
+		l.Source = s.relay.FailureSource(d.Error.Kind)
 	}
 }
 
@@ -156,6 +156,6 @@ func (s *Service) adminUsageLog(w http.ResponseWriter, r *http.Request) {
 		adminError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	fillFailureSource(l)
+	s.fillFailureSource(l)
 	writeJSON(w, http.StatusOK, map[string]any{"record": l})
 }

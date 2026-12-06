@@ -129,6 +129,12 @@ type QuotaReporter interface {
 	QuotaFromHeader(h http.Header, current []QuotaWindow, now time.Time) (windows []QuotaWindow, ok bool)
 }
 
+// KindLister 是适配可以另外实现的接口：列出 Classify 会给出的、本包 Kind 常量以外的失败分类（适配特有的）。
+// 通用层把它们归到上游返回的失败（用量的失败来源、按来源筛选）。
+type KindLister interface {
+	Kinds() []Kind
+}
+
 // ErrInvalidCredential 表示导入的凭据格式不对（没联网就发现了）。适配用 fmt.Errorf("%w：…", ErrInvalidCredential)
 // 带上说明，管理端原样显示。
 var ErrInvalidCredential = errors.New("凭据格式不对")
