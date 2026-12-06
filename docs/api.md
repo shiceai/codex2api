@@ -5,31 +5,29 @@
 
 ## 接口
 
-对外提供 Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 和 Gemini 四种接口，都走同一个号池（选号、换号、
-会话粘性、用量记录一样）：
+对外提供 Anthropic Messages、OpenAI Chat Completions 和 OpenAI Responses 三种接口，都走同一个号池（选号、换号、
+会话粘性、用量记录一样）。上游是 Codex，请求统一转成 Responses 发出：
 
-- **Anthropic Messages**：Claude Code、Anthropic SDK、Cherry Studio（提供商类型选 Anthropic）等客户端可以直接接入。
+- **Anthropic Messages**：Claude Code、Anthropic SDK、Cherry Studio（提供商类型选 Anthropic）等客户端可以直接接入，
+  转换规则见 [Anthropic Messages](#anthropic-messages)。
   - `POST /v1/messages`：流式和非流式。
-  - `POST /v1/messages/count_tokens`：本地估算（上游没有计数接口），按发给上游的转换规则数文字，不数图片。
+  - `POST /v1/messages/count_tokens`：本地估算（上游没有计数接口），按发给上游的转换规则数文字，不数图片和文件。
 - **OpenAI Chat Completions**：OpenAI SDK 和兼容它的客户端（Base URL 填接口地址加 `/v1`），转换规则见
   [OpenAI Chat Completions](#openai-chat-completions)。
   - `POST /v1/chat/completions`：流式和非流式。
-- **OpenAI Responses**：Codex 和用 Responses 接口的客户端（Base URL 填接口地址加 `/v1`），转换规则见
+- **OpenAI Responses**：Codex 和用 Responses 接口的客户端（Base URL 填接口地址加 `/v1`），见
   [OpenAI Responses](#openai-responses)。
   - `POST /v1/responses`：流式和非流式，只支持无状态的用法（每轮带上完整对话）。
-- **Gemini**：Google Gen AI SDK（Python 的 `google-genai`、Node 的 `@google/genai`）和用 Gemini 原生接口的客户端
-  （Base URL 填接口地址，不加路径），转换规则见 [Gemini](#gemini)。路径用 `/v1beta` 或 `/v1` 都行（新版 Node SDK 默认 `/v1`）。
-  - `POST /v1beta/models/{模型}:generateContent`、`:streamGenerateContent`：非流式和流式。
-  - `POST /v1beta/models/{模型}:countTokens`：本地估算，同 Messages 的 `count_tokens`。
 - `GET /v1/models`、`GET /v1/models/{id}`：模型列表和单个模型，各接口共用。带 `anthropic-version` 或 `x-api-key` 头
-  （Anthropic SDK、Claude Code 都带）时返回 Anthropic 格式，带 `x-goog-api-key` 头或查询参数 `key` 时返回 Gemini 格式，
-  否则返回 OpenAI 格式；`/v1beta/models` 总是 Gemini 格式（模型名带 `models/` 前缀，带上下文和输出上限，一次全部返回）。
-- API Key 放在 `x-api-key`、`Authorization: Bearer`、`x-goog-api-key` 或查询参数 `key` 里（日志不记查询串）。请求体最大 32 MiB（和官方一样），超过时返回 413，用量里记一条"请求体太大"
-  （模型取请求体前面读到的部分，取不到时为空）。
+  （Anthropic SDK、Claude Code 都带）时返回 Anthropic 格式，否则返回 OpenAI 格式。
+- API Key 放在 `x-api-key` 或 `Authorization: Bearer` 里。请求体最大 32 MiB（和官方一样），超过时返回 413，用量里记一条
+  "请求体太大"（模型取请求体前面读到的部分，取不到时为空）。
 - 错误按各自接口的格式返回：Anthropic 是 `{"type":"error","error":{...}}`，OpenAI（Chat Completions、Responses）是
-  `{"error":{"message":...,"type":...}}`，Gemini 是 `{"error":{"code":...,"message":...,"status":...}}`。流式响应开始后
-  上游再出错时，流里补一个错误事件（Anthropic 是 `error` 事件，Chat Completions 和 Gemini 是一个只有 `error` 的数据块，
-  Responses 是 `response.failed` 事件），客户端据此知道回复不完整。
+  `{"error":{"message":...,"type":...}}`。流式响应开始后上游再出错时，流里补一个错误事件（Anthropic 是 `error` 事件，
+  Chat Completions 是一个只有 `error` 的数据块再加 `data: [DONE]`，Responses 是 `response.failed` 事件），客户端据此知道
+  回复不完整。
+- 流式响应开始后，客户端超过 15 秒没收到数据时网关补 ping（Anthropic 是 `ping` 事件，OpenAI 是一行 SSE 注释
+  `: ping`，客户端按规范忽略），客户端和反代不会按空闲断开。
 
 ## 模型
 
@@ -51,148 +49,65 @@
   通配），管理端可以试解析一个模型名。
 - 用量页记客户端原来写的模型名，悬停能看到实际发给上游的模型。
 
-## 请求的转换
+## Anthropic Messages
 
-请求转成 Kiro 的格式后发给账号（上游总是按事件流返回，网关按客户端要的流式或非流式转回）：
+请求转成 Responses 发给上游，回复转回 Messages 格式：
 
-- **系统提示**：客户端的 `system` 作为对话开头的一问一答放进历史（Kiro 没有单独的系统提示字段）。对话中间的
-  `role: "system"` 消息转成用 `<system-reminder>` 包住的用户消息。
-- **消息**：连续同角色的消息合并；末尾连续的用户消息（如工具结果后面跟一条提醒）合并成当前消息；末尾是助手消息
-  （预填、续写）时去掉它，从最后一条用户消息重新生成，Kiro 不支持续写。
+- **模型名**：Claude Code 默认发 `claude-*` 模型名，要在"设置 → 模型 → 模型别名"里映射到 Codex 的模型（如
+  `claude-* => gpt-5.5`），或在 Claude Code 里用 `ANTHROPIC_MODEL` 等环境变量直接写 Codex 的模型名。
+- **系统提示**：`system` 转成对话开头的一条 developer 消息；Claude Code 放在第一块的归属行（`x-anthropic-billing-header`，
+  每个请求都不同）去掉，否则上游的缓存命中不了。
+- **内容**：文字；图片（base64 转成 data URL，图片地址、文件 ID 照传）；文档（PDF 等 base64 转成文件，纯文本文档转成文字）。
 - **工具**：
-  - 服务端工具（如 `web_search`、`web_fetch`、`code_execution`）去掉，其它工具照常；只声明了联网搜索的请求见"联网搜索"。
-  - 超过 63 字节的工具名缩短，回给客户端时还原；名字不分大小写去重；空描述用名字代替，描述最长 10000 字。
-  - 参数 schema 规范成上游接受的写法：顶层是 object，去掉组合关键字和 Draft 2020-12 才有的写法。
-  - 工具调用 id 不合上游要求的换成合法 id，调用和结果仍对得上。
-  - 没有结果的工具调用（客户端中断）补一条"被中断"的结果；历史里对不上调用的结果去掉。
-  - 历史里用过、这次没声明的工具补占位定义。
-- **图片**：base64 的 JPEG、PNG、GIF、WebP，其它格式换成一句说明文字；图片地址（`url` 来源）默认也换成一句说明文字，
-  打开远程图片内联后由网关下载（见下一条）。工具结果里的图片也会带上。
-  原样转发、网关不缩放，限制和官方一致：单张图片的 base64 不超过 5 MB、每边不超过 8000 像素，超过时上游返回 400。
-  大图由上游按官方规则缩小后计入输入（一张最多约 1,600 token），网关提前缩小也不省 token 和 credit。
-- **远程图片内联**（默认关，"设置 → 请求处理 → 内联远程图片"）：Kiro 只收图片数据，打开后网关把用户消息和工具结果里的
-  http(s) 图片地址下载下来，换成 base64 再发，各接口都适用。只连公网地址（内网、本机、云服务器元数据地址都拒绝，跳转后的
-  地址也检查），只用 80、443 端口，直接连、不走账号绑定的代理；一次请求最多 8 个不同的地址、合计 10 MiB、20 秒内下完，
-  只收 JPEG、PNG、GIF、WebP。下载失败时整个请求返回 400（错误里不带地址），用量里记为"图片链接处理失败"。客户端每轮带上
-  完整对话时，历史里的图片地址每次请求都重新下载，也计入张数和大小。
-- **不支持**：文档（PDF 等，换成一句说明文字）、文件 API（`file_id`）、批处理 API、结构化输出、和其它工具一起声明的联网搜索。
-- **思考**：`thinking`（`adaptive`、`enabled`）或 `output_config.effort` 换成上游的思考强度：
-  - 给了 `effort` 直接用；只给了 `budget_tokens` 时，≤4000 为 low、≤16000 为 medium、≤64000 为 high，更多为 xhigh。
-  - 4.5、4.6 代模型不支持 xhigh，降为 high；`thinking.type` 为 `disabled` 时不带思考强度。
-  - 只有支持原生思考强度的模型才思考（5 代及以后的 Claude 模型、Opus 4.6～4.8、Sonnet 4.6 等）；Sonnet 4.5、Haiku 4.5、
-    Opus 4.5 这类模型不思考，网关也不用提示词模拟。Opus 4.6 只在 `adaptive` 下思考。
-  - 历史里的思考块带签名回放：新模型回放已结束回合的思考，旧模型只回放当前回合的。
-- **会话 ID**：发给上游的会话 ID 取 Claude Code 在 `metadata.user_id` 里带的会话；没有时按系统提示和第一条用户消息派生，
-  同一对话每轮相同。
-- `max_tokens` 上游不严格遵守，回复可能比要求的长；输出到上游的上限时以 `max_tokens` 结束。
-
-## 响应
-
-- 流式：上游第一个内容事件到了才发 `message_start`，在这之前出错时客户端什么都还没收到，网关可以换号重试。
-  开始输出后客户端超过 15 秒没收到数据时，网关发一个 `ping` 事件（官方流式里也有），客户端和反代不会按空闲断开。
-  客户端可能几分钟收不到数据：Kiro 把工具调用里很长的参数值生成完才一起发（模型写大文件时），不返回思考文字时思考期间
-  也没有内容可发。上游太久没有数据时断开，见"失败换号与冷却"；用量详情的耗时里记上游最长空闲。
-- 结束原因：正常为 `end_turn`，有工具调用为 `tool_use`，输出到上限为 `max_tokens`，上下文用满为
-  `model_context_window_exceeded`，上游内容过滤为 `refusal`。结束原因连同 Kiro 的原始值记进用量详情；后三种回复不完整，
-  用量页在状态码后标出"截断""上下文满""拒答"。
-- 客户端没要思考时，上游给的思考内容当正文输出，签名不输出。
-- 客户端要了思考时，思考块照官方回：没写 `thinking.display` 时，Opus 4.7 及以后、Sonnet 5 及以后、Fable、Mythos
-  这类模型只回签名、思考文字为空，更早的模型回思考摘要；写了 `display`（`summarized`、`omitted`）就照它。
-  "设置 → 请求处理 → 始终返回思考摘要"打开后总是回思考文字（默认关）。
-- 省掉的思考文字按 API Key 和签名在内存里留 1 小时，客户端下一轮回传签名时网关补回，Kiro 照常回放这段思考；
-  过期或重启后补不回的，那一轮不回放它，和客户端丢掉思考块时一样。
-- 用量见下一节。
+  - 自定义工具转成函数工具，参数定义整理成上游收的 JSON Schema（去掉 `$schema`、`$id` 和上游不支持的 `\p{…}` 正则）；
+    超过 64 个字符的工具名缩短，回给客户端时还原。
+  - `tool_use`、`tool_result` 转成函数调用和调用结果；结果里的图片、文档也带上。
+  - 联网搜索工具（`web_search_20250305` 等）转成上游的联网搜索，搜索结果只体现在正文里，没有 `web_search_tool_result` 块；
+    其它服务端工具（`bash`、`text_editor`、`code_execution` 等）上游没有，去掉。
+  - `tool_choice` 照转（`any` 是必须调用工具），`disable_parallel_tool_use` 关掉并行调用。
+- **思考**：`thinking` 或 `output_config.effort` 换成推理强度：
+  - 给了 `effort` 直接用（`max` 按 `high`）；只给了 `budget_tokens` 时，≤2048 为 low、≤16384 为 medium，更多为 high。
+  - `adaptive` 没给 `effort` 时用上游的默认强度；`disabled` 用 low（上游不能完全不思考）；都没写时用上游的默认强度。
+  - 开了思考（`enabled`、`adaptive`）时回思考摘要，作为 `thinking` 块返回，签名是上游的加密思考内容。客户端下一轮带回
+    思考块时上游接着之前的思考；别处来的思考块（如官方 Claude 的签名）上游认不了，去掉。
+- **结构化输出**：`output_config.format`（JSON Schema）照转，按非严格模式发（不要求每个属性都列进 `required`）。
+- **其它参数**：`max_tokens`、`temperature`、`top_p` 上游不收，不生效；`stop_sequences`、`top_k` 忽略。
+- **响应**：结束原因为 `end_turn`、`tool_use`、`max_tokens`（输出到上限）或 `refusal`（上游内容过滤）。流式的
+  `message_start` 里用量为 0，结束时的 `message_delta` 给全。
+- **用量**：`input_tokens` 不含读缓存，读缓存放在 `cache_read_input_tokens`（上游自动缓存，没有缓存写入），
+  `output_tokens` 含思考。
+- **会话**：Claude Code 的会话头（见"会话粘性"）同时作为上游的缓存路由键（`prompt_cache_key`），同一会话的请求能命中
+  之前的缓存。
 
 ## OpenAI Chat Completions
 
-请求先转成 Messages，再按上面的规则转给上游；回复转回 OpenAI 格式：
+请求转成 Responses 发给上游，回复转回 Chat Completions 格式：
 
-- **消息**：开头连续的 `system`、`developer` 消息作为系统提示，对话中间的转成用 `<system-reminder>` 包住的用户消息；
-  `tool` 消息转成工具结果，连续的工具结果和其后的用户消息合并成一条。历史里的 `reasoning_content` 没有签名，去掉。
-- **内容**：文字；`image_url` 支持 data URL（base64）和图片地址，图片地址同 Messages 的 `url` 来源（默认换成一句说明文字，
-  打开远程图片内联后下载）；音频（`input_audio`）、文件（`file`）换成一句说明文字。
-- **工具**：`function` 工具照转，其它类型（如内置的网页搜索）去掉；`tool_choice` 上游不收，不生效。
-- **思考**：`reasoning_effort` 换成思考强度：`minimal` 按 `low`，`low`～`max` 照传，思考文字放在 `reasoning_content`
-  （模型默认不返回思考文字时也返回）；`none` 关掉思考（GPT 模型照传 `none`）。不写时同 Messages 没要思考。
-- **其它参数**：`max_completion_tokens`（或 `max_tokens`）同 Messages 的 `max_tokens`；`n` 只支持 1；`temperature`、
-  `top_p`、`stop`、`seed`、`response_format`（结构化输出）等忽略。
-- **响应**：`finish_reason` 为 `stop`（正常结束）、`tool_calls`、`length`（输出到上限、上下文用满）或 `content_filter`（拒答）。
-  流式带 `stream_options.include_usage` 时最后多发一块用量，最后是 `data: [DONE]`；客户端超过 15 秒没收到数据时补一行
-  SSE 注释（`: ping`），客户端按规范忽略。
-- **用量**：`prompt_tokens` 是输入、缓存读取、缓存写入之和，`prompt_tokens_details.cached_tokens` 是缓存读取，
-  `completion_tokens` 是输出（含思考）。口径同"用量和费用"；OpenAI 自动缓存前缀，网关按顶层的自动断点模拟。
-- **会话**：`prompt_cache_key` 当作会话标识（见"会话粘性"）。
+- **消息**：`system`、`developer` 转成 developer 消息；`user` 的文字、图片（`image_url`，data URL 和图片地址都行）、
+  文件（`file`）照转；`assistant` 的正文、拒绝和 `tool_calls` 照转；`tool` 消息转成调用结果（`custom` 工具对应
+  `custom_tool_call_output`）。历史里的 `reasoning_content` 忽略。
+- **不支持**：`n` 大于 1、音频输入和输出、旧的 `functions`、`function_call` 写法，返回 400。
+- **工具**：`function`、`custom` 工具照转（参数定义整理同 Anthropic Messages），`web_search_options` 转成上游的联网搜索；
+  `tool_choice`、`parallel_tool_calls` 照转。
+- **思考**：`reasoning_effort` 换成推理强度（不写时用上游的默认强度），思考摘要放在 `reasoning_content`。
+- **其它参数**：`response_format`（结构化输出）、`verbosity` 照转；`max_completion_tokens`（或 `max_tokens`）、
+  `temperature`、`top_p` 上游不收，不生效；`stop`、`seed`、`logprobs` 等忽略。
+- **响应**：`finish_reason` 为 `stop`、`tool_calls`、`length`（输出到上限）或 `content_filter`；联网搜索的引用放在
+  `message.annotations`（非流式）。流式带 `stream_options.include_usage` 时最后多发一块用量，最后是 `data: [DONE]`。
+- **用量**：`prompt_tokens` 含读缓存，读缓存放在 `prompt_tokens_details.cached_tokens`；`completion_tokens` 含思考，
+  思考放在 `completion_tokens_details.reasoning_tokens`。
+- **会话**：请求头的会话标识（见"会话粘性"）或请求体的 `prompt_cache_key` 认对话；只有请求头时也作为上游的缓存路由键。
 
 ## OpenAI Responses
 
-请求先转成 Messages，再按上面的规则转给上游；回复转回 Responses 格式。网关不保存响应，只支持无状态的用法：
+Responses 是上游的格式，请求体基本原样发出，只按 Codex 的要求改写：
 
-- **不支持**：`previous_response_id`、`conversation`、`background`、`item_reference` 和文件 API（`file_id` 图片）返回 400，
-  客户端每轮带上完整对话（Codex 就是这样，`store: false`）；响应里的 `store` 总是 `false`。
-- **消息**：`instructions` 和开头连续的 `system`、`developer` 消息作为系统提示，对话中间的转成用 `<system-reminder>` 包住的
-  用户消息（同 Chat Completions）。
-- **内容**：文字；`input_image` 支持 data URL 和图片地址（图片地址同 Chat Completions）；`input_file` 换成一句说明文字。
-- **工具**：顶层的 `tools` 和 `input` 里的 `additional_tools` 条目（Codex 对它认识的 GPT 模型这样发）都认。`function` 照转；
-  `namespace` 里的函数展开成"命名空间__函数名"（默认命名空间 `functions` 里的就是顶层工具），`custom` 工具（如 Codex 的
-  `apply_patch`、代码模式的 `exec`）转成只有一个文本参数的函数，回给客户端时还原（`function_call` 带 `namespace`，或
-  `custom_tool_call`）。内置工具（`web_search`、`file_search` 等）和它们的调用记录去掉；`tool_choice` 不生效。
-- **思考**：`reasoning.effort` 同 Chat Completions 的 `reasoning_effort`，思考文字放在 `reasoning` 条目的 `summary` 里
-  （要了思考就返回，不看 `reasoning.summary`）。`include` 里有 `reasoning.encrypted_content` 时签名放进 `encrypted_content`，
-  下一轮带回后上游照常回放这段思考；没有签名的 `reasoning` 条目去掉。
-- **其它参数**：`max_output_tokens` 同 Messages 的 `max_tokens`；`temperature`、`top_p`、`text.format`（结构化输出）等忽略，
-  响应对象里照原样回显。
-- **响应**：输出到上限（含上下文用满）时状态为 `incomplete`，原因 `max_output_tokens`；拒答为 `incomplete`，原因
-  `content_filter`。流式按官方的事件顺序发（`response.created` 到 `response.completed`），补 ping 同 Chat Completions。
-- **用量**：`input_tokens` 是输入、缓存读取、缓存写入之和，`input_tokens_details.cached_tokens` 是缓存读取，`output_tokens`
-  是输出（含思考；上游不单报思考，`reasoning_tokens` 为 0）。缓存同 Chat Completions，按顶层的自动断点模拟。
+- 去掉上游不收的字段（`max_output_tokens`、`temperature`、`top_p`、`user`、`metadata` 等），没写 `store` 时补 `false`；
+  字符串 `input` 展开成一条用户消息，`system` 角色的消息改成 `developer`；联网搜索工具的旧名字 `web_search_preview`
+  改成 `web_search`。
+- 网关不保存响应，只支持无状态的用法：客户端每轮带上完整对话（Codex 就是这样，`store: false`）。
+- 上游总是流式返回：客户端要非流式时网关收完整个事件流再回响应对象，流式时事件原样转发。
 - **会话**：`prompt_cache_key` 当作会话标识（Codex 填会话 ID）。
-
-## Gemini
-
-请求先转成 Messages，再按上面的规则转给上游；回复转回 Gemini 的 `GenerateContentResponse`：
-
-- **写法**：字段名 camelCase 和 snake_case 都认（同官方）；路径里的模型名带不带 `models/` 前缀都行。
-- **消息**：`systemInstruction` 作为系统提示（只取文字）；`contents` 里 `user`（或不写角色）是用户消息，`model` 是助手消息，
-  其它角色返回 400。
-- **内容**：文字；`inlineData` 的图片照转，音频、视频、PDF 等换成一句说明文字；`fileData` 的 http(s) 图片地址同 Messages 的
-  `url` 来源（默认换成一句说明文字，打开远程图片内联后下载），文件 API 上传的文件网关取不到，返回 400。
-- **函数调用**：`functionDeclarations` 照转（`parameters` 的 Gemini Schema 换成 JSON Schema，`parametersJsonSchema` 照用）；
-  内置工具（Google 搜索、代码执行、网址上下文等）去掉；`toolConfig` 同 Chat Completions 的 `tool_choice`，不生效。
-  - 返回的 `functionCall` 带 `id`，`functionResponse` 带回同一个 `id` 就按它对上；不带 `id` 的（Gemini 2.x 的写法）按名字和顺序配，
-    对不上调用的结果去掉。
-  - `response` 只有 `output`（或 `result`、`error`）一个字符串时用它作结果文字，否则用整个 `response` 的 JSON；只有 `error` 时
-    标为出错。`parts` 里的图片放进工具结果。
-- **思考**：`thinkingConfig` 换成思考强度：`thinkingLevel` 照传（`minimal` 按 `low`）；`thinkingBudget` 同 Messages 的
-  `budget_tokens`，`0` 关掉思考，`-1` 由模型决定（同 `adaptive`）。不写时同 Messages 没要思考。
-  - `includeThoughts` 为真时思考摘要作为 `thought: true` 的 part 返回，否则只回签名。
-  - 签名放在思考之后第一个 part 的 `thoughtSignature` 上。客户端把历史原样带回（官方 SDK 的多轮对话就是这样）时，
-    上游照常回放这段思考；没有签名的思考 part 去掉。
-- **其它参数**：`maxOutputTokens` 同 Messages 的 `max_tokens`；`candidateCount` 只支持 1；`temperature`、`topP`、`topK`、
-  `stopSequences`、`responseSchema`（结构化输出）、`safetySettings` 等忽略；`cachedContent`（上下文缓存）返回 400，
-  每轮带上完整对话。
-- **响应**：`finishReason` 为 `STOP`（正常结束、函数调用）、`MAX_TOKENS`（输出到上限、上下文用满）或 `SAFETY`（拒答）。
-  流式不管 `alt` 参数，总是 SSE：每块一个 part，函数调用的参数齐了才发，最后一块带 `finishReason` 和用量；
-  补 ping 同 Chat Completions。
-- **用量**：`promptTokenCount` 是输入、缓存读取、缓存写入之和，`cachedContentTokenCount` 是缓存读取（为 0 时不给），
-  `candidatesTokenCount` 是输出（含思考；上游不单报思考，不给 `thoughtsTokenCount`）。缓存同 Chat Completions，
-  按顶层的自动断点模拟。
-- **会话**：Gemini 没有会话字段，多人共用一个 Key 时用 `X-Session-Id` 请求头区分对话（见"会话粘性"）。
-
-## 联网搜索
-
-Claude Code 的 WebSearch 工具单独发搜索请求（工具只有 `web_search`）。这类请求不调用模型，网关直接调 Kiro 的搜索接口：
-
-- **识别**：`tools` 里只有联网搜索工具（`web_search_20250305`、`web_search_20260209` 等），`tool_choice` 没禁止它，最后一条
-  用户消息有文字。搜索词是这条消息，去掉 Claude Code 的前缀 `Perform a web search for the query: `。和其它工具一起声明时
-  照常调用模型，联网搜索工具去掉。
-- **回复**：`server_tool_use`（搜索词）、`web_search_tool_result`（标题、网址、发布时间，摘要放在 `encrypted_content`）和一段
-  列出结果的正文（标题、网址、发布时间、摘要），结束原因 `end_turn`。只搜一次，不管 `max_uses`；正文没有引用（`citations`）。
-- **网站限制**：`allowed_domains`、`blocked_domains` 拼成 `site:`、`-site:` 加进搜索词，结果再按它们过滤一遍（含子域名）；
-  `user_location` 不支持。
-- **选号和失败处理**和生成请求一样（会话粘性、换号、冷却、停用），搜索本身不扣 credit。
-- **用量**：输入是本地估算的请求，输出按正文估算，`usage.server_tool_use.web_search_requests` 为 1；不模拟提示缓存，
-  不按 credit 对齐。费用按官方价另加搜索费，每次 $0.01（每千次 $10），是附加费用；用量页的费用前有地球图标，悬停时单列一行。
-- 适合 Claude Code 这类把搜索交给单独请求的客户端。其它客户端只声明联网搜索工具时，拿到的是结果列表，不是模型写的回答。
 
 ## 用量和费用
 
@@ -301,7 +216,9 @@ Pro+ 及以上 10），可以在"设置 → 账号调度"里改，也可以按�
    首条消息相同的不同对话就不会被认成一个。
 3. `prompt_cache_key`：OpenAI 接口（Chat Completions、Responses）请求体里的缓存路由字段，同一个值的请求认作一个对话；
    Codex 在这里填会话 ID。
-4. 发给上游的会话 ID（见"请求的转换"）：Claude Code 在 `metadata.user_id` 里带的会话，没有时按系统提示和第一条用户消息派生。
+
+都没有时不粘，每个请求按选号方式选账号。Anthropic Messages 和 Chat Completions 的请求体里没有 `prompt_cache_key` 时，
+请求头的会话标识也作为上游的缓存路由键发出去。
 
 用量详情的"会话"一行显示沿用绑定的账号、临时借号、换号并改绑还是新对话，以及按什么认的对话。绑定只在内存里，
 重启后对话重新选号。

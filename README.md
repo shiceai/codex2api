@@ -5,7 +5,7 @@
 <p align="center">简体中文 | <a href="README_EN.md">English</a></p>
 
 > **开发中，还不能正式使用。** 代码从同系列的 [Kiro2API](https://github.com/shiceai/kiro2api) 起步，上游已换成 Codex，
-> 入站目前只有 OpenAI Responses；`docs/` 里的说明还没改完。
+> OpenAI Responses、Chat Completions 和 Anthropic Messages 入站已接上；`docs/` 里的说明还没改完。
 
 目标：管理多个 Codex 账号（ChatGPT 账号登录），负责选号、冷却恢复、失败换号和额度避让，对外提供 OpenAI Responses、
 Chat Completions 和 Anthropic Messages 接口（Codex、Claude Code、OpenAI SDK 等客户端可直接接入），自带管理端。

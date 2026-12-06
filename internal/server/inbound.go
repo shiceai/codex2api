@@ -18,8 +18,8 @@ import (
 )
 
 // 入站请求的公共部分：请求体上限、按入站接口判断错误格式、Key 的额度和模型限制、构造执行层请求、写执行层的错误。
-// 入站接口现在只有 OpenAI Responses（见 openai_responses.go），Chat Completions 和 Anthropic Messages 等入站转换层
-// 写好后接回；错误格式、模型列表格式已经按这三种入站区分。
+// 入站接口有 OpenAI Responses（见 openai_responses.go）、Chat Completions（见 openai_chat.go）和 Anthropic Messages
+// （见 anthropic_messages.go），后两种的请求经转换包转成 Responses（见 converted.go）。
 
 // inboundBodyLimit 是入站请求体的上限，和官方 Messages 接口一样是 32 MB（这里按 MiB，不比官方严）。超过的回 413，
 // 生成请求另记一条用量（见 recordTooLarge）。
