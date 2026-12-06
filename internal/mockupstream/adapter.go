@@ -50,9 +50,24 @@ func MaskToken(t string) string {
 	return t[:4] + "…" + t[len(t)-4:]
 }
 
-// Token 返回令牌本身：假上游的令牌不会过期。
-func (a *Adapter) Token(_ context.Context, _ *http.Client, acc upstream.Account) (string, error) {
-	return acc.Credential, nil
+// Token 返回令牌本身：假上游的令牌不会过期，也不轮换。force 时向假上游刷新一次（/v1/token），回过 401 的令牌
+// 刷新也被拒。
+func (a *Adapter) Token(ctx context.Context, hc *http.Client, acc upstream.Account, force bool) (upstream.Token, error) {
+	if force {
+		resp, err := outbound.Post(ctx, hc, a.Base+"/v1/token", nil, func(h http.Header) {
+			h.Set("Authorization", "Bearer "+acc.Credential)
+		})
+		if err != nil {
+			return upstream.Token{}, err
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		if resp.StatusCode/100 != 2 {
+			f := a.Classify(resp.StatusCode, resp.Header, raw, time.Now())
+			return upstream.Token{}, &f
+		}
+	}
+	return upstream.Token{Access: acc.Credential}, nil
 }
 
 // Refresh 取模型目录（/v1/models）和额度（/v1/quota，带邮箱和套餐）。

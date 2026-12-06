@@ -70,7 +70,7 @@ func (r *Relay) Probe(ctx context.Context, accountID int64, model string, req Re
 
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	res := r.probe(ctx, pool.DetachedLease(account, model), req, &trace{start: start})
+	res := r.probe(ctx, pool.DetachedLease(account, model), req, &trace{start: start}, false)
 	res.Model = model
 	res.LatencyMs = time.Since(start).Milliseconds()
 	slog.InfoContext(ctx, "账号检测", "account_id", accountID, "model", model, "ok", res.OK, "status", res.Status,
@@ -78,13 +78,22 @@ func (r *Relay) Probe(ctx context.Context, accountID int64, model string, req Re
 	return res, nil
 }
 
-// probe 发出检测请求，处理结果并记用量；耗时和模型由 Probe 填。
-func (r *Relay) probe(ctx context.Context, lease *pool.Lease, req Request, tr *trace) ProbeResult {
+// probe 发出检测请求，处理结果并记用量；耗时和模型由 Probe 填。reauthed 表示已经因上游拒绝访问令牌强制刷新过。
+func (r *Relay) probe(ctx context.Context, lease *pool.Lease, req Request, tr *trace, reauthed bool) ProbeResult {
 	var res ProbeResult
 	started := time.Now()
 	cfg := r.config()
 	up, err := r.callAccount(ctx, cfg, lease, req)
 	if err != nil {
+		var tf *upstream.Failure
+		if errors.As(err, &tf) {
+			// 取令牌时上游拒绝（凭据失效等）：和生成请求一样处理账号。
+			d := decide(*tf, cfg.policy, time.Now())
+			cooldown, _ := r.applyDecision(ctx, lease.Account, lease.Model, *tf, d, cfg.policy)
+			res.Status, res.CooldownMs = tf.Status, cooldown.Milliseconds()
+			res.Kind, res.Message, res.Disabled = string(tf.Kind), tf.Message, d.disable
+			return res
+		}
 		res.Kind, res.Message = r.transportFailure(ctx, lease.Account.ID, err), err.Error()
 		return res
 	}
@@ -116,6 +125,17 @@ func (r *Relay) probe(ctx context.Context, lease *pool.Lease, req Request, tr *t
 		raw, _ := io.ReadAll(io.LimitReader(up.Body, errorBodyLimit))
 		up.Body.Close()
 		ue = r.up.Classify(up.Status, up.Header, raw, time.Now())
+	}
+	if ue.Kind == upstream.KindUnauthorized && !reauthed {
+		// 上游拒绝了访问令牌：先强制刷新一次再检测，刷新也被拒才按凭据失效处理。
+		rerr := r.forceToken(ctx, lease.Account)
+		if rerr == nil {
+			return r.probe(ctx, lease, req, tr, true)
+		}
+		var rf *upstream.Failure
+		if errors.As(rerr, &rf) {
+			ue = *rf
+		}
 	}
 	now := time.Now()
 	p := cfg.policy

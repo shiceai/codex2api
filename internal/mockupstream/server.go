@@ -71,7 +71,9 @@ type Server struct {
 	bodies   map[string]map[string]any
 	headers  map[string]http.Header
 	failCtl  map[string]int
-	seq      int
+	// revoked 是生成请求回过 401 的令牌：刷新（/v1/token）也被拒，像上游作废了的凭据。
+	revoked map[string]bool
+	seq     int
 	// ControlDelay 是控制面请求（额度、模型目录）回复前先等的时间，测并发刷新用。
 	ControlDelay time.Duration
 }
@@ -80,7 +82,7 @@ type Server struct {
 func NewServer() *Server {
 	return &Server{script: map[string][]int{}, catalogs: map[string][]string{}, quota: map[string][]Window{},
 		plans: map[string]Plan{}, gen: map[string]int{}, control: map[string]int{}, bodies: map[string]map[string]any{},
-		headers: map[string]http.Header{}, failCtl: map[string]int{}}
+		headers: map[string]http.Header{}, failCtl: map[string]int{}, revoked: map[string]bool{}}
 }
 
 // Script 给账号排一串响应（HTTP 状态码或上面的特殊值），每次生成请求取一个，用完后正常回复。
@@ -147,6 +149,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.quotaInfo(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/models":
 		s.listModels(w, r)
+	case r.Method == http.MethodPost && r.URL.Path == "/v1/token":
+		s.refreshToken(w, r)
 	default:
 		http.NotFound(w, r)
 	}
@@ -231,6 +235,9 @@ func (s *Server) generate(w http.ResponseWriter, r *http.Request) {
 	status := http.StatusOK
 	if list := s.script[token]; len(list) > 0 {
 		status, s.script[token] = list[0], list[1:]
+	}
+	if status == InvalidToken {
+		s.revoked[token] = true
 	}
 	s.mu.Unlock()
 	if token == "" {
@@ -353,6 +360,19 @@ func (e *events) completed(text string, reasoning bool) {
 		"total_tokens": 37,
 	}
 	e.send("response.completed", map[string]any{"response": resp})
+}
+
+// refreshToken 是假的令牌刷新：回过 401 的令牌刷新也被拒，其余照常（令牌不变）。
+func (s *Server) refreshToken(w http.ResponseWriter, r *http.Request) {
+	token := bearer(r)
+	s.mu.Lock()
+	revoked := s.revoked[token]
+	s.mu.Unlock()
+	if token == "" || revoked {
+		writeError(w, InvalidToken)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"access_token": token})
 }
 
 // writeError 按假上游的错误体格式回一个错误：{"error":{"code","message"}}。

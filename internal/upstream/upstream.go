@@ -19,8 +19,10 @@ type Upstream interface {
 	// Import 解析管理端粘贴的凭据并向上游核对：认出账号身份，取第一份快照（邮箱、套餐、模型目录、额度）。
 	// 凭据不对或上游拒绝时返回 error（上游的拒绝是 *Failure）。
 	Import(ctx context.Context, hc *http.Client, raw string) (*Imported, error)
-	// Token 返回调用上游用的访问令牌。上游拒绝（凭据失效等）时返回 *Failure。
-	Token(ctx context.Context, hc *http.Client, a Account) (string, error)
+	// Token 返回调用上游用的访问令牌：凭据里的令牌还能用时直接给，快过期或 force（上游拒绝了这个令牌）时向上游刷新。
+	// 刷新后凭据变了（令牌轮换）时 Token.Credential 是新凭据，通用层落库，之后的调用传新凭据。
+	// 通用层保证同一个账号的 Token 不会并发调用。上游拒绝（凭据失效等）时返回 *Failure。
+	Token(ctx context.Context, hc *http.Client, a Account, force bool) (Token, error)
 	// Refresh 刷新账号的模型目录和（或）额度（what），只填要的部分；上游拒绝时返回 *Failure。
 	Refresh(ctx context.Context, hc *http.Client, a Account, token string, what Parts) (Snapshot, error)
 	// Send 发一个生成请求。拿到上游响应（含非 2xx）就返回；连不上时返回 error，请求没完整发出去时包成
@@ -34,6 +36,15 @@ type Upstream interface {
 type Account struct {
 	ID         int64
 	Identity   string
+	Credential string
+}
+
+// Token 是 Upstream.Token 的结果。
+type Token struct {
+	// Access 是访问令牌，Expires 是它的过期时间（不知道时为零值，通用层按需缓存）。
+	Access  string
+	Expires time.Time
+	// Credential 非空时是刷新后的新凭据（令牌轮换），通用层要落库。
 	Credential string
 }
 

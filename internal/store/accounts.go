@@ -195,6 +195,16 @@ func (s *Store) UpdateAccountCredential(ctx context.Context, enc Encryptor, id i
 	return err
 }
 
+// SetAccountCredential 换掉账号的凭据，称呼不变（令牌刷新后凭据轮换时用）。
+func (s *Store) SetAccountCredential(ctx context.Context, enc Encryptor, id int64, credential string) error {
+	credEnc, err := enc.Encrypt(credential)
+	if err != nil {
+		return err
+	}
+	_, err = s.execCtx(ctx, `UPDATE accounts SET credential_enc=?,updated_at=? WHERE id=?`, credEnc, nowMs(), id)
+	return err
+}
+
 // AccountSnapshot 是一次刷新拿到的上游快照（见 UpdateAccountSnapshot）。空串的字段这次没取到，不改。
 type AccountSnapshot struct {
 	Email, Plan, Tier string

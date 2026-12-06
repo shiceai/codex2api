@@ -57,6 +57,7 @@ type Relay struct {
 	prices *pricing.Service
 
 	affinity *affinityStore // 会话粘性：对话上次用的账号
+	tokens   *tokenCache    // 各账号的访问令牌（见 token.go）
 
 	// onEvent 是值得告警的事件回调（见 events.go），SetEventHandler 在开始服务前设置；为 nil 时不通知。
 	onEvent func(Event)
@@ -88,7 +89,7 @@ func (r *Relay) SetPricing(p *pricing.Service) {
 // 用完调用 Close。
 func New(up upstream.Upstream, routes *outbound.Routes, st *store.Store, enc store.Encryptor) *Relay {
 	r := &Relay{up: up, routes: routes, pool: pool.New(st, enc), store: st, enc: enc, usage: newUsageWriter(st),
-		capture: newCapturer(st), affinity: newAffinityStore(affinityLimit)}
+		capture: newCapturer(st), affinity: newAffinityStore(affinityLimit), tokens: newTokenCache()}
 	r.cfg.Store(&runtimeConfig{})
 	r.SetPolicy(DefaultPolicy())
 	return r
@@ -268,7 +269,7 @@ func (r *Relay) refreshAccount(ctx context.Context, a *store.Account, what upstr
 		return upstream.Snapshot{}, false, err
 	}
 	acc := pool.UpstreamAccount(a)
-	tok, err := r.up.Token(ctx, rt.Control, acc)
+	tok, err := r.token(ctx, rt.Control, acc, false)
 	if err != nil {
 		return upstream.Snapshot{}, false, err
 	}
@@ -429,6 +430,8 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 	var lastErr upstream.Failure
 	// unsent 记这次请求里没把请求发到上游过的账号：第一次不暂停、仍可选中，再失败才暂停或换号（见 unsentRetryDelay）。
 	unsent := map[int64]bool{}
+	// reauthed 记这次请求里因上游拒绝访问令牌而强制刷新过的账号：每个账号只刷新重试一次。
+	reauthed := map[int64]bool{}
 	fail := func(err *Error) (*Response, error) {
 		if lastUpstream != nil {
 			r.recordFailure(ctx, req, tr, lastUpstream, lastErr)
@@ -489,6 +492,17 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 				return canceled()
 			}
 			id := lease.Account.ID
+			var tf *upstream.Failure
+			if errors.As(err, &tf) {
+				// 取令牌时上游拒绝（凭据失效、账号被停用等）：按上游失败处理这个账号，换号。
+				d := decide(*tf, p, time.Now())
+				cooldown, _ := r.applyDecision(ctx, lease.Account, lease.Model, *tf, d, p)
+				log.WarnContext(ctx, "取访问令牌失败", "status", tf.Status, "kind", tf.Kind, "reason", tf.Reason,
+					"cooldown", cooldown, "disable", d.disable, "message", tf.Message)
+				tr.add(try, lease, attemptStart, tf.Status, string(tf.Kind), tf.Message, cooldown)
+				last = &failure{kind: tf.Kind, err: fmt.Errorf("upstream HTTP %d %s", tf.Status, tf.Kind), cooldown: cooldown}
+				continue
+			}
 			r.pool.NoteFailure(id)
 			last = &failure{err: err}
 			if outbound.IsNotSent(err) && !unsent[id] {
@@ -561,6 +575,23 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 			ue = r.up.Classify(up.Status, up.Header, body, time.Now())
 		}
 
+		if ue.Kind == upstream.KindUnauthorized && !reauthed[lease.Account.ID] {
+			// 上游拒绝了访问令牌：先强制刷新一次再重试，刷新也被拒才按凭据失效处理。
+			reauthed[lease.Account.ID] = true
+			rerr := r.forceToken(ctx, lease.Account)
+			if rerr == nil {
+				lease.Release()
+				log.WarnContext(ctx, "上游拒绝了访问令牌，已刷新，重试", "status", ue.Status, "reason", ue.Reason)
+				tr.add(try, lease, attemptStart, ue.Status, string(ue.Kind), ue.Message, 0)
+				delete(tried, lease.Account.ID)
+				continue
+			}
+			var rf *upstream.Failure
+			if errors.As(rerr, &rf) {
+				ue = *rf
+			}
+			log.WarnContext(ctx, "上游拒绝了访问令牌，刷新失败", "err", rerr)
+		}
 		now := time.Now()
 		d := decide(ue, p, now)
 		cooldown, until := r.applyDecision(ctx, lease.Account, lease.Model, ue, d, p)
@@ -772,7 +803,7 @@ func (r *Relay) callAccount(ctx context.Context, cfg *runtimeConfig, lease *pool
 	// 时间限制见 stream.go。流式响应需要在读取期间保持 ctx，故不能在此 defer cancel；交由 body 关闭时回收。
 	callCtx, cancel, headerArrived, headerTimedOut := startCall(ctx, req.Stream)
 	acc := account.Upstream()
-	tok, err := r.up.Token(callCtx, rt.Control, acc)
+	tok, err := r.token(callCtx, rt.Control, acc, false)
 	if err != nil {
 		cancel()
 		return nil, err
