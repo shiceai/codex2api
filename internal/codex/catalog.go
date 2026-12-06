@@ -97,15 +97,7 @@ func (u *usageResponse) windows(catalog []upstream.Model) []upstream.QuotaWindow
 			if w == nil || (w.UsedPercent == 0 && w.LimitWindowSecs == 0 && w.ResetAt == 0 && w.ResetAfterSeconds == 0) {
 				continue // 没有数据的占位窗口
 			}
-			qw := upstream.QuotaWindow{Name: prefix + windowName(w.LimitWindowSecs), Models: models,
-				Remaining: min(max(1-w.UsedPercent/100, 0), 1), Period: time.Duration(w.LimitWindowSecs) * time.Second}
-			switch {
-			case w.ResetAt > 0:
-				qw.Reset = time.Unix(w.ResetAt, 0)
-			case w.ResetAfterSeconds > 0:
-				qw.Reset = u.now.Add(time.Duration(w.ResetAfterSeconds) * time.Second)
-			}
-			out = append(out, qw)
+			out = append(out, w.quotaWindow(models, prefix, u.now))
 		}
 	}
 	add(u.RateLimit, nil, "")
@@ -117,6 +109,19 @@ func (u *usageResponse) windows(catalog []upstream.Model) []upstream.QuotaWindow
 		add(extra.RateLimit, []string{model}, model+" ")
 	}
 	return out
+}
+
+// quotaWindow 把一个窗口换成通用的额度窗口，名字是 prefix 加窗口长度的叫法。
+func (w *usageWindow) quotaWindow(models []string, prefix string, now time.Time) upstream.QuotaWindow {
+	qw := upstream.QuotaWindow{Name: prefix + windowName(w.LimitWindowSecs), Models: models,
+		Remaining: min(max(1-w.UsedPercent/100, 0), 1), Period: time.Duration(w.LimitWindowSecs) * time.Second}
+	switch {
+	case w.ResetAt > 0:
+		qw.Reset = time.Unix(w.ResetAt, 0)
+	case w.ResetAfterSeconds > 0:
+		qw.Reset = now.Add(time.Duration(w.ResetAfterSeconds) * time.Second)
+	}
+	return qw
 }
 
 // matchModel 按名字在目录里找单独计额度的模型：slug 或显示名相同（不区分大小写）。目录没取时按名字的小写当 slug。
