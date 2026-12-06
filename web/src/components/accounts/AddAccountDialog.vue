@@ -49,14 +49,18 @@ const items = ref<Item[]>([])
 const importing = ref(false)
 const doneCount = computed(() => items.value.filter((i) => i.state === 'ok' || i.state === 'error').length)
 
-// credentialsOf 取文本里的凭据：整段是 JSON 对象时是一份，JSON 数组每项一份（字符串原样，对象转成 JSON）；
-// 否则每行一份，去掉空行和 # 开头的注释。去重。
+// credentialsOf 取文本里的凭据：整段是 JSON 对象时是一份，JSON 数组每项一份（字符串原样，对象转成 JSON），
+// 导出文件那样把账号放在 accounts（或 data.accounts）数组里的也是每项一份；否则每行一份，去掉空行和 # 开头的注释。去重。
 function credentialsOf(text: string): string[] {
   const t = text.trim()
   let list: string[] | null = null
   if (t.startsWith('{') || t.startsWith('[')) {
     try {
-      const v: unknown = JSON.parse(t)
+      let v: unknown = JSON.parse(t)
+      const data = (v as { data?: { accounts?: unknown } } | null)?.data
+      if (data?.accounts) v = data
+      const accounts = (v as { accounts?: unknown } | null)?.accounts
+      if (Array.isArray(accounts)) v = accounts
       if (Array.isArray(v)) list = v.map((x) => (typeof x === 'string' ? x.trim() : JSON.stringify(x)))
       else if (v && typeof v === 'object') list = [t]
     } catch {
