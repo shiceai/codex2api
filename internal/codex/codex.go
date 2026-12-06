@@ -68,7 +68,17 @@ func (a *Adapter) tokenEndpoint() string {
 	return tokenURL
 }
 
-var _ upstream.Upstream = (*Adapter)(nil)
+var (
+	_ upstream.Upstream = (*Adapter)(nil)
+	_ upstream.Pinger   = (*Adapter)(nil)
+)
+
+// pingURL 是代理测试测延迟的地址：chatgpt.com 在 Cloudflare 后面，它的 trace 地址和生成请求走同一个接入点，
+// 不带账号信息、响应很小。
+const pingURL = "https://chatgpt.com/cdn-cgi/trace"
+
+// PingURL 返回代理测试测延迟用的地址。
+func (a *Adapter) PingURL() string { return pingURL }
 
 func (a *Adapter) clock() time.Time {
 	if a.now != nil {
