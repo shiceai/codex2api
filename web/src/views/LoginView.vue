@@ -67,7 +67,7 @@ async function submit() {
     <!-- 背景：顶部的品牌色柔光，纯 CSS，离线可用。不铺网格之类的纹理，免得线条穿过文字干扰阅读 -->
     <div
       aria-hidden="true"
-      class="pointer-events-none absolute top-0 left-1/2 -z-10 h-80 w-[min(44rem,100%)] -translate-x-1/2 -translate-y-1/2 rounded-full bg-violet-500/20 blur-3xl"
+      class="pointer-events-none absolute top-0 left-1/2 -z-10 h-80 w-[min(44rem,100%)] -translate-x-1/2 -translate-y-1/2 rounded-full bg-orange-500/20 blur-3xl"
     />
 
     <!-- 登录前也能切换主题、去仓库。ThemeToggle 的根不渲染元素，按钮直接排在这一行里 -->
@@ -80,14 +80,14 @@ async function submit() {
 
     <div class="w-full max-w-sm">
       <div class="mb-8 flex flex-col items-center gap-5 text-center">
-        <LogoMark class="size-12 rounded-xl shadow-lg shadow-violet-500/25" />
+        <LogoMark class="size-12 rounded-xl shadow-lg shadow-orange-500/25" />
         <div class="space-y-1.5">
           <h1 class="text-2xl font-semibold tracking-tight">登录 {{ appName }}</h1>
           <p class="text-sm text-muted-foreground">{{ isDemo ? '演示站，口令是 demo，数据是模拟的' : '输入启动时设置的管理口令' }}</p>
         </div>
       </div>
 
-      <Card class="bg-card/70 shadow-xl shadow-violet-950/5 backdrop-blur-md">
+      <Card class="bg-card/70 shadow-xl shadow-orange-950/5 backdrop-blur-md">
         <CardContent>
           <form class="grid gap-5" @submit.prevent="submit">
             <!-- 给密码管理器的用户名：只有口令框的表单，1Password 等有时认不准，保存的条目也没有用户名 -->
