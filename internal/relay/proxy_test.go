@@ -88,7 +88,7 @@ func TestProxyBlipRetried(t *testing.T) {
 	e := newEnv(t, "a")
 	e.bindProxy("a", flakySocks(t, 1))
 	ctx := logx.WithRequestID(context.Background(), "r-proxy-blip")
-	resp, err := e.relay.Generate(ctx, Request{Messages: messages(sonnet)})
+	resp, err := e.relay.Generate(ctx, Request{Body: reqBody(standard), Model: standard})
 	if err != nil {
 		t.Fatalf("代理偶发故障后应重试成功：%v", err)
 	}
@@ -108,9 +108,9 @@ func TestProxyBlipRetried(t *testing.T) {
 // 不按别的账号的冷却回 429 限流（Retry-After 会是好几天），用量记代理故障。
 func TestProxyDownReturnsUnavailable(t *testing.T) {
 	e := newEnv(t, "a", "b")
-	e.setCatalog("a", sonnet)
-	e.setCatalog("b", sonnet)
-	e.relay.pool.Cooldown(context.Background(), e.ids["b"], time.Now().Add(time.Hour), "quota_exhausted", sonnet)
+	e.setCatalog("a", standard)
+	e.setCatalog("b", standard)
+	e.relay.pool.Cooldown(context.Background(), e.ids["b"], time.Now().Add(time.Hour), "quota_exhausted", standard)
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -119,7 +119,7 @@ func TestProxyDownReturnsUnavailable(t *testing.T) {
 	l.Close()
 	e.bindProxy("a", dead)
 	ctx := logx.WithRequestID(context.Background(), "r-proxy-down")
-	_, err = e.relay.Generate(ctx, Request{Messages: messages(sonnet)})
+	_, err = e.relay.Generate(ctx, Request{Body: reqBody(standard), Model: standard})
 	var re *Error
 	if !errors.As(err, &re) || re.Status != http.StatusServiceUnavailable || re.RetryAfter != 0 {
 		t.Fatalf("应回 503 且不带 Retry-After，实际 %v", err)

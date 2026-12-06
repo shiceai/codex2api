@@ -188,7 +188,7 @@ func TestAccountProxyBinding(t *testing.T) {
 	list, _ := listProxies(t, srv)
 	proxyID := strconv.FormatInt(list[0].ID, 10)
 
-	imported := postImport(t, srv, "/api/admin/accounts/import", `{"api_key":"rt-1","proxy":{"mode":"auto"}}`)
+	imported := postImport(t, srv, "/api/admin/accounts/import", `{"credential":"rt-1","proxy":{"mode":"auto"}}`)
 	a, err := st.GetAccount(context.Background(), svc.enc, imported.Account.ID)
 	if err != nil || a.ProxyID != list[0].ID {
 		t.Fatalf("account proxy: %v %+v", err, a)
@@ -204,8 +204,8 @@ func TestAccountProxyBinding(t *testing.T) {
 	}
 	decode(t, resp, &key)
 	generate := func() int {
-		resp := doReq(t, srv, http.MethodPost, "/v1/messages",
-			map[string]string{"x-api-key": key.Secret}, messagesBody("hi"))
+		resp := doReq(t, srv, http.MethodPost, "/v1/responses",
+			map[string]string{"x-api-key": key.Secret}, responsesBody("hi"))
 		readBody(resp)
 		return resp.StatusCode
 	}
@@ -224,7 +224,7 @@ func TestAccountProxyBinding(t *testing.T) {
 	if err := st.SetProxyCheck(context.Background(), bad.ID, store.ProxyCheck{Error: "连不上代理"}); err != nil {
 		t.Fatal(err)
 	}
-	if resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, `{"api_key":"rt-2","proxy":{"mode":"auto"}}`); resp.StatusCode != http.StatusBadRequest {
+	if resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, `{"credential":"rt-2","proxy":{"mode":"auto"}}`); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("auto without free proxy: %d %s", resp.StatusCode, readBody(resp))
 	}
 
@@ -260,7 +260,7 @@ func TestProxyDownPausesAccount(t *testing.T) {
 	srv := httptest.NewServer(svc.Router())
 	defer srv.Close()
 	ctx := context.Background()
-	id := postImport(t, srv, "/api/admin/accounts/import", `{"api_key":"rt-1"}`).Account.ID
+	id := postImport(t, srv, "/api/admin/accounts/import", `{"credential":"rt-1"}`).Account.ID
 
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -282,8 +282,8 @@ func TestProxyDownPausesAccount(t *testing.T) {
 		Secret string `json:"secret"`
 	}
 	decode(t, resp, &key)
-	resp = doReq(t, srv, http.MethodPost, "/v1/messages",
-		map[string]string{"x-api-key": key.Secret}, messagesBody("hi"))
+	resp = doReq(t, srv, http.MethodPost, "/v1/responses",
+		map[string]string{"x-api-key": key.Secret}, responsesBody("hi"))
 	readBody(resp)
 	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("request through dead proxy: %d, want 503", resp.StatusCode)
@@ -299,8 +299,9 @@ func TestProxyDownPausesAccount(t *testing.T) {
 	}
 }
 
-// testEndpoints 把测试用的三个地址换成本地服务：ipinfo（geoStatus 不是 200 时失败）、Cloudflare trace、Kiro 的 /ping。
-func testEndpoints(t *testing.T, geoStatus int) {
+// testEndpoints 把取出口的两个地址换成本地服务：ipinfo（geoStatus 不是 200 时失败）、Cloudflare trace；返回本地的
+// 探测地址（代替适配给的 upstream.Pinger 地址）。
+func testEndpoints(t *testing.T, geoStatus int) string {
 	t.Helper()
 	geo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if geoStatus != http.StatusOK {
@@ -314,9 +315,10 @@ func testEndpoints(t *testing.T, geoStatus int) {
 	}))
 	ping := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 	t.Cleanup(func() { geo.Close(); trace.Close(); ping.Close() })
-	oldGeo, oldTrace, oldPing := egressGeoURL, egressTraceURL, latencyURL
-	egressGeoURL, egressTraceURL, latencyURL = geo.URL, trace.URL, ping.URL
-	t.Cleanup(func() { egressGeoURL, egressTraceURL, latencyURL = oldGeo, oldTrace, oldPing })
+	oldGeo, oldTrace := egressGeoURL, egressTraceURL
+	egressGeoURL, egressTraceURL = geo.URL, trace.URL
+	t.Cleanup(func() { egressGeoURL, egressTraceURL = oldGeo, oldTrace })
+	return ping.URL
 }
 
 type testCheckView struct {
@@ -329,10 +331,13 @@ type testCheckView struct {
 	CheckError    string `json:"check_error"`
 }
 
-func checkOneProxy(t *testing.T, geoStatus int) (testCheckView, int64) {
+func checkOneProxy(t *testing.T, geoStatus int, withPing bool) (testCheckView, int64) {
 	t.Helper()
-	testEndpoints(t, geoStatus)
+	ping := testEndpoints(t, geoStatus)
 	svc, _ := newTestService(t)
+	if withPing {
+		svc.pingURL = ping
+	}
 	srv := httptest.NewServer(svc.Router())
 	defer srv.Close()
 	proxy, through := testForwardProxy(t)
@@ -349,27 +354,32 @@ func checkOneProxy(t *testing.T, geoStatus int) (testCheckView, int64) {
 	return out.Proxies[0], through.Load()
 }
 
-// 测试代理：经代理取 ipinfo 的出口信息，再测到代理和到 Kiro 的延迟（经代理请求两次 /ping）。
+// 测试代理：经代理取 ipinfo 的出口信息，再测到代理和到上游的延迟（经代理请求两次适配给的探测地址）；
+// 适配没给探测地址时只测出口。
 func TestTestProxy(t *testing.T) {
-	v, through := checkOneProxy(t, http.StatusOK)
+	v, through := checkOneProxy(t, http.StatusOK, true)
 	if v.EgressIP != "203.0.113.9" || v.EgressCountry != "JP" || v.EgressCity != "Tokyo" || v.EgressOrg != "AS64500 Example" ||
 		v.ConnectMs <= 0 || v.LatencyMs <= 0 || v.CheckError != "" || through != 3 {
 		t.Fatalf("test: %+v via %d", v, through)
+	}
+	v, through = checkOneProxy(t, http.StatusOK, false)
+	if v.EgressIP != "203.0.113.9" || v.ConnectMs != 0 || v.LatencyMs != 0 || v.CheckError != "" || through != 1 {
+		t.Fatalf("without ping: %+v via %d", v, through)
 	}
 }
 
 // ipinfo 取不到时退回 Cloudflare trace，只有 IP 和国家。
 func TestTestProxyFallsBackToTrace(t *testing.T) {
-	v, _ := checkOneProxy(t, http.StatusTooManyRequests)
+	v, _ := checkOneProxy(t, http.StatusTooManyRequests, true)
 	if v.EgressIP != "203.0.113.10" || v.EgressCountry != "US" || v.EgressCity != "" || v.ConnectMs <= 0 || v.LatencyMs <= 0 || v.CheckError != "" {
 		t.Fatalf("fallback: %+v", v)
 	}
 }
 
-// 测延迟：第二次请求复用第一次的连接（代理只收到一条新连接），所以到 Kiro 不含建连；
+// 测延迟：第二次请求复用第一次的连接（代理只收到一条新连接），所以到上游不含建连；
 // 代理连得上、经代理请求失败时，到代理的耗时仍然记下。
 func TestLatency(t *testing.T) {
-	testEndpoints(t, http.StatusOK)
+	ping := testEndpoints(t, http.StatusOK)
 	var requests, conns atomic.Int64
 	proxy := httptest.NewUnstartedServer(forwardHandler(&requests))
 	proxy.Config.ConnState = func(_ net.Conn, s http.ConnState) {
@@ -380,7 +390,7 @@ func TestLatency(t *testing.T) {
 	proxy.Start()
 	t.Cleanup(proxy.Close)
 
-	connect, rtt, err := latency(context.Background(), proxy.URL)
+	connect, rtt, err := latency(context.Background(), proxy.URL, ping)
 	if err != nil || connect <= 0 || rtt <= 0 || requests.Load() != 2 || conns.Load() != 1 {
 		t.Fatalf("latency: connect=%d rtt=%d err=%v requests=%d conns=%d", connect, rtt, err, requests.Load(), conns.Load())
 	}
@@ -389,11 +399,11 @@ func TestLatency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	latencyURL = "http://" + l.Addr().String() // testEndpoints 的 Cleanup 会换回来
+	down := "http://" + l.Addr().String()
 	l.Close()
-	connect, rtt, err = latency(context.Background(), proxy.URL)
+	connect, rtt, err = latency(context.Background(), proxy.URL, down)
 	if err == nil || connect <= 0 || rtt != 0 {
-		t.Fatalf("kiro down: connect=%d rtt=%d err=%v", connect, rtt, err)
+		t.Fatalf("upstream down: connect=%d rtt=%d err=%v", connect, rtt, err)
 	}
 }
 
@@ -407,7 +417,7 @@ func TestDisableProxy(t *testing.T) {
 	readBody(doReq(t, srv, http.MethodPost, "/api/admin/proxies", nil, string(body)))
 	list, _ := listProxies(t, srv)
 	ids := `{"ids":[` + strconv.FormatInt(list[0].ID, 10) + `]}`
-	id := postImport(t, srv, "/api/admin/accounts/import", `{"api_key":"rt-1","proxy":{"mode":"auto"}}`).Account.ID
+	id := postImport(t, srv, "/api/admin/accounts/import", `{"credential":"rt-1","proxy":{"mode":"auto"}}`).Account.ID
 
 	if resp := doReq(t, srv, http.MethodPost, "/api/admin/proxies/disable", nil, ids); resp.StatusCode != http.StatusOK {
 		t.Fatalf("disable: %d %s", resp.StatusCode, readBody(resp))
@@ -422,8 +432,8 @@ func TestDisableProxy(t *testing.T) {
 	}
 	decode(t, resp, &key)
 	generate := func() int {
-		resp := doReq(t, srv, http.MethodPost, "/v1/messages",
-			map[string]string{"x-api-key": key.Secret}, messagesBody("hi"))
+		resp := doReq(t, srv, http.MethodPost, "/v1/responses",
+			map[string]string{"x-api-key": key.Secret}, responsesBody("hi"))
 		readBody(resp)
 		return resp.StatusCode
 	}

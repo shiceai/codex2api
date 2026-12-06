@@ -1,4 +1,4 @@
-// Package server 组装 HTTP 路由、鉴权中间件、Anthropic Messages 入站与管理端接口。
+// Package server 组装 HTTP 路由、鉴权中间件、入站接口与管理端接口。
 package server
 
 import (
@@ -12,13 +12,14 @@ import (
 
 	"github.com/shiceai/codex2api/internal/config"
 	"github.com/shiceai/codex2api/internal/cryptox"
-	"github.com/shiceai/codex2api/internal/kiro"
 	"github.com/shiceai/codex2api/internal/notify"
 	"github.com/shiceai/codex2api/internal/ops"
+	"github.com/shiceai/codex2api/internal/outbound"
 	"github.com/shiceai/codex2api/internal/pricing"
 	"github.com/shiceai/codex2api/internal/relay"
 	"github.com/shiceai/codex2api/internal/store"
 	"github.com/shiceai/codex2api/internal/upgrade"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
 // Service 持有各依赖，供 handler 使用。
@@ -26,10 +27,11 @@ type Service struct {
 	cfg    config.Config
 	store  *store.Store
 	enc    *cryptox.Cipher
-	client *kiro.Client
 	relay  *relay.Relay
 	prices *pricing.Service
 	keys   *apiKeyCache
+	// pingURL 是代理测试测延迟用的上游地址（见 upstream.Pinger），适配没给时为空，只测出口。
+	pingURL string
 	// trusted 是可信反代，adminAllow 是管理端白名单（空为不限），启动时从配置解析（见 clientip.go）。
 	trusted    []netip.Prefix
 	adminAllow []netip.Prefix
@@ -62,10 +64,10 @@ type Service struct {
 	startedAt  time.Time
 }
 
-// NewService 构造服务，从库加载号池、API Key 缓存、价格和设置，启动后台额度刷新、价格同步、代理出口检测、新版本检查
-// 和运维页的指标采样。
+// NewService 构造服务，up 是上游适配。从库加载号池、API Key 缓存、价格和设置，启动后台额度刷新、价格同步、
+// 代理出口检测、新版本检查和运维页的指标采样。
 // 用完调用 Close。
-func NewService(ctx context.Context, cfg config.Config, st *store.Store, enc *cryptox.Cipher) (*Service, error) {
+func NewService(ctx context.Context, cfg config.Config, st *store.Store, enc *cryptox.Cipher, up upstream.Upstream) (*Service, error) {
 	trusted, err := parsePrefixes(cfg.TrustedProxies)
 	if err != nil {
 		return nil, fmt.Errorf("CODEX2API_TRUSTED_PROXIES: %w", err)
@@ -79,7 +81,7 @@ func NewService(ctx context.Context, cfg config.Config, st *store.Store, enc *cr
 	}
 	// svc 在下面构造；新版本回调最早在启动一分钟后由后台检查调用，那时已赋值。
 	var svc *Service
-	up, err := upgrade.New(upgrade.Options{
+	upg, err := upgrade.New(upgrade.Options{
 		DataDir: cfg.DataDir,
 		Version: readBuildInfo(cfg.Version).Version,
 		Enabled: cfg.Update,
@@ -94,20 +96,15 @@ func NewService(ctx context.Context, cfg config.Config, st *store.Store, enc *cr
 	if err != nil {
 		return nil, err
 	}
-	client := kiro.NewClient(kiro.Options{
-		RuntimeBase:    cfg.RuntimeBase,
-		ManagementBase: cfg.ManagementBase,
-	})
 	svc = &Service{
 		cfg:      cfg,
 		store:    st,
 		enc:      enc,
-		client:   client,
-		relay:    relay.New(client, st, enc),
+		relay:    relay.New(up, outbound.NewRoutes(), st, enc),
 		prices:   pricing.New(st),
 		keys:     newAPIKeyCache(st),
 		build:    readBuildInfo(cfg.Version),
-		upgrade:  up,
+		upgrade:  upg,
 		notifier: notify.New(st, enc),
 
 		trusted:    trusted,
@@ -116,6 +113,9 @@ func NewService(ctx context.Context, cfg config.Config, st *store.Store, enc *cr
 
 		bgStop: make(chan struct{}),
 		tasks:  ops.NewTasks(),
+	}
+	if p, ok := up.(upstream.Pinger); ok {
+		svc.pingURL = p.PingURL()
 	}
 	for _, name := range taskOrder {
 		svc.tasks.Add(name)
@@ -221,38 +221,10 @@ func reloadSnapshot(ctx context.Context, name string, reload func(context.Contex
 	}
 }
 
-// fetchAccountInfo 查账号的额度（订阅、credit、邮箱，确认能用的区域）和模型目录，填进 a（不落库）。
-// 目录为空时保留旧目录（空目录会让账号变成"放行任何模型"）。请求经账号绑定的代理（a.ProxyURL）出网。
-func (s *Service) fetchAccountInfo(ctx context.Context, a *store.Account) error {
-	cred := kiro.Credential{APIKey: a.APIKey, MachineID: a.MachineID, Region: a.Region}
-	u, err := s.client.UsageLimits(ctx, a.ProxyURL, cred)
-	if err != nil {
-		return err
-	}
-	if u.Region != "" {
-		a.Region, cred.Region = u.Region, u.Region
-	}
-	models, err := s.client.ListModels(ctx, a.ProxyURL, cred)
-	if err != nil {
-		return err
-	}
-	if email := u.Email(); email != "" {
-		a.Email = email
-	}
-	if len(models) > 0 {
-		a.ModelsJSON = kiro.MarshalModels(models)
-	}
-	a.SubscriptionJSON = kiro.MarshalUsageLimits(u)
-	a.SyncedAt = time.Now().UnixMilli()
-	return nil
-}
-
-// syncAccount 同步一个账号（见 fetchAccountInfo），回写后刷新号池。
+// syncAccount 向上游同步一个账号（邮箱、套餐、模型目录、额度，见 relay.SyncAccount），回写后刷新号池。
+// 请求经账号绑定的代理出网。
 func (s *Service) syncAccount(ctx context.Context, a *store.Account) error {
-	if err := s.fetchAccountInfo(ctx, a); err != nil {
-		return err
-	}
-	if err := s.store.UpdateAccountSync(ctx, a); err != nil {
+	if _, err := s.relay.SyncAccount(ctx, a); err != nil {
 		return err
 	}
 	s.reloadAccounts(ctx)

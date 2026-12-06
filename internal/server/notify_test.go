@@ -147,12 +147,12 @@ func TestNotifyAdmin(t *testing.T) {
 // 封禁保护和告警：开启后账号被上游停用时停用它、号池暂停，通知渠道收到封禁（邮箱打码）和暂停两条；
 // 暂停期间请求返回 503 和 Retry-After，实时接口带着暂停信息；管理端提前恢复后收到恢复通知。
 func TestPoolPauseAndAlerts(t *testing.T) {
-	mock := mockupstream.Handler()
+	mock := mockupstream.NewServer()
 	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isGenerate(r) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusForbidden)
-			_, _ = io.WriteString(w, `{"message":"Your account is suspended. We have locked your account."}`)
+			_, _ = io.WriteString(w, `{"error":{"code":"account_banned","message":"Your account is banned. We have locked your account."}}`)
 			return
 		}
 		mock.ServeHTTP(w, r)
@@ -183,13 +183,13 @@ func TestPoolPauseAndAlerts(t *testing.T) {
 	if resp := doReq(t, srv, http.MethodPost, "/api/admin/notify/channels", nil, `{"name":"hook","type":"webhook","url":"`+hookSrv.URL+`"}`); resp.StatusCode != http.StatusOK {
 		t.Fatalf("新增渠道失败：%d", resp.StatusCode)
 	}
-	postImport(t, srv, "/api/admin/accounts/import", `{"api_key":"rt-ban"}`)
+	postImport(t, srv, "/api/admin/accounts/import", `{"credential":"rt-ban"}`)
 	var key struct {
 		Secret string `json:"secret"`
 	}
 	decode(t, doReq(t, srv, http.MethodPost, "/api/admin/keys", nil, `{"name":"app"}`), &key)
 	generate := func() *http.Response {
-		return doReq(t, srv, http.MethodPost, "/v1/messages", map[string]string{"x-api-key": key.Secret}, messagesBody("hi"))
+		return doReq(t, srv, http.MethodPost, "/v1/responses", map[string]string{"Authorization": "Bearer " + key.Secret}, responsesBody("hi"))
 	}
 	if resp := generate(); resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("账号被上游停用应返回 503：%d", resp.StatusCode)

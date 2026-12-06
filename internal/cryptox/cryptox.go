@@ -1,4 +1,4 @@
-// Package cryptox 用 AES-256-GCM 加解密敏感凭据（Kiro API Key）。
+// Package cryptox 用 AES-256-GCM 加解密敏感凭据（账号凭据、代理密码、通知渠道配置）。
 // 密钥从配置传入；为空时由调用方在数据目录生成并持久化一份 32 字节随机密钥。
 package cryptox
 

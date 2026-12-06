@@ -44,14 +44,14 @@ func TestPricesEndpoints(t *testing.T) {
 	svc, st := newTestService(t)
 	srv := httptest.NewServer(svc.Router())
 	defer srv.Close()
-	postImport(t, srv, "/api/admin/accounts/import", `{"api_key":"rt-1"}`)
+	postImport(t, srv, "/api/admin/accounts/import", `{"credential":"rt-1"}`)
 	resp := doReq(t, srv, http.MethodPost, "/api/admin/keys", nil, `{"name":"k"}`)
 	var key struct {
 		Secret string `json:"secret"`
 	}
 	decode(t, resp, &key)
 	generate := func() {
-		resp := doReq(t, srv, http.MethodPost, "/v1/messages", map[string]string{"x-api-key": key.Secret}, messagesBody("hello world"))
+		resp := doReq(t, srv, http.MethodPost, "/v1/responses", map[string]string{"x-api-key": key.Secret}, responsesBody("hello world"))
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("generate: %d %s", resp.StatusCode, readBody(resp))
 		}
@@ -89,7 +89,7 @@ func TestPricesEndpoints(t *testing.T) {
 	}
 
 	v := getView(doReq(t, srv, http.MethodGet, "/api/admin/prices", nil, ""))
-	if ids, source, ok := row(v, "claude-sonnet-4.5"); v.AutoSync || !ok || source != "" || len(ids) != 1 {
+	if ids, source, ok := row(v, "mock-standard"); v.AutoSync || !ok || source != "" || len(ids) != 1 {
 		t.Fatalf("initial view: %+v", v)
 	}
 
@@ -101,8 +101,8 @@ func TestPricesEndpoints(t *testing.T) {
 
 	// 设价后补算：输入 × $1/M + 输出 × $2/M（每个 token 分别是 1000、2000 个十亿分之一美元）。
 	want := func(l *store.UsageLog) int64 { return l.PromptTokens*1000 + l.OutputTokens*2000 }
-	v = getView(doReq(t, srv, http.MethodPut, "/api/admin/prices/claude-sonnet-4.5", nil, `{"input":1,"output":2}`))
-	if _, source, _ := row(v, "claude-sonnet-4.5"); source != "manual" {
+	v = getView(doReq(t, srv, http.MethodPut, "/api/admin/prices/mock-standard", nil, `{"input":1,"output":2}`))
+	if _, source, _ := row(v, "mock-standard"); source != "manual" {
 		t.Fatalf("after set: %+v", v)
 	}
 	logs := waitUsage(t, st, 1)
@@ -116,21 +116,21 @@ func TestPricesEndpoints(t *testing.T) {
 	if c := logs[0].CostNanos; c == nil || *c != want(logs[0]) {
 		t.Fatalf("recorded cost: %v", c)
 	}
-	if cost := usageDetailCost(t, logs[0]); cost == nil || cost.Backfilled || cost.Model != "claude-sonnet-4.5" || cost.Input != 1_000_000 {
+	if cost := usageDetailCost(t, logs[0]); cost == nil || cost.Backfilled || cost.Model != "mock-standard" || cost.Input != 1_000_000 {
 		t.Fatalf("recorded cost detail: %+v", cost)
 	}
 
-	if resp := doReq(t, srv, http.MethodPut, "/api/admin/prices/claude-sonnet-4.5", nil, `{"input":-1,"output":2}`); resp.StatusCode != http.StatusBadRequest {
+	if resp := doReq(t, srv, http.MethodPut, "/api/admin/prices/mock-standard", nil, `{"input":-1,"output":2}`); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("negative price: %d", resp.StatusCode)
 	}
 	if resp := doReq(t, srv, http.MethodPut, "/api/admin/prices/bad%20name", nil, `{"input":1,"output":2}`); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("bad model name: %d", resp.StatusCode)
 	}
-	v = getView(doReq(t, srv, http.MethodDelete, "/api/admin/prices/claude-sonnet-4.5", nil, ""))
-	if _, source, _ := row(v, "claude-sonnet-4.5"); source != "" {
+	v = getView(doReq(t, srv, http.MethodDelete, "/api/admin/prices/mock-standard", nil, ""))
+	if _, source, _ := row(v, "mock-standard"); source != "" {
 		t.Fatalf("after delete: %+v", v)
 	}
-	if resp := doReq(t, srv, http.MethodDelete, "/api/admin/prices/claude-sonnet-4.5", nil, ""); resp.StatusCode != http.StatusNotFound {
+	if resp := doReq(t, srv, http.MethodDelete, "/api/admin/prices/mock-standard", nil, ""); resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("delete again: %d", resp.StatusCode)
 	}
 }

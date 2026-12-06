@@ -1,0 +1,386 @@
+// Package mockupstream 是开发和测试用的模拟上游：一个实现 upstream.Upstream 的适配（见 Adapter），和它对接的
+// 假上游 HTTP 服务（见 Server）。请求真的经过出网层（代理、连接复用、没发出的判断都照常），通用层的测试只依赖它。
+//
+// 假上游说的是这里自己定的协议（Responses 的事件流、JSON 的额度和模型目录），不代表任何真实上游的请求形态。
+// 测试可以按账号（令牌）编排一串响应（见 Server.Script），模拟各种上游错误。
+package mockupstream
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Server.Script 里的特殊响应：普通 HTTP 状态码按假上游的错误体返回（见 writeError），下面这些是额外的情形。
+const (
+	DropConn         = -1   // 直接断开连接（传输失败）
+	InvalidToken     = 4011 // 401 令牌无效
+	Banned           = 4031 // 403 账号被封
+	Forbidden        = 4034 // 其它 403
+	QuotaExhausted   = 4291 // 429 额度用完，不带恢复时间
+	RateLimited      = 4292 // 429 账号限流，不带 Retry-After
+	Capacity         = 4293 // 429 模型容量不足
+	BadRequest       = 4001 // 400 请求格式不对
+	Unsupported      = 4002 // 400 上游特有的失败：适配建议换号重试、不冷却（见 Adapter.Classify）
+	StallStream      = 2001 // 回一个正文事件后不再发数据，直到请求被取消
+	MidStreamError   = 2002 // 回一个正文事件后推来限流错误事件
+	FirstFrameError  = 2003 // 回 200，第一个事件就是限流错误事件
+	DropBeforeFrame  = 2004 // 回 200 响应头后、第一个事件之前断开
+	StallBeforeFrame = 2005 // 回 200 响应头后不发数据，直到请求被取消
+	DropMidStream    = 2007 // 回一个正文事件后断开连接
+	Incomplete       = 2008 // 回正文后正常结束，但没有 response.completed
+)
+
+// DefaultModels 是没单独设置时每个账号的模型目录，第一个是账号检测默认用的。
+var DefaultModels = []string{"mock-mini", "mock-standard", "mock-max"}
+
+// Plan 是账号的套餐：显示名和档次（upstream.Tier*）。
+type Plan struct {
+	Name, Tier string
+}
+
+// Window 是假上游的一个额度窗口。
+type Window struct {
+	Name      string
+	Models    []string
+	Remaining float64
+	Reset     time.Time
+	Period    time.Duration
+}
+
+// DefaultQuota 返回没单独设置时的额度窗口：5 小时窗口剩 90%，每周窗口剩 75%。
+func DefaultQuota(now time.Time) []Window {
+	return []Window{
+		{Name: "5 小时", Remaining: 0.9, Reset: now.Add(3 * time.Hour).Truncate(time.Second), Period: 5 * time.Hour},
+		{Name: "每周", Remaining: 0.75, Reset: now.Add(4 * 24 * time.Hour).Truncate(time.Second), Period: 7 * 24 * time.Hour},
+	}
+}
+
+// Server 是可编程的假上游，账号按请求头里的令牌区分。零值不可用，用 NewServer 构造。
+type Server struct {
+	mu       sync.Mutex
+	script   map[string][]int
+	catalogs map[string][]string
+	quota    map[string][]Window
+	plans    map[string]Plan
+	gen      map[string]int
+	control  map[string]int
+	bodies   map[string]map[string]any
+	headers  map[string]http.Header
+	failCtl  map[string]int
+	seq      int
+	// ControlDelay 是控制面请求（额度、模型目录）回复前先等的时间，测并发刷新用。
+	ControlDelay time.Duration
+}
+
+// NewServer 构造假上游。
+func NewServer() *Server {
+	return &Server{script: map[string][]int{}, catalogs: map[string][]string{}, quota: map[string][]Window{},
+		plans: map[string]Plan{}, gen: map[string]int{}, control: map[string]int{}, bodies: map[string]map[string]any{},
+		headers: map[string]http.Header{}, failCtl: map[string]int{}}
+}
+
+// Script 给账号排一串响应（HTTP 状态码或上面的特殊值），每次生成请求取一个，用完后正常回复。
+func (s *Server) Script(token string, statuses ...int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.script[token] = append(s.script[token], statuses...)
+}
+
+// SetCatalog 设置账号的模型目录。
+func (s *Server) SetCatalog(token string, models ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.catalogs[token] = models
+}
+
+// SetQuota 设置账号的额度窗口。
+func (s *Server) SetQuota(token string, windows ...Window) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.quota[token] = windows
+}
+
+// SetPlan 设置账号的套餐。
+func (s *Server) SetPlan(token string, p Plan) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.plans[token] = p
+}
+
+// FailControl 让账号的控制面请求（额度、模型目录）都返回这个错误（HTTP 状态码或上面的特殊值），0 恢复正常。
+func (s *Server) FailControl(token string, status int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failCtl[token] = status
+}
+
+// Calls 返回账号的生成请求次数和控制面请求次数。
+func (s *Server) Calls(token string) (gen, control int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.gen[token], s.control[token]
+}
+
+// LastBody 返回账号最近一次生成请求的请求体。
+func (s *Server) LastBody(token string) map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.bodies[token]
+}
+
+// LastHeader 返回账号最近一次生成请求的请求头。
+func (s *Server) LastHeader(token string) http.Header {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.headers[token]
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case r.Method == http.MethodPost && r.URL.Path == "/v1/responses":
+		s.generate(w, r)
+	case r.Method == http.MethodGet && r.URL.Path == "/v1/quota":
+		s.quotaInfo(w, r)
+	case r.Method == http.MethodGet && r.URL.Path == "/v1/models":
+		s.listModels(w, r)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func bearer(r *http.Request) string {
+	return strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+}
+
+// control 记一次控制面请求，返回要回的错误（0 为正常）。
+func (s *Server) controlCall(token string) int {
+	time.Sleep(s.ControlDelay)
+	if token == "" {
+		return InvalidToken
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.control[token]++
+	return s.failCtl[token]
+}
+
+func (s *Server) quotaInfo(w http.ResponseWriter, r *http.Request) {
+	token := bearer(r)
+	if fail := s.controlCall(token); fail != 0 {
+		writeError(w, fail)
+		return
+	}
+	s.mu.Lock()
+	windows, ok := s.quota[token]
+	plan, hasPlan := s.plans[token]
+	s.mu.Unlock()
+	if !ok {
+		windows = DefaultQuota(time.Now())
+	}
+	if !hasPlan {
+		plan = Plan{Name: "Mock Pro", Tier: "pro"}
+	}
+	list := make([]map[string]any, 0, len(windows))
+	for _, win := range windows {
+		item := map[string]any{"name": win.Name, "remaining": win.Remaining, "period_ms": win.Period.Milliseconds()}
+		if len(win.Models) > 0 {
+			item["models"] = win.Models
+		}
+		if !win.Reset.IsZero() {
+			item["reset_at"] = win.Reset.UnixMilli()
+		}
+		list = append(list, item)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"email": token + "@example.com", "plan": plan.Name, "tier": plan.Tier,
+		"windows": list})
+}
+
+func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
+	token := bearer(r)
+	if fail := s.controlCall(token); fail != 0 {
+		writeError(w, fail)
+		return
+	}
+	s.mu.Lock()
+	ids, ok := s.catalogs[token]
+	s.mu.Unlock()
+	if !ok {
+		ids = DefaultModels
+	}
+	models := make([]any, 0, len(ids))
+	for _, id := range ids {
+		models = append(models, map[string]any{"id": id, "name": id, "max_input_tokens": 200000, "max_output_tokens": 64000})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"models": models})
+}
+
+func (s *Server) generate(w http.ResponseWriter, r *http.Request) {
+	token := bearer(r)
+	var body map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	s.mu.Lock()
+	s.gen[token]++
+	s.bodies[token] = body
+	s.headers[token] = r.Header.Clone()
+	s.seq++
+	seq := s.seq
+	status := http.StatusOK
+	if list := s.script[token]; len(list) > 0 {
+		status, s.script[token] = list[0], list[1:]
+	}
+	s.mu.Unlock()
+	if token == "" {
+		status = InvalidToken
+	}
+
+	model, _ := body["model"].(string)
+	_, reasoning := body["reasoning"]
+	text := fmt.Sprintf("Hello from %s (%s).", token, model)
+	ev := newEvents(w, fmt.Sprintf("resp_mock_%d", seq), model)
+	switch status {
+	case http.StatusOK:
+		ev.start()
+		if reasoning {
+			ev.send("response.reasoning_summary_text.delta", map[string]any{"item_id": "rs_mock", "output_index": 0,
+				"summary_index": 0, "delta": "Let me think."})
+		}
+		first, rest, _ := strings.Cut(text, " ")
+		ev.text(first + " ")
+		ev.text(rest)
+		ev.completed(text, reasoning)
+	case Incomplete:
+		ev.start()
+		ev.text(text)
+	case StallStream:
+		ev.start()
+		ev.text(text)
+		ev.flush()
+		<-r.Context().Done()
+	case MidStreamError, FirstFrameError:
+		if status == MidStreamError {
+			ev.start()
+			ev.text(text)
+		} else {
+			ev.header()
+		}
+		ev.send("error", map[string]any{"code": "rate_limit_exceeded", "message": "Too many requests, slow down."})
+	case DropMidStream:
+		ev.start()
+		ev.text(text)
+		ev.flush()
+		hijackClose(w)
+	case DropBeforeFrame, StallBeforeFrame:
+		ev.header()
+		ev.flush()
+		if status == StallBeforeFrame {
+			<-r.Context().Done()
+		} else {
+			hijackClose(w)
+		}
+	case DropConn:
+		hijackClose(w)
+	default:
+		writeError(w, status)
+	}
+}
+
+func hijackClose(w http.ResponseWriter) {
+	if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+		conn.Close()
+	}
+}
+
+// events 写 Responses 的事件流。
+type events struct {
+	w       http.ResponseWriter
+	id      string
+	model   string
+	started bool
+}
+
+func newEvents(w http.ResponseWriter, id, model string) *events {
+	return &events{w: w, id: id, model: model}
+}
+
+func (e *events) header() {
+	if e.started {
+		return
+	}
+	e.started = true
+	e.w.Header().Set("Content-Type", "text/event-stream")
+	e.w.Header().Set("X-Request-Id", e.id)
+	e.w.WriteHeader(http.StatusOK)
+}
+
+func (e *events) flush() { e.w.(http.Flusher).Flush() }
+
+func (e *events) send(typ string, data map[string]any) {
+	e.header()
+	data["type"] = typ
+	raw, _ := json.Marshal(data)
+	fmt.Fprintf(e.w, "event: %s\ndata: %s\n\n", typ, raw)
+}
+
+func (e *events) response(status string) map[string]any {
+	return map[string]any{"id": e.id, "object": "response", "model": e.model, "status": status, "output": []any{}}
+}
+
+func (e *events) start() {
+	e.send("response.created", map[string]any{"response": e.response("in_progress")})
+}
+
+func (e *events) text(delta string) {
+	e.send("response.output_text.delta", map[string]any{"item_id": "msg_mock", "output_index": 0, "content_index": 0,
+		"delta": delta})
+}
+
+// completed 发 response.completed：输出是整段正文，用量固定（输入 30，其中读缓存 20；输出 7，要思考时其中 3 是思考）。
+func (e *events) completed(text string, reasoning bool) {
+	resp := e.response("completed")
+	resp["output"] = []any{map[string]any{"type": "message", "id": "msg_mock", "role": "assistant", "status": "completed",
+		"content": []any{map[string]any{"type": "output_text", "text": text, "annotations": []any{}}}}}
+	var thoughts int64
+	if reasoning {
+		thoughts = 3
+	}
+	resp["usage"] = map[string]any{
+		"input_tokens": 30, "input_tokens_details": map[string]any{"cached_tokens": 20},
+		"output_tokens": 7, "output_tokens_details": map[string]any{"reasoning_tokens": thoughts},
+		"total_tokens": 37,
+	}
+	e.send("response.completed", map[string]any{"response": resp})
+}
+
+// writeError 按假上游的错误体格式回一个错误：{"error":{"code","message"}}。
+func writeError(w http.ResponseWriter, status int) {
+	code, msg := "", "scripted error"
+	switch status {
+	case InvalidToken:
+		status, code, msg = http.StatusUnauthorized, "invalid_token", "The access token is invalid."
+	case Banned:
+		status, code, msg = http.StatusForbidden, "account_banned", "This account has been banned."
+	case Forbidden:
+		status, code, msg = http.StatusForbidden, "forbidden", "You are not allowed to make this request."
+	case QuotaExhausted:
+		status, code, msg = http.StatusTooManyRequests, "usage_limit_reached", "You have reached your usage limit."
+	case RateLimited:
+		status, code, msg = http.StatusTooManyRequests, "rate_limit_exceeded", "Too many requests, slow down."
+	case Capacity:
+		status, code, msg = http.StatusTooManyRequests, "server_overloaded", "The model is overloaded."
+	case BadRequest:
+		status, code, msg = http.StatusBadRequest, "invalid_request", "Improperly formed request."
+	case Unsupported:
+		status, code, msg = http.StatusBadRequest, "unsupported_feature", "This account does not support the feature."
+	}
+	writeJSON(w, status, map[string]any{"error": map[string]any{"code": code, "message": msg}})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}

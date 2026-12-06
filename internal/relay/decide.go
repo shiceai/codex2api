@@ -3,7 +3,7 @@ package relay
 import (
 	"time"
 
-	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
 const (
@@ -11,14 +11,14 @@ const (
 	capacityCooldown = 10 * time.Second
 	// quotaCooldown：额度耗尽、上游和额度快照都没给恢复时间时的冷却；后台刷新额度发现恢复了会提前解除。
 	quotaCooldown = time.Hour
-	// maxResetCooldown 是按恢复时间冷却的上限，防止给出离谱的时间。额度按月重置，最长约 31 天。
+	// maxResetCooldown 是按恢复时间冷却的上限，防止给出离谱的时间。额度窗口最长按月算，约 31 天。
 	maxResetCooldown = 32 * 24 * time.Hour
 )
 
 // 自动停用账号时记下的原因，管理端账号页显示。
 const (
-	ReasonSuspended  = "账号被上游停用（suspended）"
-	ReasonInvalidKey = "API Key 无效或已失效"
+	ReasonSuspended    = "账号被上游停用（suspended）"
+	ReasonUnauthorized = "凭据无效或已失效"
 )
 
 // action 是对一次上游失败的处理方式。
@@ -47,38 +47,43 @@ type decision struct {
 	disable string
 }
 
-// decide 把上游错误的分类换成下一步动作。纯函数，不读写任何状态。
+// decide 把上游失败的分类换成下一步动作。纯函数，不读写任何状态。
 //
-// 账号被停用：停用账号、不换号（被封的原因可能和请求有关）。Key 无效：停用账号，换号重试。
-// 其它 403 一律不在本次请求里换号：如果是请求内容触发的，换号可能连累其他账号。版本太旧：执行层刷新版本号，
-// 换号重试。额度耗尽、限流按上游给的恢复时间冷却，没给时额度耗尽冷却到账号额度重置（见 applyDecision），
+// 适配给了处理建议（上游特有的失败）时照建议做。账号被封：停用账号、不换号（被封的原因可能和请求有关）。
+// 凭据无效：停用账号，换号重试。其它 403 一律不在本次请求里换号：如果是请求内容触发的，换号可能连累其他账号。
+// 额度耗尽、限流按上游给的恢复时间冷却，没给时额度耗尽冷却到额度窗口重置（见 applyDecision），
 // 限流按连续次数退避；容量不足短暂冷却后换号。
-func decide(e kiro.UpstreamError, p Policy, now time.Time) decision {
+func decide(e upstream.Failure, p Policy, now time.Time) decision {
+	if a := e.Advice; a != nil {
+		d := decision{action: actionReturn, cooldown: a.Cooldown, disable: a.Disable}
+		if a.Retry {
+			d.action = actionRetry
+		}
+		return d
+	}
 	switch e.Kind {
-	case kiro.KindTOSViolation:
+	case upstream.KindTOSViolation:
 		return decision{action: actionReturn, disable: ReasonSuspended}
-	case kiro.KindUnauthorized:
-		return decision{action: actionRetry, disable: ReasonInvalidKey}
-	case kiro.KindVersionUnsupported:
-		return decision{action: actionRetry}
-	case kiro.KindForbidden:
+	case upstream.KindUnauthorized:
+		return decision{action: actionRetry, disable: ReasonUnauthorized}
+	case upstream.KindForbidden:
 		return decision{action: actionReturn}
-	case kiro.KindQuotaExhausted:
+	case upstream.KindQuotaExhausted:
 		if !e.ResetAt.IsZero() {
 			return decision{action: actionRetry, cooldown: untilReset(e.ResetAt, now)}
 		}
 		return decision{action: actionRetry, cooldown: quotaCooldown}
-	case kiro.KindRateLimit:
+	case upstream.KindRateLimit:
 		if !e.ResetAt.IsZero() {
 			return decision{action: actionRetry, cooldown: untilReset(e.ResetAt, now)}
 		}
 		return decision{action: actionRetry, backoff: true}
-	case kiro.KindModelCapacity:
+	case upstream.KindModelCapacity:
 		if !e.ResetAt.IsZero() {
 			return decision{action: actionRetry, cooldown: untilReset(e.ResetAt, now)}
 		}
 		return decision{action: actionRetry, cooldown: capacityCooldown}
-	case kiro.KindServerError:
+	case upstream.KindServerError:
 		return decision{action: actionRetry, cooldown: p.ServerErrorCooldown}
 	default: // 请求本身的问题，换号也一样
 		return decision{action: actionReturn}

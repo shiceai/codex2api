@@ -7,28 +7,33 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/shiceai/codex2api/internal/mockupstream"
 	"github.com/shiceai/codex2api/internal/store"
 )
 
-// 非流式：回 Responses 的响应对象；用量记 openai_responses 接口，会话按 prompt_cache_key 认。
+// 非流式：回最终的响应对象（上游给什么回什么）；用量记 openai_responses 接口，会话按 prompt_cache_key 认；
+// 请求体原样交给适配，模型换成别名解析后的。
 func TestResponsesNonStream(t *testing.T) {
-	svc, st := newTestService(t)
+	up := mockupstream.NewServer()
+	svc, st := newTestServiceWith(t, up)
 	srv := httptest.NewServer(svc.Router())
 	defer srv.Close()
-	h := openaiHeaders(t, srv)
+	h := importAndKey(t, srv)
+	if resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/model-aliases", nil, `{"use_presets":true,"rules":"my-model => mock-standard"}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("save aliases: %d %s", resp.StatusCode, readBody(resp))
+	}
 
 	resp := doReq(t, srv, http.MethodPost, "/v1/responses", h,
-		`{"model":"claude-sonnet-4-5","prompt_cache_key":"sess-1","instructions":"be brief","input":[{"role":"user","content":[{"type":"input_text","text":"hello there"}]}]}`)
-	if resp.StatusCode != http.StatusOK {
+		`{"model":"my-model","prompt_cache_key":"sess-1","instructions":"be brief","input":[{"role":"user","content":[{"type":"input_text","text":"hello there"}]}]}`)
+	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
 		t.Fatalf("status %d: %s", resp.StatusCode, readBody(resp))
 	}
 	var r struct {
-		ID           string `json:"id"`
-		Object       string `json:"object"`
-		Status       string `json:"status"`
-		Model        string `json:"model"`
-		Instructions string `json:"instructions"`
-		Output       []struct {
+		ID     string `json:"id"`
+		Object string `json:"object"`
+		Status string `json:"status"`
+		Model  string `json:"model"`
+		Output []struct {
 			Type    string `json:"type"`
 			Role    string `json:"role"`
 			Content []struct {
@@ -43,37 +48,38 @@ func TestResponsesNonStream(t *testing.T) {
 		} `json:"usage"`
 	}
 	decode(t, resp, &r)
-	if !strings.HasPrefix(r.ID, "resp_") || r.Object != "response" || r.Status != "completed" || r.Model != "claude-sonnet-4-5" ||
-		r.Instructions != "be brief" || len(r.Output) != 1 {
+	if !strings.HasPrefix(r.ID, "resp_") || r.Object != "response" || r.Status != "completed" || r.Model != "mock-standard" || len(r.Output) != 1 {
 		t.Fatalf("response = %+v", r)
 	}
 	if o := r.Output[0]; o.Type != "message" || o.Role != "assistant" || len(o.Content) != 1 ||
-		o.Content[0].Type != "output_text" || o.Content[0].Text != "Hello from ksk_test (claude-sonnet-4.5)." {
+		o.Content[0].Type != "output_text" || o.Content[0].Text != "Hello from tok_test (mock-standard)." {
 		t.Fatalf("output = %+v", o)
 	}
-	if u := r.Usage; u.InputTokens <= 0 || u.OutputTokens <= 0 || u.TotalTokens != u.InputTokens+u.OutputTokens {
+	if u := r.Usage; u.InputTokens != 30 || u.OutputTokens != 7 || u.TotalTokens != 37 {
 		t.Fatalf("usage = %+v", u)
+	}
+	if sent := up.LastBody(testToken); sent["model"] != "mock-standard" || sent["instructions"] != "be brief" || sent["prompt_cache_key"] != "sess-1" {
+		t.Fatalf("sent body = %v", sent)
 	}
 
 	rec := waitUsage(t, st, 1)[0]
 	var detail store.UsageDetail
 	_ = json.Unmarshal(rec.Detail, &detail)
-	if rec.Protocol != store.ProtocolOpenAIResponses || rec.RequestModel != "claude-sonnet-4-5" || rec.ResolvedModel != "claude-sonnet-4.5" ||
+	if rec.Protocol != store.ProtocolOpenAIResponses || rec.RequestModel != "my-model" || rec.ResolvedModel != "mock-standard" ||
 		detail.Affinity == nil || detail.Affinity.Source != store.SessionPromptCacheKey {
 		t.Fatalf("usage record = %+v, affinity = %+v", rec, detail.Affinity)
 	}
 }
 
-// 流式：event 行加 data 行；要了思考和签名时先出 reasoning 条目（摘要是思考文字，签名在 encrypted_content），
-// 最后是带完整输出的 response.completed。
+// 流式：上游的事件原样转发（event 行加 data 行），最后是带完整输出的 response.completed；推理强度记进用量。
 func TestResponsesStream(t *testing.T) {
-	svc, _ := newTestService(t)
+	svc, st := newTestService(t)
 	srv := httptest.NewServer(svc.Router())
 	defer srv.Close()
-	h := openaiHeaders(t, srv)
+	h := importAndKey(t, srv)
 
-	resp := doReq(t, srv, http.MethodPost, "/v1/responses", h, `{"model":"claude-opus-5-5","stream":true,"input":"stream me",
-		"reasoning":{"effort":"high","summary":"auto"},"include":["reasoning.encrypted_content"]}`)
+	resp := doReq(t, srv, http.MethodPost, "/v1/responses", h, `{"model":"mock-max","stream":true,"input":"stream me",
+		"reasoning":{"effort":"high","summary":"auto"}}`)
 	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		t.Fatalf("status %d %s: %s", resp.StatusCode, resp.Header.Get("Content-Type"), readBody(resp))
 	}
@@ -110,25 +116,26 @@ func TestResponsesStream(t *testing.T) {
 			}
 		}
 	}
-	want := "created,in_progress," +
-		"output_item.added,reasoning_summary_part.added,reasoning_summary_text.delta,reasoning_summary_text.done,reasoning_summary_part.done,output_item.done," +
-		"output_item.added,content_part.added,output_text.delta,output_text.done,content_part.done,output_item.done,completed"
-	if got := strings.Join(types, ","); got != want {
+	if got := strings.Join(types, ","); got != "created,reasoning_summary_text.delta,output_text.delta,completed" {
 		t.Fatalf("events = %s", got)
 	}
-	if text.String() != "Hello from ksk_test (claude-opus-5.5)." || summary.String() != "Let me think." || final.Status != "completed" ||
-		len(final.Output) != 2 || final.Output[0]["encrypted_content"] != "mock-signature" || final.Usage.InputTokens <= 0 {
+	if text.String() != "Hello from tok_test (mock-max)." || summary.String() != "Let me think." || final.Status != "completed" ||
+		len(final.Output) != 1 || final.Usage.InputTokens != 30 {
 		t.Fatalf("text %q summary %q final %+v", text.String(), summary.String(), final)
+	}
+	rec := waitUsage(t, st, 1)[0]
+	if !rec.Stream || rec.Reasoning != "high" || rec.FirstTokenMs == nil {
+		t.Fatalf("usage record = %+v", rec)
 	}
 }
 
-// 错误用 OpenAI 的格式：未鉴权、不支持的 previous_response_id、Key 不允许的模型、模型不存在。
+// 错误用 OpenAI 的格式：未鉴权、请求体不是对象、缺模型、Key 不允许的模型、模型不存在。
 func TestResponsesErrors(t *testing.T) {
 	svc, _ := newTestService(t)
 	srv := httptest.NewServer(svc.Router())
 	defer srv.Close()
-	h := openaiHeaders(t, srv)
-	limited := map[string]string{"Authorization": "Bearer " + createTestKey(t, srv, `{"name":"opus","allowed_models":["claude-opus-*"]}`)}
+	h := importAndKey(t, srv)
+	limited := map[string]string{"Authorization": "Bearer " + createTestKey(t, srv, `{"name":"max","allowed_models":["mock-max*"]}`)}
 
 	cases := []struct {
 		headers map[string]string
@@ -137,10 +144,11 @@ func TestResponsesErrors(t *testing.T) {
 		typ     string
 		msg     string
 	}{
-		{nil, `{"model":"claude-sonnet-4-5","input":"x"}`, http.StatusUnauthorized, "authentication_error", ""},
-		{h, `{"model":"claude-sonnet-4-5","input":"x","previous_response_id":"resp_1"}`, http.StatusBadRequest, "invalid_request_error", "previous_response_id"},
-		{limited, `{"model":"claude-sonnet-4-5","input":"x"}`, http.StatusForbidden, "permission_error", "not allowed"},
-		{h, `{"model":"claude-opus-9","input":"x"}`, http.StatusNotFound, "not_found_error", "claude-opus-9"},
+		{nil, `{"model":"mock-standard","input":"x"}`, http.StatusUnauthorized, "authentication_error", ""},
+		{h, `["mock-standard"]`, http.StatusBadRequest, "invalid_request_error", "JSON object"},
+		{h, `{"input":"x"}`, http.StatusBadRequest, "invalid_request_error", "model"},
+		{limited, `{"model":"mock-standard","input":"x"}`, http.StatusForbidden, "permission_error", "not allowed"},
+		{h, `{"model":"mock-gone","input":"x"}`, http.StatusNotFound, "not_found_error", "mock-gone"},
 	}
 	for _, tc := range cases {
 		resp := doReq(t, srv, http.MethodPost, "/v1/responses", tc.headers, tc.body)

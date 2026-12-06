@@ -39,8 +39,8 @@ func TestAccountGroups(t *testing.T) {
 		t.Fatalf("分组不存在应返回 ErrNotFound，实际 %v", err)
 	}
 
-	a := &Account{APIKey: "ksk_a", MachineID: "m-a"}
-	b := &Account{APIKey: "ksk_b", MachineID: "m-b"}
+	a := &Account{Identity: "id-a", Credential: "cred-a"}
+	b := &Account{Identity: "id-b", Credential: "cred-b"}
 	for _, x := range []*Account{a, b} {
 		if err := s.CreateAccount(ctx, enc, x); err != nil {
 			t.Fatal(err)

@@ -14,7 +14,7 @@ func usageFixture(t *testing.T) (*Store, int64, int64) {
 	}
 	t.Cleanup(func() { s.Close() })
 	ctx := context.Background()
-	acc := &Account{Email: "a@example.com", APIKey: "ksk_a", MachineID: "m-a"}
+	acc := &Account{Email: "a@example.com", Identity: "id-a", Credential: "cred-a"}
 	if err := s.CreateAccount(ctx, fakeEncryptor{}, acc); err != nil {
 		t.Fatal(err)
 	}

@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/codex2api/internal/kiro"
 	"github.com/shiceai/codex2api/internal/pool"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
 func TestDecide(t *testing.T) {
@@ -16,32 +16,34 @@ func TestDecide(t *testing.T) {
 	p := DefaultPolicy()
 	cases := []struct {
 		name string
-		err  kiro.UpstreamError
+		err  upstream.Failure
 		want decision
 	}{
-		{"账号被停用：停用，不换号", kiro.UpstreamError{Kind: kiro.KindTOSViolation},
+		{"账号被封：停用，不换号", upstream.Failure{Kind: upstream.KindTOSViolation},
 			decision{action: actionReturn, disable: ReasonSuspended}},
-		{"Key 无效：停用，换号", kiro.UpstreamError{Kind: kiro.KindUnauthorized},
-			decision{action: actionRetry, disable: ReasonInvalidKey}},
-		{"版本太旧：换号，不冷却", kiro.UpstreamError{Kind: kiro.KindVersionUnsupported},
+		{"凭据失效：停用，换号", upstream.Failure{Kind: upstream.KindUnauthorized},
+			decision{action: actionRetry, disable: ReasonUnauthorized}},
+		{"适配建议换号：换号，不冷却", upstream.Failure{Kind: "x_unsupported", Advice: &upstream.Advice{Retry: true}},
 			decision{action: actionRetry}},
-		{"原因不明的 403：不动账号，不换号", kiro.UpstreamError{Kind: kiro.KindForbidden},
+		{"适配建议冷却并停用：照做，不换号", upstream.Failure{Kind: upstream.KindServerError, Advice: &upstream.Advice{Cooldown: time.Hour, Disable: "x"}},
+			decision{action: actionReturn, cooldown: time.Hour, disable: "x"}},
+		{"原因不明的 403：不动账号，不换号", upstream.Failure{Kind: upstream.KindForbidden},
 			decision{action: actionReturn}},
-		{"额度耗尽带恢复时间：冷却到恢复，换号", kiro.UpstreamError{Kind: kiro.KindQuotaExhausted, ResetAt: now.Add(6 * time.Hour)},
+		{"额度耗尽带恢复时间：冷却到恢复，换号", upstream.Failure{Kind: upstream.KindQuotaExhausted, ResetAt: now.Add(6 * time.Hour)},
 			decision{action: actionRetry, cooldown: 6 * time.Hour}},
-		{"恢复时间离谱：封顶", kiro.UpstreamError{Kind: kiro.KindQuotaExhausted, ResetAt: now.Add(90 * 24 * time.Hour)},
+		{"恢复时间离谱：封顶", upstream.Failure{Kind: upstream.KindQuotaExhausted, ResetAt: now.Add(90 * 24 * time.Hour)},
 			decision{action: actionRetry, cooldown: maxResetCooldown}},
-		{"额度耗尽不带时间：先冷却 quotaCooldown", kiro.UpstreamError{Kind: kiro.KindQuotaExhausted},
+		{"额度耗尽不带时间：先冷却 quotaCooldown", upstream.Failure{Kind: upstream.KindQuotaExhausted},
 			decision{action: actionRetry, cooldown: quotaCooldown}},
-		{"恢复时间不足 1 秒：按 1 秒", kiro.UpstreamError{Kind: kiro.KindRateLimit, ResetAt: now.Add(100 * time.Millisecond)},
+		{"恢复时间不足 1 秒：按 1 秒", upstream.Failure{Kind: upstream.KindRateLimit, ResetAt: now.Add(100 * time.Millisecond)},
 			decision{action: actionRetry, cooldown: time.Second}},
-		{"限流不带时间：连续退避，换号", kiro.UpstreamError{Kind: kiro.KindRateLimit},
+		{"限流不带时间：连续退避，换号", upstream.Failure{Kind: upstream.KindRateLimit},
 			decision{action: actionRetry, backoff: true}},
-		{"容量不足：短暂退避，换号", kiro.UpstreamError{Kind: kiro.KindModelCapacity},
+		{"容量不足：短暂退避，换号", upstream.Failure{Kind: upstream.KindModelCapacity},
 			decision{action: actionRetry, cooldown: capacityCooldown}},
-		{"5xx：休息，换号", kiro.UpstreamError{Kind: kiro.KindServerError},
+		{"5xx：休息，换号", upstream.Failure{Kind: upstream.KindServerError},
 			decision{action: actionRetry, cooldown: p.ServerErrorCooldown}},
-		{"请求本身的错误：原样返回", kiro.UpstreamError{Kind: kiro.KindClientError},
+		{"请求本身的错误：原样返回", upstream.Failure{Kind: upstream.KindClientError},
 			decision{action: actionReturn}},
 	}
 	for _, tc := range cases {
@@ -54,7 +56,7 @@ func TestDecide(t *testing.T) {
 
 	// 5xx 休息时间设成 0：不冷却。
 	p.ServerErrorCooldown = 0
-	if got := decide(kiro.UpstreamError{Kind: kiro.KindServerError}, p, now); got.cooldown != 0 || got.action != actionRetry {
+	if got := decide(upstream.Failure{Kind: upstream.KindServerError}, p, now); got.cooldown != 0 || got.action != actionRetry {
 		t.Fatalf("5xx 休息为 0 时不应冷却：%+v", got)
 	}
 }
@@ -72,18 +74,18 @@ func TestRateLimitBackoff(t *testing.T) {
 func TestErrFromUpstream(t *testing.T) {
 	cases := []struct {
 		name         string
-		err          kiro.UpstreamError
+		err          upstream.Failure
 		status       int
 		code, msgHas string
 	}{
 		{"403 改写成 503，不带上游说明",
-			kiro.UpstreamError{Status: 403, Kind: kiro.KindTOSViolation, Message: "Your account is suspended. Terms"},
+			upstream.Failure{Status: 403, Kind: upstream.KindTOSViolation, Message: "Your account is banned. Terms"},
 			503, "UNAVAILABLE", "temporarily unavailable"},
 		{"400 保留状态和说明",
-			kiro.UpstreamError{Status: 400, Kind: kiro.KindClientError, Message: "Improperly formed request."},
+			upstream.Failure{Status: 400, Kind: upstream.KindClientError, Message: "Improperly formed request."},
 			400, "INVALID_ARGUMENT", "Improperly formed request."},
 		{"404 没有说明时补上",
-			kiro.UpstreamError{Status: 404, Kind: kiro.KindClientError},
+			upstream.Failure{Status: 404, Kind: upstream.KindClientError},
 			404, "NOT_FOUND", "Not Found"},
 	}
 	for _, tc := range cases {
@@ -100,8 +102,8 @@ func TestErrFromUpstream(t *testing.T) {
 }
 
 func TestExhaustedError(t *testing.T) {
-	rateLimited := &failure{kind: kiro.KindRateLimit, err: errors.New("429"), cooldown: 90 * time.Second}
-	serverError := &failure{kind: kiro.KindServerError, err: errors.New("500")}
+	rateLimited := &failure{kind: upstream.KindRateLimit, err: errors.New("429"), cooldown: 90 * time.Second}
+	serverError := &failure{kind: upstream.KindServerError, err: errors.New("500")}
 	unreachable := &failure{err: errors.New("proxyconnect tcp: connection refused")}
 	cases := []struct {
 		name       string

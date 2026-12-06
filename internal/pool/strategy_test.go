@@ -4,12 +4,14 @@ import (
 	"math"
 	"testing"
 	"time"
+
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
-// setReset 把账号的剩余 credit 比例和重置时间写进额度快照，然后重新加载。
+// setReset 把账号的剩余额度比例和重置时间写进额度快照，然后重新加载。
 func (f *fixture) setReset(id int64, _ string, remaining float64, reset time.Time) {
 	f.t.Helper()
-	f.setUsage(id, "KIRO PRO", 100*(1-remaining), 100, reset)
+	f.setQuota(id, upstream.TierPro, remaining, reset)
 }
 
 // 失败率按 alpha 计入，不再有结果时每 15 分钟减半；首字延迟取平滑值。

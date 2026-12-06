@@ -25,7 +25,7 @@ func TestCooldownWaitRetriesAfterShortCooldown(t *testing.T) {
 	e.up.Script("a", 500)
 
 	start := time.Now()
-	resp, err := e.relay.Generate(logx.WithRequestID(context.Background(), "r-wait"), Request{Messages: messages("m1")})
+	resp, err := e.relay.Generate(logx.WithRequestID(context.Background(), "r-wait"), Request{Body: reqBody("m1"), Model: "m1"})
 	if err != nil {
 		t.Fatalf("等冷却后应成功，实际 %v", err)
 	}
@@ -86,7 +86,7 @@ func TestCooldownWaitCanceled(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	_, err := e.relay.Generate(ctx, Request{Messages: messages("m1")})
+	_, err := e.relay.Generate(ctx, Request{Body: reqBody("m1"), Model: "m1"})
 	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > time.Second {
 		t.Fatalf("取消后应立即结束，实际 %v（用了 %v）", err, time.Since(start))
 	}

@@ -17,8 +17,8 @@ func TestAccountTags(t *testing.T) {
 	defer s.Close()
 	ctx := context.Background()
 	enc := fakeEncryptor{}
-	a := &Account{APIKey: "ksk_a", MachineID: "m-a"}
-	b := &Account{APIKey: "ksk_b", MachineID: "m-b"}
+	a := &Account{Identity: "id-a", Credential: "cred-a"}
+	b := &Account{Identity: "id-b", Credential: "cred-b"}
 	for _, x := range []*Account{a, b} {
 		if err := s.CreateAccount(ctx, enc, x); err != nil {
 			t.Fatal(err)
@@ -91,8 +91,8 @@ func TestRenameDeleteAccountTag(t *testing.T) {
 	defer s.Close()
 	ctx := context.Background()
 	enc := fakeEncryptor{}
-	a := &Account{APIKey: "ksk_a", MachineID: "m-a"}
-	b := &Account{APIKey: "ksk_b", MachineID: "m-b"}
+	a := &Account{Identity: "id-a", Credential: "cred-a"}
+	b := &Account{Identity: "id-b", Credential: "cred-b"}
 	for _, x := range []*Account{a, b} {
 		if err := s.CreateAccount(ctx, enc, x); err != nil {
 			t.Fatal(err)

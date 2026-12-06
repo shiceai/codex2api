@@ -21,17 +21,15 @@ import (
 
 // 代理测试：都从服务器发起。经代理取出口信息，再测两个延迟。两个第三方都只看到代理的出口 IP。
 //   - 出口：ipinfo.io 给 IP、国家、地区、城市和运营商；取不到时（如被限流）退回 Cloudflare 的 trace，只有 IP 和国家。
-//     这是"这一刻经代理访问它们看到的出口"，按域名分流的代理访问 Kiro 时可能不同。
-//   - 延迟：新建连接经代理请求两次 Kiro 数据面（us-east-1）的 /ping（AWS 服务的健康检查地址，返回 200 和几个字节）。
-//     到代理是服务器和代理建立 TCP 连接的耗时；到 Kiro 是第二次请求在已建好的连接上的往返，不含建连和握手，
-//     约等于连接复用时每个请求经代理多出的网络延迟。只到 AWS 的接入点：不碰生成和额度接口，不带账号信息，
-//     避免用账号的出口发官方客户端不会发的请求。账号在其他区域时实际延迟会不同。
+//     这是"这一刻经代理访问它们看到的出口"，按域名分流的代理访问上游时可能不同。
+//   - 延迟：新建连接经代理请求两次上游适配给的探测地址（upstream.Pinger，上游的接入点，不带账号信息、不碰生成和
+//     额度接口）。到代理是服务器和代理建立 TCP 连接的耗时；到上游是第二次请求在已建好的连接上的往返，不含建连和握手，
+//     约等于连接复用时每个请求经代理多出的网络延迟。适配没给探测地址时只测出口。
 
-// 测试用的地址，测试时替换。
+// 取出口用的地址，测试时替换。
 var (
 	egressGeoURL   = "https://ipinfo.io/json"
 	egressTraceURL = "https://www.cloudflare.com/cdn-cgi/trace"
-	latencyURL     = "https://q.us-east-1.amazonaws.com/ping"
 )
 
 const (
@@ -55,8 +53,8 @@ func proxyClient(proxyURL string) (*http.Client, error) {
 	}}, nil
 }
 
-// testProxy 测试一个代理：先取出口，再测延迟。连不上代理时只有 Error。
-func testProxy(ctx context.Context, proxyURL string) store.ProxyCheck {
+// testProxy 测试一个代理：先取出口，再经代理请求 pingURL 测延迟（为空时不测）。连不上代理时只有 Error。
+func testProxy(ctx context.Context, proxyURL, pingURL string) store.ProxyCheck {
 	client, err := proxyClient(proxyURL)
 	if err != nil {
 		return store.ProxyCheck{Error: err.Error()}
@@ -75,10 +73,13 @@ func testProxy(ctx context.Context, proxyURL string) store.ProxyCheck {
 			return store.ProxyCheck{Error: "经代理取不到出口 IP：" + unwrapURLErr(traceErr)}
 		}
 	}
-	connect, rtt, err := latency(ctx, proxyURL)
+	if pingURL == "" {
+		return c
+	}
+	connect, rtt, err := latency(ctx, proxyURL, pingURL)
 	c.ConnectMs = connect
 	if err != nil {
-		c.Error = "出口正常，但经代理连不上 Kiro：" + err.Error()
+		c.Error = "出口正常，但经代理连不上上游：" + err.Error()
 		return c
 	}
 	c.LatencyMs = rtt
@@ -139,9 +140,9 @@ func proxyGet(ctx context.Context, client *http.Client, target string) ([]byte, 
 	return io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 }
 
-// latency 经代理新建连接请求两次 Kiro 的 /ping。connect 是第一次请求里和代理建立 TCP 连接的耗时（到代理），
-// rtt 是第二次请求复用这条连接的往返（到 Kiro），都是毫秒，测出来时至少 1。连上了代理、但请求失败时 connect 仍有值。
-func latency(ctx context.Context, proxyURL string) (connect, rtt int64, err error) {
+// latency 经代理新建连接请求两次 target。connect 是第一次请求里和代理建立 TCP 连接的耗时（到代理），
+// rtt 是第二次请求复用这条连接的往返（到上游），都是毫秒，测出来时至少 1。连上了代理、但请求失败时 connect 仍有值。
+func latency(ctx context.Context, proxyURL, target string) (connect, rtt int64, err error) {
 	client, err := proxyClient(proxyURL)
 	if err != nil {
 		return 0, 0, err
@@ -149,7 +150,7 @@ func latency(ctx context.Context, proxyURL string) (connect, rtt int64, err erro
 	defer client.CloseIdleConnections()
 	for i := range 2 {
 		var t requestTiming
-		d, err := t.get(ctx, client, latencyURL)
+		d, err := t.get(ctx, client, target)
 		if c, ok := t.connectTime(); i == 0 && ok {
 			connect = max(c.Milliseconds(), 1)
 		}

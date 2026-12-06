@@ -124,7 +124,7 @@ func TestAdminGuardCapacity(t *testing.T) {
 // 管理端鉴权：同一个错误口令重复不锁；第 10 个不同的错误口令返回 429；锁定中口令对了也是 429；
 // 别的地址、没带口令的请求、网关接口不受影响。客户端地址用可信反代的 X-Forwarded-For 模拟。
 func TestAdminAuthLockout(t *testing.T) {
-	svc, _ := newTestServiceWith(t, mockupstream.Handler(), func(c *config.Config) {
+	svc, _ := newTestServiceWith(t, mockupstream.NewServer(), func(c *config.Config) {
 		c.AllowNoAdminAuth = false
 		c.AdminPassword = "secret"
 		c.TrustedProxies = []string{"127.0.0.1"}

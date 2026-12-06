@@ -1,8 +1,14 @@
+// Package openai 是 OpenAI 格式的入站部分：错误响应、模型记录、Responses 流式中途出错时补发的事件。
 package openai
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/tidwall/gjson"
 )
 
 // ErrorType 按状态码给出 OpenAI 的错误类型。
@@ -32,7 +38,7 @@ func ErrorBody(status int, message string) map[string]any {
 // modelCreated 是模型记录的 created：上游没有发布时间，填固定值（2026-01-01）。
 const modelCreated = 1767225600
 
-// modelOwners 按模型名前缀给出 owned_by，没有对上的是 kiro（如 auto）。
+// modelOwners 按模型名前缀给出 owned_by，没有对上的是 openai。
 var modelOwners = []struct{ prefix, owner string }{
 	{"claude", "anthropic"}, {"gpt", "openai"}, {"amazon", "amazon"}, {"deepseek", "deepseek"},
 	{"glm", "zhipuai"}, {"grok", "xai"}, {"minimax", "minimax"}, {"qwen", "qwen"},
@@ -40,7 +46,7 @@ var modelOwners = []struct{ prefix, owner string }{
 
 // ModelRecord 是 GET /v1/models（OpenAI 格式）里的一条。
 func ModelRecord(id string) map[string]any {
-	owner := "kiro"
+	owner := "openai"
 	lower := strings.ToLower(id)
 	for _, o := range modelOwners {
 		if strings.HasPrefix(lower, o.prefix) {
@@ -54,4 +60,35 @@ func ModelRecord(id string) map[string]any {
 // ModelList 是 OpenAI 格式的模型列表。
 func ModelList(records []map[string]any) map[string]any {
 	return map[string]any{"object": "list", "data": records}
+}
+
+// ResponseID 从 Responses 事件流开头的一块里取响应 ID（response.created 的 response.id），取不到时为空。
+func ResponseID(chunk []byte) string {
+	for _, line := range bytes.Split(chunk, []byte("\n")) {
+		if data, ok := bytes.CutPrefix(bytes.TrimRight(line, "\r"), []byte("data:")); ok {
+			if id := gjson.GetBytes(bytes.TrimSpace(data), "response.id").String(); id != "" {
+				return id
+			}
+		}
+	}
+	return ""
+}
+
+// ResponseFailedEvent 是 Responses 流式中途出错时补发的 response.failed 事件，id 是响应 ID（不知道时为空）。
+func ResponseFailedEvent(id string, status int, message string) []byte {
+	resp := map[string]any{"id": id, "object": "response", "status": "failed",
+		"error": map[string]any{"code": failedCode(status), "message": message}}
+	raw, _ := json.Marshal(map[string]any{"type": "response.failed", "response": resp})
+	return fmt.Appendf(nil, "event: response.failed\ndata: %s\n\n", raw)
+}
+
+// failedCode 是 response.failed 里的错误码（Codex 按它决定是否重试：rate_limit_exceeded、server_error 会重试）。
+func failedCode(status int) string {
+	switch {
+	case status == http.StatusTooManyRequests:
+		return "rate_limit_exceeded"
+	case status >= 400 && status < 500:
+		return "invalid_prompt"
+	}
+	return "server_error"
 }

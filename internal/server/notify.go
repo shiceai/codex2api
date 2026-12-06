@@ -10,8 +10,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/shiceai/codex2api/internal/kiro"
 	"github.com/shiceai/codex2api/internal/notify"
+	"github.com/shiceai/codex2api/internal/pool"
 	"github.com/shiceai/codex2api/internal/relay"
 	"github.com/shiceai/codex2api/internal/store"
 	"github.com/shiceai/codex2api/internal/upgrade"
@@ -306,10 +306,10 @@ func (s *Service) relayEventMessage(ctx context.Context, e relay.Event) (notify.
 	case relay.EventTokenInvalid:
 		account, _ := s.notifyAccount(ctx, e.AccountID)
 		return notify.Message{
-			Event: notify.EventTokenInvalid, Title: "账号的 API Key 已失效", At: e.At,
+			Event: notify.EventTokenInvalid, Title: "账号的凭据已失效", At: e.At,
 			Fields: []notify.Field{
 				{Label: "账号", Value: account},
-				{Label: "处理", Value: "账号已自动停用；Key 恢复后在管理端重新导入即可启用"},
+				{Label: "处理", Value: "账号已自动停用；在管理端重新导入有效的凭据即可启用"},
 			},
 			Key: key(e.Type, e.AccountID), Throttle: accountThrottle,
 		}, true
@@ -365,7 +365,7 @@ func (s *Service) notifyAccount(ctx context.Context, id int64) (account, egress 
 	}
 	account = notify.AccountLabel(a.Name, a.Email)
 	if account == "" {
-		account = kiro.MaskKey(a.APIKey)
+		account = pool.Label(a)
 	}
 	egress = "直连"
 	if a.ProxyID != 0 {

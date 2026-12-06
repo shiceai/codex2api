@@ -6,8 +6,7 @@ import (
 	"testing"
 )
 
-func i64(v int64) *int64     { return &v }
-func f64(v float64) *float64 { return &v }
+func i64(v int64) *int64 { return &v }
 
 // 总计 = 归档的 + 还在的：清理前后一样，分几批清理也一样；起点是最早一条记录的时间。
 func TestUsageTotalsSurvivePurge(t *testing.T) {
@@ -21,16 +20,16 @@ func TestUsageTotalsSurvivePurge(t *testing.T) {
 		t.Fatalf("empty totals: %+v %v", tot, err)
 	}
 	recs := []*UsageRecord{
-		{RequestID: "a", StatusCode: 200, PromptTokens: 100, OutputTokens: 10, CachedTokens: i64(60), TotalTokens: 110, CostNanos: i64(500), Credits: f64(0.5), CreatedAt: 1000},
+		{RequestID: "a", StatusCode: 200, PromptTokens: 100, OutputTokens: 10, CachedTokens: i64(60), TotalTokens: 110, CostNanos: i64(500), CreatedAt: 1000},
 		{RequestID: "b", StatusCode: 429, CreatedAt: 1500},
 		{RequestID: "c", StatusCode: 200, PromptTokens: 20, OutputTokens: 5, TotalTokens: 25, CreatedAt: 1800}, // 没有价格
-		{RequestID: "d", StatusCode: 200, PromptTokens: 7, OutputTokens: 3, CachedTokens: i64(1), TotalTokens: 10, CostNanos: i64(40), Credits: f64(0.25), CreatedAt: 5000},
+		{RequestID: "d", StatusCode: 200, PromptTokens: 7, OutputTokens: 3, CachedTokens: i64(1), TotalTokens: 10, CostNanos: i64(40), CreatedAt: 5000},
 	}
 	if err := s.InsertUsage(ctx, recs...); err != nil {
 		t.Fatal(err)
 	}
 	want := UsageTotals{UsageSummary: UsageSummary{Requests: 4, Successes: 3, PromptTokens: 127, OutputTokens: 18,
-		CachedTokens: 61, TotalTokens: 145, CostNanos: 540, Unpriced: 1, Credits: 0.75}, Since: 1000}
+		CachedTokens: 61, TotalTokens: 145, CostNanos: 540, Unpriced: 1}, Since: 1000}
 	if tot, err := s.UsageTotals(ctx); err != nil || tot != want {
 		t.Fatalf("totals before purge = %+v %v", tot, err)
 	}
@@ -64,7 +63,7 @@ func TestUsageOverviewQueries(t *testing.T) {
 		{RequestID: "1", AccountID: 1, StatusCode: 200, TotalTokens: 10, FirstTokenMs: i64(300), LatencyMs: 900, CreatedAt: 100},
 		{RequestID: "2", AccountID: 1, StatusCode: 429, LatencyMs: 50, CreatedAt: 200,
 			Detail: []byte(`{"error":{"kind":"rate_limit"}}`)},
-		{RequestID: "3", AccountID: 2, StatusCode: 200, TotalTokens: 5, Credits: f64(0.125), LatencyMs: 400, CreatedAt: q + 110},
+		{RequestID: "3", AccountID: 2, StatusCode: 200, TotalTokens: 5, LatencyMs: 400, CreatedAt: q + 110},
 		{RequestID: "4", StatusCode: 499, CreatedAt: q + 120, Detail: []byte(`{"error":{"kind":"canceled"}}`)},
 		{RequestID: "5", AccountID: 2, StatusCode: 200, TotalTokens: 1, CreatedAt: 3 * q},
 		{RequestID: "old", AccountID: 2, StatusCode: 200, CreatedAt: 50}, // 起点之前
@@ -107,7 +106,7 @@ func TestUsageOverviewQueries(t *testing.T) {
 	got := []AccountUsageStat{*accts[0], *accts[1]}
 	want := []AccountUsageStat{
 		{AccountID: 1, Requests: 2, Errors: 1, TotalTokens: 10, LastAt: 200},
-		{AccountID: 2, Requests: 2, TotalTokens: 6, Credits: 0.125, LastAt: 3 * q},
+		{AccountID: 2, Requests: 2, TotalTokens: 6, LastAt: 3 * q},
 	}
 	if len(accts) != 2 || !reflect.DeepEqual(got, want) {
 		t.Fatalf("by account = %+v", got)

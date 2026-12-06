@@ -5,7 +5,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/shiceai/codex2api/internal/kiro"
 	"github.com/shiceai/codex2api/internal/pool"
 	"github.com/shiceai/codex2api/internal/relay"
 	"github.com/shiceai/codex2api/internal/store"
@@ -63,7 +62,7 @@ type poolView struct {
 	Disabled     int `json:"disabled"`
 	Banned       int `json:"banned"`
 	TokenInvalid int `json:"token_invalid"`
-	Unsynced     int `json:"unsynced"` // 保留字段，Kiro 账号导入时已同步，恒为 0
+	Unsynced     int `json:"unsynced"` // 保留字段，账号导入时已同步，恒为 0
 	// Slots 是能接请求的账号（可用、冷却、预热）的并发上限之和（预热中的按压低后的），InFlight 是进行中的请求数。
 	Slots    int `json:"slots"`
 	InFlight int `json:"in_flight"`
@@ -203,15 +202,9 @@ func accountUsage(stats []*store.AccountUsageStat, accounts []*store.Account, in
 	for _, st := range stats {
 		v := accountUsageView{AccountUsageStat: *st, InFlight: inflight[st.AccountID]}
 		if a := byID[st.AccountID]; a != nil {
-			v.Name, v.Email = a.Name, a.Email
+			v.Name, v.Email, v.Plan, v.Tier = a.Name, a.Email, a.Plan, a.Tier
 			if v.Name == "" {
-				v.Name = a.Email
-			}
-			if v.Name == "" {
-				v.Name = kiro.MaskKey(a.APIKey)
-			}
-			if u := kiro.ParseUsageLimits(a.SubscriptionJSON); u != nil {
-				v.Plan, v.Tier = u.Subscription(), pool.PlanTier(u.Subscription())
+				v.Name = pool.Label(a)
 			}
 		}
 		out = append(out, v)
@@ -285,7 +278,7 @@ func (s *Service) poolStatus(accounts []*store.Account, inflight map[int64]int) 
 			switch a.DisabledReason {
 			case relay.ReasonSuspended:
 				v.Banned++
-			case relay.ReasonInvalidKey:
+			case relay.ReasonUnauthorized:
 				v.TokenInvalid++
 			}
 			continue

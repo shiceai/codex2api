@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
 func TestSelectFiltersAndRoundRobin(t *testing.T) {
@@ -413,7 +413,7 @@ func TestSelectScope(t *testing.T) {
 		t.Fatalf("分组里的账号不支持该模型应返回 ErrModelNotFound，实际 %v", err)
 	}
 
-	ids := func(models []kiro.ModelInfo) []string {
+	ids := func(models []upstream.Model) []string {
 		out := []string{}
 		for _, m := range models {
 			out = append(out, m.ID)

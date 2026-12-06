@@ -40,7 +40,7 @@ func (e *env) usageByRequest(reqID string) (*store.UsageRecord, store.UsageDetai
 func TestUsageDetailOnSuccess(t *testing.T) {
 	e := newEnv(t, "a")
 	ctx := logx.WithRequestID(context.Background(), "req-ok")
-	resp, err := e.relay.Generate(ctx, Request{Messages: messages(sonnet), Stream: true,
+	resp, err := e.relay.Generate(ctx, Request{Body: reqBody(standard), Model: standard, Stream: true,
 		ClientIP: "203.0.113.7", UserAgent: "test-client/1.0 (x)"})
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +62,7 @@ func TestUsageDetailOnSuccess(t *testing.T) {
 	if d.Slot == nil || d.Slot.InUse != 1 || d.Slot.Limit != DefaultPolicy().Concurrency.Pro {
 		t.Fatalf("并发快照应为 1 / 默认上限：%+v", d.Slot)
 	}
-	if d.ResponseID != "req-a" {
+	if d.ResponseID != "resp_mock_1" {
 		t.Fatalf("应记上游请求 ID：%q", d.ResponseID)
 	}
 	if len(d.Attempts) != 1 || d.Attempts[0].Result != "success" || d.Attempts[0].Account != "a@example.com" || d.Error != nil {
@@ -75,7 +75,7 @@ func TestUsageDetailRecordsAttempts(t *testing.T) {
 	e := newEnv(t, "a", "b")
 	e.up.Script("a", mockupstream.QuotaExhausted)
 	ctx := logx.WithRequestID(context.Background(), "req-retry")
-	resp, err := e.relay.Generate(ctx, Request{Messages: messages(sonnet)})
+	resp, err := e.relay.Generate(ctx, Request{Body: reqBody(standard), Model: standard})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestUsageDetailRecordsAttempts(t *testing.T) {
 	if second.Try != 2 || second.Account != "b@example.com" || second.Result != "success" {
 		t.Fatalf("第二次应是 b 成功：%+v", second)
 	}
-	if d.ResponseID != "req-b" {
+	if d.ResponseID != "resp_mock_2" {
 		t.Fatalf("上游请求 ID 应取成功那次的：%q", d.ResponseID)
 	}
 }
@@ -104,7 +104,7 @@ func TestUsageDetailOnFailure(t *testing.T) {
 	e := newEnv(t, "a")
 	e.up.Script("a", mockupstream.BadRequest)
 	ctx := logx.WithRequestID(context.Background(), "req-bad")
-	if _, err := e.relay.Generate(ctx, Request{Messages: messages(sonnet)}); err == nil {
+	if _, err := e.relay.Generate(ctx, Request{Body: reqBody(standard), Model: standard}); err == nil {
 		t.Fatal("应失败")
 	}
 	rec, d := e.usageByRequest("req-bad")

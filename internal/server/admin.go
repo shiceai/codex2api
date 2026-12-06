@@ -11,11 +11,11 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/shiceai/codex2api/internal/kiro"
 	"github.com/shiceai/codex2api/internal/outbound"
 	"github.com/shiceai/codex2api/internal/pool"
 	"github.com/shiceai/codex2api/internal/relay"
 	"github.com/shiceai/codex2api/internal/store"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
 // --- 账号 ---
@@ -24,10 +24,11 @@ type accountView struct {
 	ID    int64  `json:"id"`
 	Email string `json:"email"`
 	Name  string `json:"name"`
-	// KeyMask 是打码的 API Key（前 8 位和后 4 位），MachineID 是由 Key 派生的设备标识的前 12 位；Region 是 Key 能用的区域。
-	KeyMask        string `json:"key_mask"`
-	MachineID      string `json:"machine_id"`
-	Region         string `json:"region"`
+	// Hint 是凭据的称呼（打过码），账号列表里的"标识"。
+	Hint string `json:"hint"`
+	// Plan 是套餐的显示名，Tier 是套餐档次（free、pro、ultra），还没查过额度时为空。
+	Plan           string `json:"plan"`
+	Tier           string `json:"tier"`
 	Status         string `json:"status"`
 	DisabledReason string `json:"disabled_reason,omitempty"`
 	// State 是账号此刻在号池里的状态（ok、cooling、paused、pending，见 classifyAccount），账号页按它筛选，和概览的号池状态一致。
@@ -43,10 +44,11 @@ type accountView struct {
 	Models     []modelView      `json:"models"`
 	// ModelsRefreshedAt 是模型目录上次刷新的 Unix 毫秒。
 	ModelsRefreshedAt int64 `json:"models_refreshed_at"`
-	// Subscription 是订阅和 credit 额度，还没查过额度的账号为 null。
-	Subscription *subscriptionView `json:"subscription"`
-	SyncedAt     int64             `json:"synced_at"`
-	CreatedAt    int64             `json:"created_at"`
+	// Quota 是额度窗口，还没查过额度的账号为 null；QuotaRefreshedAt 是上次查询的 Unix 毫秒。
+	Quota            []upstream.QuotaWindow `json:"quota"`
+	QuotaRefreshedAt int64                  `json:"quota_refreshed_at"`
+	SyncedAt         int64                  `json:"synced_at"`
+	CreatedAt        int64                  `json:"created_at"`
 	// Proxy 是绑定的代理（不含地址和密码），直连为 null；ProxyPausedUntil 是代理连不上后暂停调度的截止
 	// （Unix 毫秒），0 表示没有暂停。
 	Proxy            *accountProxyView `json:"proxy"`
@@ -98,53 +100,6 @@ func (s *Service) accountSnapshot(ctx context.Context) accountSnapshot {
 	return snap
 }
 
-// subscriptionView 是账号的订阅和 credit 额度（getUsageLimits），CheckedAt 是查询时间。
-type subscriptionView struct {
-	// Title 是订阅名（如 KIRO PRO），Tier 是套餐档次（free、pro、ultra，认不出时为空，见 pool.PlanTier）。
-	Title     string `json:"title"`
-	Tier      string `json:"tier"`
-	CheckedAt int64  `json:"checked_at"`
-	// Credits 是当前可用的 credit 额度，上游没给全时为 null。
-	Credits *creditsView `json:"credits"`
-}
-
-// creditsView 是 credit 额度：合计和订阅、试用、奖励各部分（没有的部分为 null），ResetAt 是下次重置（Unix 毫秒，不知道为 0）。
-type creditsView struct {
-	Used    float64     `json:"used"`
-	Limit   float64     `json:"limit"`
-	Plan    creditPart  `json:"plan"`
-	Trial   *creditPart `json:"trial"`
-	Bonus   *creditPart `json:"bonus"`
-	ResetAt int64       `json:"reset_at"`
-}
-
-type creditPart struct {
-	Used  float64 `json:"used"`
-	Limit float64 `json:"limit"`
-}
-
-// toSubscriptionView 解析账号存下的额度快照，没查过时返回 nil。
-func toSubscriptionView(a *store.Account, now time.Time) *subscriptionView {
-	u := kiro.ParseUsageLimits(a.SubscriptionJSON)
-	if u == nil {
-		return nil
-	}
-	v := &subscriptionView{Title: u.Subscription(), Tier: pool.PlanTier(u.Subscription()), CheckedAt: a.SubscriptionCheckedAt}
-	if c, ok := u.Credits(now); ok {
-		cv := &creditsView{Used: c.Used, Limit: c.Limit, Plan: creditPart(c.Plan), ResetAt: unixMilli(c.ResetAt)}
-		if c.Trial.Limit > 0 {
-			t := creditPart(c.Trial)
-			cv.Trial = &t
-		}
-		if c.Bonus.Limit > 0 {
-			b := creditPart(c.Bonus)
-			cv.Bonus = &b
-		}
-		v.Credits = cv
-	}
-	return v
-}
-
 // cooldownView 是账号某个模型生效中的冷却。
 type cooldownView struct {
 	Model  string `json:"model"`
@@ -159,7 +114,7 @@ func (s *Service) toAccountView(ctx context.Context, a *store.Account) accountVi
 // toAccountViewWith 用给定的快照构造视图，列表接口只取一次快照。
 func (s *Service) toAccountViewWith(a *store.Account, snap accountSnapshot) accountView {
 	cooldowns := snap.cooldowns
-	catalog := kiro.UnmarshalModels(a.ModelsJSON)
+	catalog := upstream.UnmarshalModels(a.ModelsJSON)
 	models := make([]modelView, 0, len(catalog))
 	for _, m := range catalog {
 		name := m.Name
@@ -167,10 +122,6 @@ func (s *Service) toAccountViewWith(a *store.Account, snap accountSnapshot) acco
 			name = m.ID
 		}
 		models = append(models, modelView{ID: m.ID, Name: name, MaxInputTokens: m.MaxInputTokens, MaxOutputTokens: m.MaxOutputTokens})
-	}
-	machine := a.MachineID
-	if len(machine) > 12 {
-		machine = machine[:12]
 	}
 	cds := make([]cooldownView, 0, len(cooldowns[a.ID]))
 	for _, c := range cooldowns[a.ID] {
@@ -184,9 +135,9 @@ func (s *Service) toAccountViewWith(a *store.Account, snap accountSnapshot) acco
 		ID:                a.ID,
 		Email:             a.Email,
 		Name:              a.Name,
-		KeyMask:           kiro.MaskKey(a.APIKey),
-		MachineID:         machine,
-		Region:            a.Region,
+		Hint:              a.CredentialHint,
+		Plan:              a.Plan,
+		Tier:              a.Tier,
 		Status:            a.Status,
 		DisabledReason:    a.DisabledReason,
 		State:             classifyAccount(a, snap, s.relay.Policy().RequireProxy).state(),
@@ -197,7 +148,8 @@ func (s *Service) toAccountViewWith(a *store.Account, snap accountSnapshot) acco
 		ModelCount:        len(models),
 		Models:            models,
 		ModelsRefreshedAt: a.ModelsRefreshedAt,
-		Subscription:      toSubscriptionView(a, time.Now()),
+		Quota:             upstream.UnmarshalQuota(a.QuotaJSON),
+		QuotaRefreshedAt:  a.QuotaRefreshedAt,
 		SyncedAt:          a.SyncedAt,
 		CreatedAt:         a.CreatedAt,
 		Proxy:             accountProxy(snap.proxies[a.ProxyID]),
@@ -238,7 +190,7 @@ func (s *Service) adminListAccounts(w http.ResponseWriter, r *http.Request) {
 		"accounts": views,
 		// concurrency_defaults 是按套餐档次的默认并发上限（free、pro、ultra），账号没单独设置时按它的档次取，认不出档次按 pro。
 		"concurrency_defaults": s.relay.Policy().Concurrency,
-		// low_quota 是避让阈值（百分比），剩余 credit 低于它的账号在管理端标出。
+		// low_quota 是避让阈值（百分比），剩余额度低于它的账号在管理端标出。
 		"low_quota": schedulingFromPolicy(s.relay.Policy()).LowQuota,
 		// quota_refresh 是后台刷新额度的间隔（秒，0 为不刷新），管理端据此提示额度可能已过期。
 		"quota_refresh": schedulingFromPolicy(s.relay.Policy()).QuotaRefresh,
@@ -331,7 +283,7 @@ func (s *Service) adminUpdateAccountSettings(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, map[string]any{"account": s.toAccountView(r.Context(), a)})
 }
 
-// adminSyncAccount 手动同步账号：重新查额度和模型目录。Key 无效、账号被上游停用时和请求链路一样停用账号，
+// adminSyncAccount 手动同步账号：重新查额度和模型目录。凭据无效、账号被上游停用时和请求链路一样停用账号，
 // 原因写法一致。
 func (s *Service) adminSyncAccount(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
@@ -354,35 +306,41 @@ func (s *Service) adminSyncAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.InfoContext(ctx, "已同步账号", "account_id", id)
+	// 同步写了库，重新读一次，返回的是同步后的快照。
+	if fresh, err := s.store.GetAccount(ctx, s.enc, id); err == nil {
+		a = fresh
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"account": s.toAccountView(ctx, a)})
 }
 
 // syncTimeout 是一次手动同步（查额度、取模型目录）的总时限。
 const syncTimeout = 60 * time.Second
 
-// disableReason 返回同步失败时应停用账号的原因：Key 无效、账号被上游停用；其它失败不停用，返回空。
+// disableReason 返回同步失败时应停用账号的原因：凭据无效、账号被上游停用，或适配建议停用；其它失败不停用，返回空。
 func disableReason(err error) string {
-	var ue *kiro.UpstreamError
-	if !errors.As(err, &ue) {
+	var f *upstream.Failure
+	if !errors.As(err, &f) {
 		return ""
 	}
-	switch ue.Kind {
-	case kiro.KindUnauthorized:
-		return relay.ReasonInvalidKey
-	case kiro.KindTOSViolation:
+	switch {
+	case f.Advice != nil:
+		return f.Advice.Disable
+	case f.Kind == upstream.KindUnauthorized:
+		return relay.ReasonUnauthorized
+	case f.Kind == upstream.KindTOSViolation:
 		return relay.ReasonSuspended
 	}
 	return ""
 }
 
 // syncError 把同步失败写成管理端直接显示的中文原因（管理端标题里已经有"同步失败"）。
-// 要停用账号的失败带 code（invalid_key、suspended），管理端据此提示。
+// 要停用账号的失败带 code（凭据无效 invalid_key、被上游停用 suspended），管理端据此提示。
 func syncError(w http.ResponseWriter, err error) {
-	var ue *kiro.UpstreamError
+	var ue *upstream.Failure
 	switch {
-	case errors.As(err, &ue) && ue.Kind == kiro.KindUnauthorized:
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": relay.ReasonInvalidKey + "，账号已停用", "code": "invalid_key"})
-	case errors.As(err, &ue) && ue.Kind == kiro.KindTOSViolation:
+	case errors.As(err, &ue) && ue.Kind == upstream.KindUnauthorized:
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": relay.ReasonUnauthorized + "，账号已停用", "code": "invalid_key"})
+	case errors.As(err, &ue) && ue.Kind == upstream.KindTOSViolation:
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": relay.ReasonSuspended + "，账号已停用", "code": "suspended"})
 	case errors.Is(err, context.DeadlineExceeded):
 		adminError(w, http.StatusGatewayTimeout, "上游 "+strconv.Itoa(int(syncTimeout.Seconds()))+" 秒内没有完成同步，稍后再试")

@@ -1,0 +1,222 @@
+package mockupstream
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/shiceai/codex2api/internal/outbound"
+	"github.com/shiceai/codex2api/internal/upstream"
+)
+
+// Adapter 是对接假上游（Server）的上游适配。凭据就是令牌本身（任意不含空白的串），账号身份也是它。
+type Adapter struct {
+	// Base 是假上游的地址，如 http://127.0.0.1:8099。
+	Base string
+}
+
+// KindUnsupported 是假上游特有的失败（Unsupported）：适配建议换号重试、不冷却，测执行层照建议处理。
+const KindUnsupported upstream.Kind = "mock_unsupported"
+
+// tokenMaxLen 是令牌的最大长度，防止把整段文本当成令牌。
+const tokenMaxLen = 512
+
+var _ upstream.Upstream = (*Adapter)(nil)
+
+// Import 认出令牌，取模型目录和额度作为第一份快照。
+func (a *Adapter) Import(ctx context.Context, hc *http.Client, raw string) (*upstream.Imported, error) {
+	token := strings.TrimSpace(raw)
+	if token == "" || len(token) > tokenMaxLen || strings.IndexFunc(token, unicode.IsSpace) >= 0 {
+		return nil, fmt.Errorf("%w：应是一个不含空白的令牌", upstream.ErrInvalidCredential)
+	}
+	acc := upstream.Account{Identity: token, Credential: token}
+	snap, err := a.Refresh(ctx, hc, acc, token, upstream.PartModels|upstream.PartQuota)
+	if err != nil {
+		return nil, err
+	}
+	return &upstream.Imported{Identity: token, Credential: token, Hint: MaskToken(token), Snapshot: snap}, nil
+}
+
+// MaskToken 只留令牌的前 4 位和后 4 位，用于界面和日志。
+func MaskToken(t string) string {
+	if len(t) <= 10 {
+		return t[:min(len(t), 2)] + "…"
+	}
+	return t[:4] + "…" + t[len(t)-4:]
+}
+
+// Token 返回令牌本身：假上游的令牌不会过期。
+func (a *Adapter) Token(_ context.Context, _ *http.Client, acc upstream.Account) (string, error) {
+	return acc.Credential, nil
+}
+
+// Refresh 取模型目录（/v1/models）和额度（/v1/quota，带邮箱和套餐）。
+func (a *Adapter) Refresh(ctx context.Context, hc *http.Client, _ upstream.Account, token string, what upstream.Parts) (upstream.Snapshot, error) {
+	var snap upstream.Snapshot
+	if what&upstream.PartModels != 0 {
+		var out struct {
+			Models []upstream.Model `json:"models"`
+		}
+		if err := a.get(ctx, hc, token, "/v1/models", &out); err != nil {
+			return snap, err
+		}
+		snap.Models = out.Models
+	}
+	if what&upstream.PartQuota != 0 {
+		var out struct {
+			Email   string                 `json:"email"`
+			Plan    string                 `json:"plan"`
+			Tier    string                 `json:"tier"`
+			Windows []upstream.QuotaWindow `json:"windows"`
+		}
+		if err := a.get(ctx, hc, token, "/v1/quota", &out); err != nil {
+			return snap, err
+		}
+		snap.Email, snap.Plan, snap.Tier = out.Email, out.Plan, out.Tier
+		snap.Quota = out.Windows
+		if snap.Quota == nil {
+			snap.Quota = []upstream.QuotaWindow{}
+		}
+	}
+	return snap, nil
+}
+
+// get 发一个控制面 GET，2xx 时把正文解到 out；非 2xx 返回分好类的 *upstream.Failure。
+func (a *Adapter) get(ctx context.Context, hc *http.Client, token, path string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.Base+path, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode/100 != 2 {
+		f := a.Classify(resp.StatusCode, resp.Header, raw, time.Now())
+		return &f
+	}
+	if err := json.Unmarshal(raw, out); err != nil {
+		return fmt.Errorf("mock: decode %s: %w", path, err)
+	}
+	return nil
+}
+
+// Send 把请求体里的模型换成 req.Model、要求流式，发给假上游。
+func (a *Adapter) Send(ctx context.Context, hc *http.Client, _ upstream.Account, token string, req *upstream.Request) (*upstream.Call, error) {
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(req.Body, &body); err != nil || body == nil {
+		return nil, fmt.Errorf("mock: request body is not a JSON object")
+	}
+	body["model"], _ = json.Marshal(req.Model)
+	body["stream"] = json.RawMessage("true")
+	sent, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := outbound.Post(ctx, hc, a.Base+"/v1/responses", sent, func(h http.Header) {
+		h.Set("Authorization", "Bearer "+token)
+		h.Set("Content-Type", "application/json")
+		h.Set("Accept", "text/event-stream")
+	})
+	if err != nil {
+		return nil, err
+	}
+	call := &upstream.Call{Status: resp.StatusCode, Proto: resp.Proto, Header: resp.Header, HeaderAt: time.Now(),
+		RequestID: resp.Header.Get("X-Request-Id"), Body: resp.Body, Sent: sent}
+	if resp.StatusCode/100 == 2 {
+		call.Stream = upstream.NewStream(resp.Body, call.HeaderAt, a.classifyEvent)
+		call.Body = call.Stream
+	}
+	return call, nil
+}
+
+// errorBody 是假上游的错误体：{"error":{"code","message"}}。
+type errorBody struct {
+	Error struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// Classify 按状态码和错误代码分类。
+func (a *Adapter) Classify(status int, h http.Header, body []byte, now time.Time) upstream.Failure {
+	var e errorBody
+	_ = json.Unmarshal(body, &e)
+	msg := e.Error.Message
+	if msg == "" {
+		msg = strings.TrimSpace(string(body))
+	}
+	f := upstream.NewFailure(status, classify(status, e.Error.Code), msg, body)
+	f.Reason = e.Error.Code
+	if d, ok := upstream.RetryAfter(h, now); ok {
+		f.ResetAt = now.Add(d)
+	}
+	if f.Kind == KindUnsupported {
+		f.Advice = &upstream.Advice{Retry: true}
+	}
+	return f
+}
+
+func classify(status int, code string) upstream.Kind {
+	switch {
+	case status == http.StatusUnauthorized:
+		return upstream.KindUnauthorized
+	case status == http.StatusForbidden && code == "account_banned":
+		return upstream.KindTOSViolation
+	case status == http.StatusForbidden:
+		return upstream.KindForbidden
+	case code == "usage_limit_reached":
+		return upstream.KindQuotaExhausted
+	case code == "rate_limit_exceeded":
+		return upstream.KindRateLimit
+	case status == http.StatusTooManyRequests:
+		return upstream.KindModelCapacity
+	case code == "unsupported_feature":
+		return KindUnsupported
+	case status >= 500, status == http.StatusRequestTimeout:
+		return upstream.KindServerError
+	}
+	return upstream.KindClientError
+}
+
+// classifyEvent 给流里的错误事件分类：error 事件的 code 和 message 在顶层，response.failed 的在 response.error 里。
+func (a *Adapter) classifyEvent(data []byte) upstream.Failure {
+	var v struct {
+		Code     string `json:"code"`
+		Message  string `json:"message"`
+		Response struct {
+			Error struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			} `json:"error"`
+		} `json:"response"`
+	}
+	_ = json.Unmarshal(data, &v)
+	code, msg := v.Code, v.Message
+	if code == "" {
+		code, msg = v.Response.Error.Code, v.Response.Error.Message
+	}
+	status := http.StatusBadGateway
+	switch code {
+	case "rate_limit_exceeded", "usage_limit_reached", "server_overloaded":
+		status = http.StatusTooManyRequests
+	case "server_error":
+		status = http.StatusInternalServerError
+	case "invalid_request":
+		status = http.StatusBadRequest
+	}
+	f := upstream.NewFailure(status, classify(status, code), msg, data)
+	f.Reason = code
+	return f
+}

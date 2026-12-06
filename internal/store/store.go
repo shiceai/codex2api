@@ -23,7 +23,7 @@ const (
 	StatusDisabled = "disabled"
 )
 
-// Encryptor 加解密库里的敏感字段（Kiro API Key），实现见 internal/cryptox。
+// Encryptor 加解密库里的敏感字段（账号凭据等），实现见 internal/cryptox。
 type Encryptor interface {
 	Encrypt(string) (string, error)
 	Decrypt(string) (string, error)

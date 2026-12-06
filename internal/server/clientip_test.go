@@ -84,7 +84,7 @@ func TestParsePrefixes(t *testing.T) {
 // 管理端白名单：白名单外的地址访问管理接口和页面返回 403（口令校验之前），网关接口和健康检查不受影响；
 // 客户端 IP 按可信反代的转发头取。
 func TestAdminAllowlist(t *testing.T) {
-	svc, _ := newTestServiceWith(t, mockupstream.Handler(), func(c *config.Config) {
+	svc, _ := newTestServiceWith(t, mockupstream.NewServer(), func(c *config.Config) {
 		c.TrustedProxies = []string{"127.0.0.1"}
 		c.AdminAllow = []string{"198.51.100.0/24"}
 	})

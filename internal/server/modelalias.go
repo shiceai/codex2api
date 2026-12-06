@@ -10,12 +10,10 @@ import (
 	"sync"
 )
 
-// 模型别名：客户端用的模型名不在号池目录里时，按规则换成号池里的模型。入站请求先过这一步，再交给执行层
-// （执行层把 Anthropic 风格的 Claude 名字规范成 Kiro 的模型 ID，见 kiro.NormalizeModel）。
+// 模型别名：客户端用的模型名不在号池目录里时，按规则换成号池里的模型。入站请求先过这一步，再交给执行层。
 //
-// 解析顺序：原名（规范化后）在目录里就用原名；否则去掉末尾的 [...]（如 Claude Code 的 [1m]）和
-// -YYYYMMDD 日期后再看一次；还不在就按规则（自定义在前、预置在后）找第一条匹配的，用它的目标；都不匹配时
-// 用规范化后的名字（之后由执行层报模型不存在）。
+// 解析顺序：原名在目录里就用原名；否则去掉末尾的 [...]（如 Claude Code 的 [1m]）和 -YYYYMMDD 日期后再看一次；
+// 还不在就按规则（自定义在前、预置在后）找第一条匹配的，用它的目标；都不匹配时用原名（之后由执行层报模型不存在）。
 
 // modelAliasView 是模型别名设置的读写形态。
 type modelAliasView struct {
@@ -41,7 +39,7 @@ func (r aliasRule) listName() string {
 	return r.Pattern
 }
 
-// presetAliases 是预置规则。Kiro 的目录里直接是 Claude 模型，客户端的官方写法规范化后就能对上，暂时没有要预置的。
+// presetAliases 是预置规则，暂时没有要预置的。
 var presetAliases = []aliasRule{}
 
 // modelAliasSetting 存在 settings 的 model_aliases 键，默认启用预置规则、没有自定义规则。

@@ -8,7 +8,6 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/shiceai/codex2api/internal/anthropic"
-	"github.com/shiceai/codex2api/internal/kiro"
 	"github.com/shiceai/codex2api/internal/openai"
 	"github.com/shiceai/codex2api/internal/store"
 )
@@ -24,9 +23,9 @@ func modelRecord(protocol, id, displayName string) map[string]any {
 	return anthropic.ModelRecord(id, displayName)
 }
 
-// listModels 返回对外列出的模型：Claude 模型用官方写法（claude-opus-5-5），其它模型用 Kiro 的 ID；
-// Key 限定了分组时只列这些分组的账号支持的，Key 限制了模型时只列允许的；设置里隐藏的模型不列（见 modellist.go，
-// 两种写法都能隐藏，按名字照样能调用）；打开"列出自定义别名"时，能用的自定义别名排在后面，显示名就是别名（见 aliasModels）。
+// listModels 返回对外列出的模型（上游目录里的 ID）：Key 限定了分组时只列这些分组的账号支持的，Key 限制了模型时只列
+// 允许的；设置里隐藏的模型不列（见 modellist.go，按名字照样能调用）；打开"列出自定义别名"时，能用的自定义别名排在
+// 后面，显示名就是别名（见 aliasModels）。
 func (s *Service) listModels(w http.ResponseWriter, r *http.Request) {
 	key := apiKeyFromContext(r.Context())
 	scope := keyScope(r.Context())
@@ -34,11 +33,10 @@ func (s *Service) listModels(w http.ResponseWriter, r *http.Request) {
 	listed := s.relay.Models(scope)
 	models := make([]map[string]any, 0, len(listed))
 	for _, m := range listed {
-		id := kiro.OfficialModelID(m.ID)
-		if s.hidden.hides(m.ID) || s.hidden.hides(id) || !keyAllowsModel(key, id) {
+		if s.hidden.hides(m.ID) || !keyAllowsModel(key, m.ID) {
 			continue
 		}
-		models = append(models, modelRecord(protocol, id, m.Name))
+		models = append(models, modelRecord(protocol, m.ID, displayName(m.Name, m.ID)))
 	}
 	if s.listAliases.Load() {
 		for _, a := range s.aliasModels(scope, func(m string) bool { return keyAllowsModel(key, m) }) {
@@ -54,7 +52,7 @@ func (s *Service) listModels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, anthropic.ModelList(models))
 }
 
-// getModel 返回单个模型记录：模型名按别名和 Kiro 的写法解析，返回的 id 和模型列表里的一致（Claude 用官方写法）。
+// getModel 返回单个模型记录：模型名按别名解析，返回的 id 和模型列表里的一致。
 func (s *Service) getModel(w http.ResponseWriter, r *http.Request) {
 	name := modelPath(r)
 	model := s.resolveModel(name)
@@ -63,10 +61,18 @@ func (s *Service) getModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if m, ok := s.relay.LookupModel(r.Context(), keyScope(r.Context()), model); ok {
-		writeJSON(w, http.StatusOK, modelRecord(inboundProtocol(r), kiro.OfficialModelID(m.ID), m.Name))
+		writeJSON(w, http.StatusOK, modelRecord(inboundProtocol(r), m.ID, displayName(m.Name, m.ID)))
 		return
 	}
 	inboundError(w, r, http.StatusNotFound, "model not found: "+name)
+}
+
+// displayName 返回模型的显示名，上游没给时用 ID。
+func displayName(name, id string) string {
+	if name == "" {
+		return id
+	}
+	return name
 }
 
 // modelPath 返回路径里 /models/ 后面的部分（模型名）。客户端把模型名里的字符编码过时（如 %2F），

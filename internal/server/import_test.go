@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shiceai/codex2api/internal/mockupstream"
 	"github.com/shiceai/codex2api/internal/relay"
@@ -35,46 +36,53 @@ func postImport(t *testing.T, srv *httptest.Server, path, body string) importRes
 	return out
 }
 
-// 导入 API Key：先查额度和目录确认能用，新 Key 建账号（带邮箱、订阅）；同一个 Key 重复导入重新同步、不重复建；
-// 因 Key 无效被停用的重新启用，手动停用的保持停用。Key 无效时不建账号，格式不对返回 400。
-func TestImportKey(t *testing.T) {
-	up := mockupstream.New()
+// 导入凭据：适配先向上游核对（取额度和目录），新账号建账号（带邮箱、套餐、额度、目录）；同一个账号重复导入更新凭据、
+// 重新同步、不重复建；因凭据失效被停用的重新启用，手动停用的保持停用。上游拒绝时不建账号，格式不对返回 400。
+func TestImportCredential(t *testing.T) {
+	up := mockupstream.NewServer()
 	svc, st := newTestServiceWith(t, up)
 	srv := httptest.NewServer(svc.Router())
 	defer srv.Close()
 	ctx := context.Background()
 
-	first := postImport(t, srv, "/api/admin/accounts/import", `{"api_key":"ksk_a"}`)
-	if !first.Created || first.Account.Email != "ksk_a@example.com" || first.Account.Status != store.StatusEnabled {
+	first := postImport(t, srv, "/api/admin/accounts/import", `{"credential":"tok_a"}`)
+	if !first.Created || first.Account.Email != "tok_a@example.com" || first.Account.Status != store.StatusEnabled {
 		t.Fatalf("first import: %+v", first)
 	}
 	a, err := st.GetAccount(ctx, svc.enc, first.Account.ID)
-	if err != nil || a.APIKey != "ksk_a" || a.SubscriptionJSON == "" || a.Region != "us-east-1" {
+	if err != nil || a.Identity != "tok_a" || a.Credential != "tok_a" || a.CredentialHint == "" || a.Plan != "Mock Pro" ||
+		a.Tier != "pro" || a.QuotaJSON == "" || a.ModelsJSON == "" || a.SyncedAt == 0 {
 		t.Fatalf("stored account: %+v %v", a, err)
 	}
 
-	if err := st.SetAccountStatus(ctx, a.ID, store.StatusDisabled, relay.ReasonInvalidKey); err != nil {
+	if err := st.SetAccountStatus(ctx, a.ID, store.StatusDisabled, relay.ReasonUnauthorized); err != nil {
 		t.Fatal(err)
 	}
-	again := postImport(t, srv, "/api/admin/accounts/import", `{"api_key":" ksk_a "}`)
+	again := postImport(t, srv, "/api/admin/accounts/import", `{"credential":" tok_a "}`)
 	if again.Created || !again.Reenabled || again.Account.ID != first.Account.ID || again.Account.Status != store.StatusEnabled {
 		t.Fatalf("reimport: %+v", again)
 	}
 	if err := st.SetAccountStatus(ctx, a.ID, store.StatusDisabled, ""); err != nil {
 		t.Fatal(err)
 	}
-	if manual := postImport(t, srv, "/api/admin/accounts/import", `{"api_key":"ksk_a"}`); manual.Reenabled || manual.Account.Status != store.StatusDisabled {
+	if manual := postImport(t, srv, "/api/admin/accounts/import", `{"credential":"tok_a"}`); manual.Reenabled || manual.Account.Status != store.StatusDisabled {
 		t.Fatalf("manually disabled should stay disabled: %+v", manual)
 	}
 
-	up.FailControl("ksk_bad", mockupstream.InvalidKey)
-	resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, `{"api_key":"ksk_bad"}`)
-	if body := readBody(resp); resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "API Key 无效") {
-		t.Fatalf("invalid key: %d %s", resp.StatusCode, body)
+	up.FailControl("tok_bad", mockupstream.InvalidToken)
+	resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, `{"credential":"tok_bad"}`)
+	if body := readBody(resp); resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, relay.ReasonUnauthorized) {
+		t.Fatalf("invalid credential: %d %s", resp.StatusCode, body)
 	}
-	for _, bad := range []string{`{"api_key":""}`, `{"api_key":"two keys"}`} {
-		if resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, bad); resp.StatusCode != http.StatusBadRequest {
-			t.Fatalf("%s: %d", bad, resp.StatusCode)
+	up.FailControl("tok_banned", mockupstream.Banned)
+	resp = doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, `{"credential":"tok_banned"}`)
+	if body := readBody(resp); resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "停用") {
+		t.Fatalf("banned: %d %s", resp.StatusCode, body)
+	}
+	for bad, want := range map[string]string{`{"credential":" "}`: "请填写凭据", `{"credential":"two tokens"}`: "凭据格式不对"} {
+		resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, bad)
+		if body := readBody(resp); resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, want) {
+			t.Fatalf("%s: %d %s", bad, resp.StatusCode, body)
 		}
 	}
 	if list, _ := st.ListAccounts(ctx, svc.enc); len(list) != 1 {
@@ -89,13 +97,13 @@ func TestBatchAccounts(t *testing.T) {
 	ctx := context.Background()
 	var ids []int64
 	for _, email := range []string{"a@example.com", "b@example.com", "c@example.com"} {
-		a := &store.Account{Email: email, APIKey: "ksk_" + email, MachineID: "m-" + email}
+		a := &store.Account{Email: email, Identity: "tok_" + email, Credential: "tok_" + email}
 		if err := st.CreateAccount(ctx, svc.enc, a); err != nil {
 			t.Fatal(err)
 		}
 		ids = append(ids, a.ID)
 	}
-	if err := st.SetAccountStatus(ctx, ids[0], store.StatusDisabled, relay.ReasonInvalidKey); err != nil {
+	if err := st.SetAccountStatus(ctx, ids[0], store.StatusDisabled, relay.ReasonUnauthorized); err != nil {
 		t.Fatal(err)
 	}
 	batch := func(action string, ids []int64) (int, int64) {
@@ -149,10 +157,10 @@ func TestTestAccountEndpoint(t *testing.T) {
 	svc, _ := newTestService(t)
 	srv := httptest.NewServer(svc.Router())
 	defer srv.Close()
-	id := postImport(t, srv, "/api/admin/accounts/import", `{"api_key":"rt-1"}`).Account.ID
+	id := postImport(t, srv, "/api/admin/accounts/import", `{"credential":"rt-1"}`).Account.ID
 	path := "/api/admin/accounts/" + strconv.FormatInt(id, 10) + "/test"
 
-	resp := doReq(t, srv, http.MethodPost, path, nil, `{"model":"claude-sonnet-4.5"}`)
+	resp := doReq(t, srv, http.MethodPost, path, nil, `{"model":"mock-standard"}`)
 	var res struct {
 		OK     bool   `json:"ok"`
 		Status int    `json:"status"`
@@ -165,45 +173,46 @@ func TestTestAccountEndpoint(t *testing.T) {
 	if resp := doReq(t, srv, http.MethodPost, path, nil, `{"model":"not-in-catalog"}`); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("unknown model: %d", resp.StatusCode)
 	}
-	if resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/999/test", nil, `{"model":"claude-sonnet-4.5"}`); resp.StatusCode != http.StatusNotFound {
+	if resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/999/test", nil, `{"model":"mock-standard"}`); resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("unknown account: %d", resp.StatusCode)
 	}
 }
 
-// 手动同步：成功返回账号；Key 已失效时返回中文原因和 code=invalid_key，并停用账号，原因和请求链路一致。
+// 手动同步：成功返回账号（套餐、额度更新）；凭据已失效时返回中文原因和 code=invalid_key，并停用账号，原因和请求链路一致。
 func TestSyncAccount(t *testing.T) {
-	up := mockupstream.New()
+	up := mockupstream.NewServer()
 	svc, st := newTestServiceWith(t, up)
 	srv := httptest.NewServer(svc.Router())
 	defer srv.Close()
 	ctx := context.Background()
-	id := postImport(t, srv, "/api/admin/accounts/import", `{"api_key":"ksk_1"}`).Account.ID
+	id := postImport(t, srv, "/api/admin/accounts/import", `{"credential":"tok_1"}`).Account.ID
 	path := "/api/admin/accounts/" + strconv.FormatInt(id, 10) + "/sync"
 
-	up.SetUsage("ksk_1", mockupstream.Usage{Title: "KIRO POWER", Used: 1, Limit: 10000})
+	up.SetPlan("tok_1", mockupstream.Plan{Name: "Mock Max", Tier: "ultra"})
+	up.SetQuota("tok_1", mockupstream.Window{Name: "每周", Remaining: 0.3, Reset: time.Now().Add(time.Hour)})
 	var synced struct {
 		Account accountView `json:"account"`
 	}
 	decode(t, doReq(t, srv, http.MethodPost, path, nil, ""), &synced)
-	if s := synced.Account.Subscription; s == nil || s.Title != "KIRO POWER" || s.Tier != "ultra" || s.Credits == nil || s.Credits.Limit != 10000 {
-		t.Fatalf("sync: %+v", synced.Account.Subscription)
+	if a := synced.Account; a.Plan != "Mock Max" || a.Tier != "ultra" || len(a.Quota) != 1 || a.Quota[0].Remaining != 0.3 || a.QuotaRefreshedAt == 0 {
+		t.Fatalf("sync: %+v", synced.Account)
 	}
 
-	up.FailControl("ksk_1", mockupstream.InvalidKey)
+	up.FailControl("tok_1", mockupstream.InvalidToken)
 	resp := doReq(t, srv, http.MethodPost, path, nil, "")
 	var out struct {
 		Error string `json:"error"`
 		Code  string `json:"code"`
 	}
 	decode(t, resp, &out)
-	if resp.StatusCode != http.StatusBadRequest || out.Code != "invalid_key" || !strings.HasPrefix(out.Error, relay.ReasonInvalidKey) {
+	if resp.StatusCode != http.StatusBadRequest || out.Code != "invalid_key" || !strings.HasPrefix(out.Error, relay.ReasonUnauthorized) {
 		t.Fatalf("invalid key sync: %d %+v", resp.StatusCode, out)
 	}
 	a, err := st.GetAccount(ctx, svc.enc, id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.Status != store.StatusDisabled || a.DisabledReason != relay.ReasonInvalidKey {
+	if a.Status != store.StatusDisabled || a.DisabledReason != relay.ReasonUnauthorized {
 		t.Fatalf("after invalid key sync: %s %q", a.Status, a.DisabledReason)
 	}
 }

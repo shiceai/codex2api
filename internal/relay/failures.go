@@ -8,14 +8,14 @@ import (
 	"slices"
 	"time"
 
-	"github.com/shiceai/codex2api/internal/kiro"
 	"github.com/shiceai/codex2api/internal/logx"
 	"github.com/shiceai/codex2api/internal/store"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
 // 没拿到上游响应就失败的请求也记一条用量，用量页能看到客户端为什么失败。拿到了上游响应的失败由 recordFailure 记。
 
-// 这类失败在用量详情里的原因分类（上游错误的分类见 kiro.ErrorKind）。
+// 这类失败在用量详情里的原因分类（上游失败的分类见 upstream.Kind）。
 const (
 	KindNoAccount       = "no_account"        // 没有可用账号（都在冷却、并发满了等不到名额）
 	KindModelNotFound   = "model_not_found"   // 没有账号的目录能解析出请求的模型
@@ -39,15 +39,14 @@ const (
 // failureSources 是各失败分类（用量详情的 error.kind）的来源。没有可用账号、流式空闲超时算网关：起因常在上游，
 // 但不再发、断开是网关按设置做的决定。
 var failureSources = map[string]string{
-	string(kiro.KindUnauthorized):       SourceUpstream,
-	string(kiro.KindTOSViolation):       SourceUpstream,
-	string(kiro.KindVersionUnsupported): SourceUpstream,
-	string(kiro.KindForbidden):          SourceUpstream,
-	string(kiro.KindQuotaExhausted):     SourceUpstream,
-	string(kiro.KindRateLimit):          SourceUpstream,
-	string(kiro.KindModelCapacity):      SourceUpstream,
-	string(kiro.KindServerError):        SourceUpstream,
-	string(kiro.KindClientError):        SourceUpstream,
+	string(upstream.KindUnauthorized):   SourceUpstream,
+	string(upstream.KindTOSViolation):   SourceUpstream,
+	string(upstream.KindForbidden):      SourceUpstream,
+	string(upstream.KindQuotaExhausted): SourceUpstream,
+	string(upstream.KindRateLimit):      SourceUpstream,
+	string(upstream.KindModelCapacity):  SourceUpstream,
+	string(upstream.KindServerError):    SourceUpstream,
+	string(upstream.KindClientError):    SourceUpstream,
 	KindKeyQuota:                        SourceGateway,
 	KindModelNotAllowed:                 SourceGateway,
 	KindInvalidRequest:                  SourceGateway,
@@ -66,16 +65,16 @@ func FailureSource(kind string) string {
 	return failureSources[kind]
 }
 
-// callerKinds 是调用方自己造成的失败：请求本身有错（上游回 4xx 或转换时就发现）、图片地址下载不了、客户端断开、被 Key 的额度或允许的
+// callerKinds 是调用方自己造成的失败：请求本身有错（上游回 4xx 或转换时就发现）、客户端断开、被 Key 的额度或允许的
 // 模型拦下、模型不存在。概览的请求健康不把它们算进可用率。
 var callerKinds = map[string]bool{
-	string(kiro.KindClientError): true,
-	KindInvalidRequest:           true,
-	KindRequestTooLarge:          true,
-	KindCanceled:                 true,
-	KindKeyQuota:                 true,
-	KindModelNotAllowed:          true,
-	KindModelNotFound:            true,
+	string(upstream.KindClientError): true,
+	KindInvalidRequest:               true,
+	KindRequestTooLarge:              true,
+	KindCanceled:                     true,
+	KindKeyQuota:                     true,
+	KindModelNotAllowed:              true,
+	KindModelNotFound:                true,
 }
 
 // CallerFailure 报告失败分类是不是调用方自己造成的（见 callerKinds）。
@@ -96,7 +95,7 @@ func FailureKinds(sources ...string) []string {
 }
 
 // 请求没发到上游就失败（代理拒绝连接、握手被重置、连接超时，或经代理、直连到上游的 TLS 握手超时）多半是偶发的，上游
-// 也没收到请求、不会扣 credit：同一请求里账号第一次这样失败时不暂停，等 unsentRetryDelay 再选一次，这个账号仍可选中；
+// 也没收到请求、不会计量：同一请求里账号第一次这样失败时不暂停，等 unsentRetryDelay 再选一次，这个账号仍可选中；
 // 再失败时，代理故障暂停这个账号 proxyPause，其余换号。暂停让代理恢复后很快能重新用上，也不至于每个请求都先撞一次。
 const (
 	unsentRetryDelay = time.Second

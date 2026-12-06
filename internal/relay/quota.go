@@ -6,14 +6,13 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/shiceai/codex2api/internal/kiro"
 	"github.com/shiceai/codex2api/internal/ops"
 	"github.com/shiceai/codex2api/internal/pool"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
-// 后台额度刷新：按 Policy.QuotaRefresh 的间隔给每个启用账号查一次额度（getUsageLimits：订阅、credit 用量），
-// 每 modelsInterval 刷新一次模型目录（ListAvailableModels）。刷新后重新加载号池，选号按新额度避让，
-// 并解除已经恢复的额度耗尽冷却。
+// 后台额度刷新：按 Policy.QuotaRefresh 的间隔给每个启用账号查一次额度（额度窗口和套餐），每 modelsInterval
+// 刷新一次模型目录，都经上游适配的 Refresh。刷新后重新加载号池，选号按新额度避让，并解除已经恢复的额度耗尽冷却。
 const (
 	quotaTick        = time.Minute
 	modelsInterval   = 6 * time.Hour
@@ -106,7 +105,7 @@ func (r *Relay) refreshQuotas(ctx context.Context, q *quotaRefresher) {
 	for _, a := range r.pool.Accounts() {
 		now := time.Now()
 		models := due(now, a.ModelsRefreshedAt, q.models[a.ID], stagger(modelsInterval, a.ID))
-		usage := due(now, a.SubscriptionCheckedAt, q.usage[a.ID], stagger(interval, a.ID))
+		usage := due(now, a.QuotaRefreshedAt, q.usage[a.ID], stagger(interval, a.ID))
 		if !models && !usage {
 			continue
 		}
@@ -125,7 +124,14 @@ func (r *Relay) refreshQuotas(ctx context.Context, q *quotaRefresher) {
 		if usage {
 			q.usage[a.ID] = now
 		}
-		ok, err := r.refreshAccountQuota(ctx, a, models, usage)
+		var what upstream.Parts
+		if models {
+			what |= upstream.PartModels
+		}
+		if usage {
+			what |= upstream.PartQuota
+		}
+		ok, err := r.refreshAccountQuota(ctx, a, what)
 		if ok {
 			changed = true
 		}
@@ -154,58 +160,30 @@ func syncQuotaTask(task *ops.Task, interval time.Duration) {
 	}
 }
 
-// refreshAccountQuota 刷新一个账号的模型目录和（或）额度，返回是否有写库；err 是第一个失败的原因（已记日志）。
-func (r *Relay) refreshAccountQuota(ctx context.Context, a *pool.Account, models, usage bool) (changed bool, failure error) {
+// refreshAccountQuota 刷新一个账号的模型目录和（或）额度（what），返回是否有写库；失败时返回原因（已记日志）。
+func (r *Relay) refreshAccountQuota(ctx context.Context, a *pool.Account, what upstream.Parts) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, quotaCallTimeout)
 	defer cancel()
 	log := slog.With("account_id", a.ID)
-	fail := func(what string, err error) {
-		if failure == nil {
-			failure = fmt.Errorf("%s：%w", what, err)
+	snap, changed, err := r.refreshAccount(ctx, a.Account, what, false)
+	if err != nil {
+		log.WarnContext(ctx, "后台刷新账号失败", "models", what&upstream.PartModels != 0, "quota", what&upstream.PartQuota != 0, "err", err)
+		return changed, fmt.Errorf("刷新失败：%w", err)
+	}
+	if snap.Models != nil {
+		log.DebugContext(ctx, "已刷新模型目录", "models", len(snap.Models))
+	}
+	if snap.Quota != nil {
+		rem, _, _ := upstream.QuotaFor(snap.Quota, "")
+		log.DebugContext(ctx, "已刷新额度", "plan", snap.Plan, "windows", len(snap.Quota), "remaining", rem)
+		if snap.Tier != "" && a.Tier != "" && snap.Tier != a.Tier {
+			log.InfoContext(ctx, "账号套餐变化", "plan", snap.Plan, "tier", snap.Tier)
 		}
 	}
-	cred := a.Credential()
-	if models {
-		list, err := r.client.ListModels(ctx, a.ProxyURL, cred)
-		switch {
-		case err != nil:
-			log.WarnContext(ctx, "后台刷新模型目录失败", "err", err)
-			fail("取模型目录失败", err)
-		case len(list) == 0:
-			// 空目录会让账号变成"放行任何模型"，不覆盖
-		default:
-			if err := r.store.UpdateAccountModels(ctx, a.ID, kiro.MarshalModels(list)); err != nil {
-				log.ErrorContext(ctx, "保存模型目录失败", "err", err)
-				fail("保存模型目录失败", err)
-			} else {
-				log.DebugContext(ctx, "已刷新模型目录", "models", len(list))
-				changed = true
-			}
-		}
-	}
-	if usage {
-		u, err := r.client.UsageLimits(ctx, a.ProxyURL, cred)
-		if err != nil {
-			log.WarnContext(ctx, "后台刷新额度失败", "err", err)
-			fail("查额度失败", err)
-			return changed, failure
-		}
-		if err := r.store.SetAccountSubscription(ctx, a.ID, kiro.MarshalUsageLimits(u)); err != nil {
-			log.ErrorContext(ctx, "保存额度失败", "err", err)
-			fail("保存额度失败", err)
-			return changed, failure
-		}
-		changed = true
-		cr, _ := u.Credits(time.Now())
-		log.DebugContext(ctx, "已刷新额度", "subscription", u.Subscription(), "used", cr.Used, "limit", cr.Limit)
-		if t := pool.PlanTier(u.Subscription()); t != "" && a.Tier() != "" && t != a.Tier() {
-			log.InfoContext(ctx, "账号套餐变化", "subscription", u.Subscription())
-		}
-	}
-	return changed, failure
+	return changed, nil
 }
 
-// reloadAndReconcile 在模型目录（额度）落库后重新加载号池，并解除已经恢复的额度耗尽冷却。
+// reloadAndReconcile 在模型目录、额度落库后重新加载号池，并解除已经恢复的额度耗尽冷却。
 func (r *Relay) reloadAndReconcile(ctx context.Context) {
 	if err := r.pool.Reload(ctx); err != nil {
 		slog.ErrorContext(ctx, "刷新号池失败", "err", err)

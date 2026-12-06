@@ -3,71 +3,86 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
-	"unicode"
 
-	"github.com/shiceai/codex2api/internal/kiro"
 	"github.com/shiceai/codex2api/internal/outbound"
 	"github.com/shiceai/codex2api/internal/relay"
 	"github.com/shiceai/codex2api/internal/store"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
-// importTimeout 是一次导入（查额度、取模型目录）的上限。
+// importTimeout 是一次导入（核对凭据、取模型目录和额度）的上限。
 const importTimeout = 60 * time.Second
 
-// apiKeyMaxLen 是 API Key 的最大长度，防止把整段文本当成 Key。
-const apiKeyMaxLen = 512
+// credentialMaxLen 是一份凭据的最大长度。
+const credentialMaxLen = 64 << 10
 
 // importResult 是一次导入的结果。
 type importResult struct {
 	Account accountView `json:"account"`
-	// Created 为 false 表示这个 Key 已经导入过，重新同步了。
+	// Created 为 false 表示这个账号已经导入过，换上了这次的凭据并重新同步。
 	Created bool `json:"created"`
-	// Reenabled 表示账号之前因 Key 无效被自动停用，这次查额度成功、重新启用了。
+	// Reenabled 表示账号之前因凭据无效被自动停用，这次核对成功、重新启用了。
 	Reenabled bool `json:"reenabled"`
 }
 
-// importKey 用一个 Kiro API Key 添加账号：先查额度和模型目录确认能用（确认区域、拿到邮箱和订阅），
-// 新 Key 建账号；已导入过的（同一个 machineId）重新同步，沿用绑定的代理，因 Key 无效被自动停用的同时重新启用，
-// 手动停用、被上游停用的保持停用。proxy 是新账号要绑定的代理（nil 为直连），查额度就经它出网。
-func (s *Service) importKey(ctx context.Context, key string, proxy *store.Proxy) (importResult, error) {
-	a := &store.Account{APIKey: key, MachineID: kiro.MachineID(key), Status: store.StatusEnabled}
-	existing, err := s.store.GetAccountByMachineID(ctx, s.enc, a.MachineID)
+// importCredential 用一份凭据添加账号：先交给上游适配核对（认出账号、取第一份快照），新账号建账号；已导入过的
+// （同一个上游身份）换上这次的凭据并重新同步，沿用绑定的代理，因凭据无效被自动停用的同时重新启用，手动停用、
+// 被上游停用的保持停用。proxy 是新账号要绑定的代理（nil 为直连），核对就经它出网（已导入过的账号也是）。
+func (s *Service) importCredential(ctx context.Context, raw string, proxy *store.Proxy) (importResult, error) {
+	proxyURL := ""
+	if proxy != nil {
+		proxyURL = proxy.URL
+	}
+	rt, err := s.relay.Routes().Get(proxyURL)
+	if err != nil {
+		return importResult{}, err
+	}
+	imp, err := s.relay.Upstream().Import(ctx, rt.Control, raw)
+	if err != nil {
+		return importResult{}, err
+	}
+	existing, err := s.store.GetAccountByIdentity(ctx, s.enc, imp.Identity)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return importResult{}, err
 	}
-	if existing != nil {
-		a = existing
-	} else if proxy != nil {
-		a.ProxyID, a.ProxyURL = proxy.ID, proxy.URL
-	}
-	if err := s.fetchAccountInfo(ctx, a); err != nil {
-		return importResult{}, err
-	}
+	rec := relay.SnapshotRecord(imp.Snapshot)
 	out := importResult{}
+	var id int64
 	if existing == nil {
+		a := &store.Account{Identity: imp.Identity, Credential: imp.Credential, CredentialHint: imp.Hint,
+			Email: rec.Email, Plan: rec.Plan, Tier: rec.Tier, ModelsJSON: rec.ModelsJSON, QuotaJSON: rec.QuotaJSON,
+			SyncedAt: time.Now().UnixMilli(), Status: store.StatusEnabled}
+		if proxy != nil {
+			a.ProxyID = proxy.ID
+		}
 		if err := s.store.CreateAccount(ctx, s.enc, a); err != nil {
 			return importResult{}, err
 		}
-		out.Created = true
-		slog.InfoContext(ctx, "已导入账号", "account_id", a.ID, "key", kiro.MaskKey(key), "region", a.Region)
+		id, out.Created = a.ID, true
+		slog.InfoContext(ctx, "已导入账号", "account_id", a.ID, "account", imp.Hint)
 	} else {
-		if err := s.store.UpdateAccountSync(ctx, a); err != nil {
+		id = existing.ID
+		if err := s.store.UpdateAccountCredential(ctx, s.enc, id, imp.Credential, imp.Hint); err != nil {
 			return importResult{}, err
 		}
-		if a.Status == store.StatusDisabled && a.DisabledReason == relay.ReasonInvalidKey {
-			if err := s.store.SetAccountStatus(ctx, a.ID, store.StatusEnabled, ""); err != nil {
+		if err := s.store.UpdateAccountSnapshot(ctx, id, rec, true); err != nil {
+			return importResult{}, err
+		}
+		if existing.Status == store.StatusDisabled && existing.DisabledReason == relay.ReasonUnauthorized {
+			if err := s.store.SetAccountStatus(ctx, id, store.StatusEnabled, ""); err != nil {
 				return importResult{}, err
 			}
 			out.Reenabled = true
 		}
-		slog.InfoContext(ctx, "账号已导入过，重新同步", "account_id", a.ID, "key", kiro.MaskKey(key), "reenabled", out.Reenabled)
+		slog.InfoContext(ctx, "账号已导入过，换上新凭据并重新同步", "account_id", id, "account", imp.Hint, "reenabled", out.Reenabled)
 	}
 	s.reloadAccounts(ctx)
-	saved, err := s.store.GetAccount(ctx, s.enc, a.ID)
+	saved, err := s.store.GetAccount(ctx, s.enc, id)
 	if err != nil {
 		return importResult{}, err
 	}
@@ -77,22 +92,24 @@ func (s *Service) importKey(ctx context.Context, key string, proxy *store.Proxy)
 
 // importError 把导入失败写成管理端能直接显示的中文说明。
 func importError(w http.ResponseWriter, err error) {
-	var ue *kiro.UpstreamError
+	var f *upstream.Failure
 	switch {
-	case errors.As(err, &ue) && ue.Kind == kiro.KindUnauthorized:
-		adminError(w, http.StatusBadRequest, "API Key 无效或已失效")
-	case errors.As(err, &ue) && ue.Kind == kiro.KindTOSViolation:
+	case errors.Is(err, upstream.ErrInvalidCredential):
+		adminError(w, http.StatusBadRequest, err.Error())
+	case errors.As(err, &f) && f.Kind == upstream.KindUnauthorized:
+		adminError(w, http.StatusBadRequest, relay.ReasonUnauthorized)
+	case errors.As(err, &f) && f.Kind == upstream.KindTOSViolation:
 		adminError(w, http.StatusBadRequest, "账号已被上游停用")
 	case errors.Is(err, store.ErrConflict):
-		adminError(w, http.StatusConflict, "同一个 Key 正在导入，请稍后再试")
+		adminError(w, http.StatusConflict, "同一个账号正在导入，请稍后再试")
 	case outbound.IsProxyError(err):
 		adminError(w, http.StatusBadGateway, proxyFailure(err))
 	case errors.Is(err, context.DeadlineExceeded):
 		adminError(w, http.StatusGatewayTimeout, "上游没有及时响应，稍后再试")
-	case errors.As(err, &ue):
-		msg := ue.Message
+	case errors.As(err, &f):
+		msg := f.Message
 		if msg == "" {
-			msg = http.StatusText(ue.Status)
+			msg = http.StatusText(f.Status)
 		}
 		adminError(w, http.StatusBadGateway, "上游返回错误："+msg)
 	default:
@@ -101,29 +118,25 @@ func importError(w http.ResponseWriter, err error) {
 }
 
 type importAccountRequest struct {
-	// APIKey 是 Kiro API Key（ksk_ 开头）。
-	APIKey string `json:"api_key"`
+	// Credential 是要导入的凭据，格式由上游定（管理端多份时拆开逐个导入）。
+	Credential string `json:"credential"`
 	// Proxy 是新账号要绑定的代理，不传为直连。
 	Proxy *proxyChoice `json:"proxy"`
 }
 
-// validAPIKey 粗查 Key 的形态：非空、不太长、不含空白和控制字符（多行粘贴由管理端拆开逐个导入）。
-func validAPIKey(key string) bool {
-	if key == "" || len(key) > apiKeyMaxLen {
-		return false
-	}
-	return strings.IndexFunc(key, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) < 0
-}
-
-// adminImportAccount 用一个 Kiro API Key 添加账号，Key 已导入过时重新同步。
+// adminImportAccount 用一份凭据添加账号，账号已导入过时换上新凭据并重新同步。
 func (s *Service) adminImportAccount(w http.ResponseWriter, r *http.Request) {
 	var req importAccountRequest
-	if !decodeAdminJSON(w, r, 1<<12, &req) {
+	if !decodeAdminJSON(w, r, credentialMaxLen+1<<12, &req) {
 		return
 	}
-	key := strings.TrimSpace(req.APIKey)
-	if !validAPIKey(key) {
-		adminError(w, http.StatusBadRequest, "API Key 格式不对")
+	raw := strings.TrimSpace(req.Credential)
+	switch {
+	case raw == "":
+		adminError(w, http.StatusBadRequest, "请填写凭据")
+		return
+	case len(raw) > credentialMaxLen:
+		adminError(w, http.StatusBadRequest, fmt.Sprintf("凭据太长（超过 %d KiB）", credentialMaxLen>>10))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), importTimeout)
@@ -133,9 +146,9 @@ func (s *Service) adminImportAccount(w http.ResponseWriter, r *http.Request) {
 		adminError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	res, err := s.importKey(ctx, key, proxy)
+	res, err := s.importCredential(ctx, raw, proxy)
 	if err != nil {
-		slog.WarnContext(ctx, "导入账号失败", "key", kiro.MaskKey(key), "err", err)
+		slog.WarnContext(ctx, "导入账号失败", "err", err)
 		importError(w, err)
 		return
 	}

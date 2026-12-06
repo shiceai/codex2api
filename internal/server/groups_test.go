@@ -48,13 +48,13 @@ func TestAccountGroupsScopeKeys(t *testing.T) {
 	}
 	decode(t, doReq(t, srv, http.MethodPost, "/api/admin/keys", nil, fmt.Sprintf(`{"name":"friend","group_ids":[%d,%d]}`, g, g)), &key)
 	auth := map[string]string{"x-api-key": key.Secret}
-	body := messagesBody("hi")
+	body := responsesBody("hi")
 
 	// 账号还没分进这个组：列表为空，生成返回 503。
-	if out := readBody(doReq(t, srv, http.MethodGet, "/v1/models", auth, "")); strings.Contains(out, "claude") {
+	if out := readBody(doReq(t, srv, http.MethodGet, "/v1/models", auth, "")); strings.Contains(out, "mock-") {
 		t.Fatalf("分组里没有账号时模型列表应为空，实际 %s", out)
 	}
-	if resp := doReq(t, srv, http.MethodPost, "/v1/messages", auth, body); resp.StatusCode != http.StatusServiceUnavailable {
+	if resp := doReq(t, srv, http.MethodPost, "/v1/responses", auth, body); resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("分组里没有账号时应返回 503，实际 %d", resp.StatusCode)
 	}
 
@@ -64,10 +64,10 @@ func TestAccountGroupsScopeKeys(t *testing.T) {
 	if resp := doReq(t, srv, http.MethodPut, fmt.Sprintf("/api/admin/accounts/%d/settings", accountID), nil, fmt.Sprintf(`{"group_id":%d}`, g)); resp.StatusCode != http.StatusOK {
 		t.Fatalf("设置分组：%d %s", resp.StatusCode, readBody(resp))
 	}
-	if out := readBody(doReq(t, srv, http.MethodGet, "/v1/models", auth, "")); !strings.Contains(out, "claude-sonnet-4.5") {
+	if out := readBody(doReq(t, srv, http.MethodGet, "/v1/models", auth, "")); !strings.Contains(out, "mock-standard") {
 		t.Fatalf("账号分进分组后应列出它的模型，实际 %s", out)
 	}
-	if resp := doReq(t, srv, http.MethodPost, "/v1/messages", auth, body); resp.StatusCode != http.StatusOK {
+	if resp := doReq(t, srv, http.MethodPost, "/v1/responses", auth, body); resp.StatusCode != http.StatusOK {
 		t.Fatalf("账号分进分组后应能生成，实际 %d %s", resp.StatusCode, readBody(resp))
 	}
 
@@ -104,11 +104,11 @@ func TestNoAccountAlertGroups(t *testing.T) {
 		}
 		return ""
 	}
-	scoped, ok := svc.relayEventMessage(ctx, relay.Event{Type: relay.EventNoAccount, Model: "claude-sonnet-4.5", Groups: []int64{g.ID, 999}})
+	scoped, ok := svc.relayEventMessage(ctx, relay.Event{Type: relay.EventNoAccount, Model: "mock-standard", Groups: []int64{g.ID, 999}})
 	if !ok || field(scoped, "分组") != "自用、#999" || !strings.Contains(field(scoped, "影响"), "限定这些分组") {
 		t.Fatalf("限定分组的告警：%+v", scoped.Fields)
 	}
-	all, _ := svc.relayEventMessage(ctx, relay.Event{Type: relay.EventNoAccount, Model: "claude-sonnet-4.5"})
+	all, _ := svc.relayEventMessage(ctx, relay.Event{Type: relay.EventNoAccount, Model: "mock-standard"})
 	if field(all, "分组") != "" || all.Key == scoped.Key {
 		t.Fatalf("不限分组的告警不应有分组一项，且和限定分组的分别限频：%+v %q %q", all.Fields, all.Key, scoped.Key)
 	}

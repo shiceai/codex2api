@@ -46,7 +46,7 @@ type proxyView struct {
 	Username string `json:"username,omitempty"`
 	Status   string `json:"status"`
 	// Egress* 是最近一次测试拿到的出口（IP、国家两位代码、地区、城市、运营商）；ConnectMs 是服务器和代理建立 TCP
-	// 连接的耗时，LatencyMs 是经代理连上 Kiro 后复用连接的往返，0 表示没测出来；CheckError 是最近一次测试的失败原因。
+	// 连接的耗时，LatencyMs 是经代理连上上游后复用连接的往返，0 表示没测出来；CheckError 是最近一次测试的失败原因。
 	EgressIP        string         `json:"egress_ip"`
 	EgressCountry   string         `json:"egress_country"`
 	EgressRegion    string         `json:"egress_region"`
@@ -330,7 +330,7 @@ func (s *Service) adminUpdateProxy(w http.ResponseWriter, r *http.Request) {
 	slog.InfoContext(r.Context(), "已修改代理", "proxy_id", id, "name", name, "address_changed", addr != cur.URL)
 	if addr != cur.URL {
 		s.reloadAccounts(r.Context())
-		s.client.ForgetProxy(cur.URL)
+		s.relay.Routes().Forget(cur.URL)
 	}
 	s.writeProxies(w, r)
 }
@@ -400,11 +400,11 @@ func (s *Service) adminDeleteProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.InfoContext(r.Context(), "已删除代理", "proxy_id", id)
-	s.client.ForgetProxy(cur.URL)
+	s.relay.Routes().Forget(cur.URL)
 	s.writeProxies(w, r)
 }
 
-// adminCheckProxies 测试代理（出口信息和到 Kiro 的延迟，ids 为空时测试全部），返回测试后的代理列表。
+// adminCheckProxies 测试代理（出口信息和到上游的延迟，ids 为空时测试全部），返回测试后的代理列表。
 func (s *Service) adminCheckProxies(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		IDs []int64 `json:"ids"`
@@ -445,7 +445,7 @@ func (s *Service) checkProxies(ctx context.Context, proxies []*store.Proxy, back
 		go func(p *store.Proxy) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			c := testProxy(ctx, p.URL)
+			c := testProxy(ctx, p.URL, s.pingURL)
 			if c.Error != "" {
 				failures.Add(1)
 				slog.WarnContext(ctx, "代理测试没通过", "proxy_id", p.ID, "name", proxyLabel(p), "err", c.Error)

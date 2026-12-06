@@ -8,7 +8,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/shiceai/codex2api/internal/kiro"
 	"github.com/shiceai/codex2api/internal/store"
 )
 
@@ -200,31 +199,15 @@ func keyExpired(k *store.APIKey, now time.Time) bool {
 	return k.ExpiresAt > 0 && now.UnixMilli() >= k.ExpiresAt
 }
 
-// keyAllowsModel 报告 Key 是否允许请求这个模型：没有限制时都允许；否则按模型名匹配列表，不分大小写，* 匹配任意个
-// 字符。客户端的写法（claude-sonnet-4-5-20250929）、规范化后的 Kiro 模型 ID（claude-sonnet-4.5，见 kiro.NormalizeModel）
-// 和模型列表里的官方写法（claude-sonnet-4-5，见 kiro.OfficialModelID）任一匹配都允许。
+// keyAllowsModel 报告 Key 是否允许请求这个模型（别名解析后的）：没有限制时都允许；否则按模型名匹配列表，不分大小写，
+// * 匹配任意个字符。
 func keyAllowsModel(k *store.APIKey, model string) bool {
 	if k == nil || len(k.AllowedModels) == 0 {
 		return true
 	}
-	model = strings.ToLower(model)
-	matches := func(name string) bool {
-		for _, p := range k.AllowedModels {
-			if globMatch(strings.ToLower(p), name) {
-				return true
-			}
-		}
-		return false
-	}
-	if matches(model) {
-		return true
-	}
-	n, err := kiro.NormalizeModel(model)
-	if err != nil {
-		return false
-	}
-	for _, name := range []string{n, kiro.OfficialModelID(n)} {
-		if name = strings.ToLower(name); name != model && matches(name) {
+	model = strings.ToLower(strings.TrimSpace(model))
+	for _, p := range k.AllowedModels {
+		if globMatch(strings.ToLower(p), model) {
 			return true
 		}
 	}

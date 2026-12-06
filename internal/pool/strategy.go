@@ -124,7 +124,7 @@ func (p *Pool) load(a *Account) float64 {
 // smartScore 是智能选号的分数，越高越好。调用方持有 p.mu。
 func (p *Pool) smartScore(c candidate, now time.Time) float64 {
 	quota := unknownQuotaScore
-	if rem, ok := c.account.QuotaLeft(); ok {
+	if rem, ok := c.account.QuotaLeft(c.model); ok {
 		quota = min(max(rem, 0), 1)
 	}
 	healthy, latency := 1.0, 1.0
@@ -156,11 +156,11 @@ func (p *Pool) smartLocked(candidates []candidate, now time.Time) candidate {
 	return p.rotate(top)
 }
 
-// resetAt 返回账号 credit 额度的重置时间：用过（剩余不到 100%）、重置时间还没到的才算。没用过或没有数据时为零值：
+// resetAt 返回账号这个模型额度的重置时间：用过（剩余不到 100%）、重置时间还没到的才算。没用过或没有数据时为零值：
 // 这样的账号排在后面，先把已经开始用的额度用完。调用方持有 p.mu。
 func (p *Pool) resetAt(c candidate, now time.Time) time.Time {
-	rem, ok := c.account.QuotaLeft()
-	at := c.account.CreditsResetAt()
+	rem, ok := c.account.QuotaLeft(c.model)
+	at := c.account.QuotaReset(c.model)
 	if !ok || rem >= 1 || !at.After(now) {
 		return time.Time{}
 	}

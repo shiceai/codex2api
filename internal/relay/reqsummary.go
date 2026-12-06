@@ -2,37 +2,58 @@ package relay
 
 import (
 	"sort"
+	"strings"
 	"unicode/utf8"
 
-	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/tidwall/gjson"
+
 	"github.com/shiceai/codex2api/internal/store"
 )
 
-// 失败请求的结构摘要（store.UsageRequestSummary）：从客户端的 Messages 请求里数出轮数、文字长度、图片、工具和
+// 失败请求的结构摘要（store.UsageRequestSummary）：从 Responses 请求体（中间格式）里数出条数、文字长度、图片、工具和
 // 生成参数，不含任何文字内容，默认对每个上游返回了错误的请求都记，排查上游为什么拒绝。
 
-// summarizeRequest 数出 req 的结构，bytes 是发给上游的请求体的字节数。
-func summarizeRequest(req *kiro.MessagesRequest, bytes int) *store.UsageRequestSummary {
+// summarizeRequest 数出 body 的结构，bytes 是发给上游的请求体的字节数。
+func summarizeRequest(body []byte, bytes int) *store.UsageRequestSummary {
 	s := &store.UsageRequestSummary{Bytes: bytes}
-	if req == nil {
+	if !gjson.ValidBytes(body) {
 		return s
 	}
+	req := gjson.ParseBytes(body)
 	media := map[string]*store.UsageMedia{}
-	s.Turns = len(req.Messages)
-	for _, m := range req.Messages {
-		if m.Role != "" {
-			if s.Roles == nil {
-				s.Roles = map[string]int{}
+	s.SystemChars = utf8.RuneCountInString(req.Get("instructions").String())
+	input := req.Get("input")
+	if input.Type == gjson.String {
+		s.Turns = 1
+		s.Roles = map[string]int{"user": 1}
+		s.TextChars = utf8.RuneCountInString(input.String())
+	}
+	input.ForEach(func(_, item gjson.Result) bool {
+		s.Turns++
+		switch typ := item.Get("type").String(); typ {
+		case "function_call", "custom_tool_call", "local_shell_call":
+			s.FunctionCalls++
+			s.TextChars += utf8.RuneCountInString(item.Get("arguments").String() + item.Get("input").String())
+		case "function_call_output", "custom_tool_call_output", "local_shell_call_output":
+			s.FunctionResponses++
+			s.TextChars += utf8.RuneCountInString(item.Get("output").String())
+		case "", "message":
+			role := item.Get("role").String()
+			if role != "" {
+				if s.Roles == nil {
+					s.Roles = map[string]int{}
+				}
+				s.Roles[role]++
 			}
-			s.Roles[m.Role]++
+			countContent(s, media, item.Get("content"))
+		case "reasoning":
+			item.Get("summary.#.text").ForEach(func(_, t gjson.Result) bool {
+				s.TextChars += utf8.RuneCountInString(t.String())
+				return true
+			})
 		}
-		for _, b := range m.Content {
-			countBlock(s, media, b)
-		}
-	}
-	for _, b := range req.System {
-		s.SystemChars += utf8.RuneCountInString(b.Text)
-	}
+		return true
+	})
 	mts := make([]string, 0, len(media))
 	for mt := range media {
 		mts = append(mts, mt)
@@ -41,27 +62,24 @@ func summarizeRequest(req *kiro.MessagesRequest, bytes int) *store.UsageRequestS
 	for _, mt := range mts {
 		s.Media = append(s.Media, *media[mt])
 	}
-	for _, t := range req.Tools {
-		if t.Type == "" || t.Type == "custom" {
+	req.Get("tools").ForEach(func(_, t gjson.Result) bool {
+		if typ := t.Get("type").String(); typ == "function" || typ == "custom" {
 			s.Tools++
-		} else {
-			s.OtherTools = append(s.OtherTools, t.Type)
+		} else if typ != "" {
+			s.OtherTools = append(s.OtherTools, typ)
 		}
-	}
+		return true
+	})
 	sort.Strings(s.OtherTools)
 	g := map[string]any{}
-	if req.MaxTokens > 0 {
-		g["max_tokens"] = req.MaxTokens
+	if v := req.Get("max_output_tokens"); v.Exists() {
+		g["max_output_tokens"] = v.Int()
 	}
-	if t := req.Thinking; t != nil {
-		th := map[string]any{"type": t.Type}
-		if t.BudgetTokens > 0 {
-			th["budget_tokens"] = t.BudgetTokens
-		}
-		g["thinking"] = th
+	if v := req.Get("reasoning.effort"); v.Exists() {
+		g["effort"] = v.String()
 	}
-	if c := req.OutputConfig; c != nil && c.Effort != "" {
-		g["effort"] = c.Effort
+	if v := req.Get("reasoning.summary"); v.Exists() {
+		g["summary"] = v.String()
 	}
 	if len(g) > 0 {
 		s.Generation = g
@@ -69,28 +87,41 @@ func summarizeRequest(req *kiro.MessagesRequest, bytes int) *store.UsageRequestS
 	return s
 }
 
-// countBlock 把一个内容块计入摘要：文字和思考的字符数、图片和文档（按媒体类型）、工具调用和结果。
-func countBlock(s *store.UsageRequestSummary, media map[string]*store.UsageMedia, b kiro.Block) {
-	s.TextChars += utf8.RuneCountInString(b.Text) + utf8.RuneCountInString(b.Thinking)
-	switch b.Type {
-	case "image", "document":
-		mt := "unknown"
-		if b.Source != nil && b.Source.MediaType != "" {
-			mt = b.Source.MediaType
+// countContent 把一条消息的内容计入摘要：文字的字符数、图片和文件（按媒体类型）。content 可以是字符串。
+func countContent(s *store.UsageRequestSummary, media map[string]*store.UsageMedia, content gjson.Result) {
+	if content.Type == gjson.String {
+		s.TextChars += utf8.RuneCountInString(content.String())
+		return
+	}
+	content.ForEach(func(_, part gjson.Result) bool {
+		switch part.Get("type").String() {
+		case "input_text", "output_text":
+			s.TextChars += utf8.RuneCountInString(part.Get("text").String())
+		case "input_image":
+			countMedia(media, part.Get("image_url").String(), "image/*")
+		case "input_file":
+			countMedia(media, part.Get("file_data").String(), "application/octet-stream")
 		}
-		if media[mt] == nil {
-			media[mt] = &store.UsageMedia{MimeType: mt}
+		return true
+	})
+}
+
+// countMedia 计一个图片或文件：data URL 按媒体类型和解码后的大小计，其余（URL、文件 ID）只计个数。
+func countMedia(media map[string]*store.UsageMedia, ref, fallback string) {
+	mt, data := fallback, ""
+	if rest, ok := strings.CutPrefix(ref, "data:"); ok {
+		if meta, payload, ok := strings.Cut(rest, ","); ok {
+			mt, data = strings.TrimSuffix(meta, ";base64"), payload
 		}
-		m := media[mt]
-		if b.Source != nil && b.Source.Type == "base64" {
-			m.Count++
-			m.Bytes += len(b.Source.Data) * 3 / 4 // base64 解码后的大小
-		} else {
-			m.Files++
-		}
-	case "tool_use":
-		s.FunctionCalls++
-	case "tool_result":
-		s.FunctionResponses++
+	}
+	if media[mt] == nil {
+		media[mt] = &store.UsageMedia{MimeType: mt}
+	}
+	m := media[mt]
+	if data != "" {
+		m.Count++
+		m.Bytes += len(data) * 3 / 4 // base64 解码后的大小
+	} else {
+		m.Files++
 	}
 }

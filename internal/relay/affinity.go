@@ -12,11 +12,10 @@ import (
 	"github.com/shiceai/codex2api/internal/store"
 )
 
-// 会话粘性：同一对话优先用上次的账号。上游的隐式缓存按账号，换号就命中不了；账号变了派生出的会话 ID
-// 也会变，绑了代理时还会在几个出口之间跳。
+// 会话粘性：同一对话优先用上次的账号。上游的隐式缓存按账号，换号就命中不了；绑了代理时还会在几个出口之间跳。
 //
-// 对话按"API Key + 请求的模型名 + 会话标识"认：客户端给了会话标识（Claude Code 的会话头、X-Session-Id，
-// 见 Request.Session）就用它，没有时用发给上游的会话 ID。记下对话绑定的账号。只在内存里，闲置超过 Policy.StickyTTL 失效，最多 affinityLimit
+// 对话按"API Key + 请求的模型名 + 会话标识"认：会话标识由入站给（Claude Code 的会话头、X-Session-Id、
+// prompt_cache_key，见 Request.Session），没有时不粘。记下对话绑定的账号。只在内存里，闲置超过 Policy.StickyTTL 失效，最多 affinityLimit
 // 个对话，重启后清空（对话重新选号）。
 //
 // 绑定的账号这次接不了时换号：它在 pool.HoldWindow 内能恢复（并发满、短冷却、代理暂停）就只是临时借号，
@@ -106,18 +105,14 @@ func (s *affinityStore) touch(key string, now time.Time) {
 	}
 }
 
-// affinityKey 返回请求所属对话的粘性键和认对话的依据（store.Session*）：客户端给了会话标识就用它，否则用发给上游的
-// 会话 ID（Claude Code 的会话，或按系统提示和第一条用户消息派生，见 kiro.Request.ConversationID）。
+// affinityKey 返回请求所属对话的粘性键和认对话的依据（store.Session*）：客户端给的会话标识，没给时不粘（返回空）。
 // 依据也进哈希，不同来源的标识不会撞在一起。
 func affinityKey(req Request) (key, source string) {
 	id, source := req.Session, req.SessionSource
-	if id == "" && req.built != nil {
-		id, source = req.built.ConversationID, store.SessionFirstMessage
-	}
 	if id == "" {
 		return "", ""
 	}
-	sum := sha256.Sum256([]byte(fmt.Sprintf("key:%d", req.APIKeyID) + "\x00" + req.model() + "\x00" + source + "\x00" + id))
+	sum := sha256.Sum256([]byte(fmt.Sprintf("key:%d", req.APIKeyID) + "\x00" + req.Model + "\x00" + source + "\x00" + id))
 	return hex.EncodeToString(sum[:16]), source
 }
 

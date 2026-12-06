@@ -46,7 +46,7 @@ func TestSystemCheckUpdate(t *testing.T) {
 		_, _ = w.Write([]byte(`{"tag_name":"v0.2.0","body":"- **新功能。**","html_url":"https://github.com/shiceai/codex2api/releases/tag/v0.2.0","assets":[]}`))
 	}))
 	defer gh.Close()
-	svc, _ := newTestServiceWith(t, mockupstream.Handler(), func(c *config.Config) {
+	svc, _ := newTestServiceWith(t, mockupstream.NewServer(), func(c *config.Config) {
 		c.Version, c.Update, c.UpdateAPI = "v0.1.0", true, gh.URL
 	})
 	srv := httptest.NewServer(svc.Router())

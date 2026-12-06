@@ -42,15 +42,15 @@ func captureLogs(t *testing.T) *syncBuffer {
 	return buf
 }
 
-// 请求 ID 贯穿响应头、选号与上游调用日志、用量记录；日志里不出现 token 和 API Key。
+// 请求 ID 贯穿响应头、选号与上游调用日志、用量记录；日志里不出现账号凭据和 API Key。
 func TestRequestIDAndNoSecretsInLogs(t *testing.T) {
 	logs := captureLogs(t)
 	svc, st := newTestService(t)
 	srv := httptest.NewServer(svc.Router())
 	defer srv.Close()
 
-	const kiroKey = "ksk_logtest_0123456789_secret"
-	resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, `{"api_key":"`+kiroKey+`"}`)
+	const credential = "tok_logtest_0123456789_secret"
+	resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, `{"credential":"`+credential+`"}`)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("import account: status %d body %s", resp.StatusCode, readBody(resp))
 	}
@@ -61,14 +61,14 @@ func TestRequestIDAndNoSecretsInLogs(t *testing.T) {
 	decode(t, resp, &keyResp)
 	auth := map[string]string{"x-api-key": keyResp.Secret}
 
-	genBody := messagesBody("hello")
-	resp = doReq(t, srv, http.MethodPost, "/v1/messages", auth, genBody)
+	genBody := responsesBody("hello")
+	resp = doReq(t, srv, http.MethodPost, "/v1/responses", auth, genBody)
 	genID := resp.Header.Get("X-Request-Id")
 	readBody(resp)
 	if len(genID) != 16 {
 		t.Fatalf("响应头应带 16 位 X-Request-Id，实际 %q", genID)
 	}
-	resp = doReq(t, srv, http.MethodPost, "/v1/messages", auth, strings.Replace(genBody, `"max_tokens"`, `"stream":true,"max_tokens"`, 1))
+	resp = doReq(t, srv, http.MethodPost, "/v1/responses", auth, strings.Replace(genBody, `"input"`, `"stream":true,"input"`, 1))
 	streamID := resp.Header.Get("X-Request-Id")
 	readBody(resp)
 	if streamID == "" || streamID == genID {
@@ -110,8 +110,8 @@ func TestRequestIDAndNoSecretsInLogs(t *testing.T) {
 		t.Errorf("管理端日志应带 request_id")
 	}
 	secrets := map[string]string{
-		"API Key":      keyResp.Secret,
-		"Kiro API Key": kiroKey,
+		"API Key": keyResp.Secret,
+		"账号凭据":    credential,
 	}
 	for name, secret := range secrets {
 		if strings.Contains(out, secret) {

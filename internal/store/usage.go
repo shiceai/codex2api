@@ -29,11 +29,9 @@ type UsageRecord struct {
 	CachedTokens     *int64 `json:"cached_tokens"`
 	CacheWriteTokens *int64 `json:"cache_write_tokens"`
 	ThoughtsTokens   *int64 `json:"thoughts_tokens"`
-	// Credits 是上游计量的 credit 消耗（Kiro 实际扣的量），上游没报时为 nil。
-	Credits     *float64 `json:"credits"`
-	TotalTokens int64    `json:"total_tokens"`
-	StatusCode  int      `json:"status_code"`
-	Stream      bool     `json:"stream"`
+	TotalTokens      int64  `json:"total_tokens"`
+	StatusCode       int    `json:"status_code"`
+	Stream           bool   `json:"stream"`
 	// FirstTokenMs 是首字延迟：从网关收到请求到读到第一个带内容的流式帧。
 	FirstTokenMs *int64 `json:"first_token_ms"`
 	LatencyMs    int64  `json:"latency_ms"`
@@ -71,8 +69,8 @@ func (s *Store) InsertUsage(ctx context.Context, records ...*UsageRecord) error 
 		INSERT INTO usage_records
 		  (request_id,api_key_id,account_id,request_model,resolved_model,upstream_model,reasoning,
 		   prompt_tokens,output_tokens,cached_tokens,cache_write_tokens,thoughts_tokens,total_tokens,status_code,stream,
-		   first_token_ms,latency_ms,created_at,client_ip,user_agent,detail_json,cost_nanos,protocol,credits)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+		   first_token_ms,latency_ms,created_at,client_ip,user_agent,detail_json,cost_nanos,protocol)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return err
 	}
@@ -89,12 +87,11 @@ func (s *Store) InsertUsage(ctx context.Context, records ...*UsageRecord) error 
 		}
 		protocol := r.Protocol
 		if protocol == "" {
-			protocol = ProtocolAnthropic
+			protocol = ProtocolOpenAIResponses
 		}
 		if _, err := stmt.ExecContext(ctx, r.RequestID, r.APIKeyID, r.AccountID, r.RequestModel, r.ResolvedModel,
 			r.UpstreamModel, r.Reasoning, r.PromptTokens, r.OutputTokens, r.CachedTokens, r.CacheWriteTokens, r.ThoughtsTokens,
-			r.TotalTokens, r.StatusCode, stream, r.FirstTokenMs, r.LatencyMs, createdAt, r.ClientIP, r.UserAgent, string(r.Detail), r.CostNanos, protocol,
-			r.Credits); err != nil {
+			r.TotalTokens, r.StatusCode, stream, r.FirstTokenMs, r.LatencyMs, createdAt, r.ClientIP, r.UserAgent, string(r.Detail), r.CostNanos, protocol); err != nil {
 			return err
 		}
 	}
@@ -104,26 +101,22 @@ func (s *Store) InsertUsage(ctx context.Context, records ...*UsageRecord) error 
 // usageCols 是读用量记录的列，顺序与 scanUsage 一致；查询里 usage_records 的别名必须是 u。
 const usageCols = `u.id,u.request_id,u.api_key_id,u.account_id,u.request_model,u.resolved_model,u.upstream_model,
 	u.reasoning,u.prompt_tokens,u.output_tokens,u.cached_tokens,u.cache_write_tokens,u.thoughts_tokens,u.total_tokens,u.status_code,
-	u.stream,u.first_token_ms,u.latency_ms,u.created_at,u.client_ip,u.user_agent,u.detail_json,u.cost_nanos,u.protocol,u.credits`
+	u.stream,u.first_token_ms,u.latency_ms,u.created_at,u.client_ip,u.user_agent,u.detail_json,u.cost_nanos,u.protocol`
 
 // scanUsage 按 usageCols 的顺序读一行到 r，extra 是查询里跟在后面的附加列。
 func scanUsage(row interface{ Scan(...any) error }, r *UsageRecord, extra ...any) error {
 	var stream int
 	var cached, cacheWrite, thoughts, firstToken, cost sql.NullInt64
-	var credits sql.NullFloat64
 	var detail string
 	dest := []any{&r.ID, &r.RequestID, &r.APIKeyID, &r.AccountID, &r.RequestModel, &r.ResolvedModel, &r.UpstreamModel,
 		&r.Reasoning, &r.PromptTokens, &r.OutputTokens, &cached, &cacheWrite, &thoughts, &r.TotalTokens, &r.StatusCode,
-		&stream, &firstToken, &r.LatencyMs, &r.CreatedAt, &r.ClientIP, &r.UserAgent, &detail, &cost, &r.Protocol, &credits}
+		&stream, &firstToken, &r.LatencyMs, &r.CreatedAt, &r.ClientIP, &r.UserAgent, &detail, &cost, &r.Protocol}
 	if err := row.Scan(append(dest, extra...)...); err != nil {
 		return err
 	}
 	r.Stream = stream == 1
 	r.CachedTokens, r.CacheWriteTokens, r.ThoughtsTokens, r.FirstTokenMs = nullInt(cached), nullInt(cacheWrite), nullInt(thoughts), nullInt(firstToken)
 	r.CostNanos = nullInt(cost)
-	if credits.Valid {
-		r.Credits = &credits.Float64
-	}
 	if detail != "" {
 		r.Detail = json.RawMessage(detail)
 	}
@@ -167,15 +160,13 @@ type ModelUsageStat struct {
 	TotalTokens  int64  `json:"total_tokens"`
 	// CostNanos 是算过费用的记录的费用合计；一条都没算过时为 nil。
 	CostNanos *int64 `json:"cost_nanos"`
-	// Credits 是上游计量的 credit 消耗合计。
-	Credits float64 `json:"credits"`
 }
 
 // UsageByModel 返回 since（Unix 毫秒）以来按请求模型聚合的用量。
 func (s *Store) UsageByModel(ctx context.Context, since int64) ([]*ModelUsageStat, error) {
 	rows, err := s.reader.QueryContext(ctx, `
 		SELECT request_model, COUNT(*), COALESCE(SUM(prompt_tokens),0),
-		       COALESCE(SUM(output_tokens),0), COALESCE(SUM(total_tokens),0), SUM(cost_nanos), COALESCE(SUM(credits),0)
+		       COALESCE(SUM(output_tokens),0), COALESCE(SUM(total_tokens),0), SUM(cost_nanos)
 		FROM usage_records WHERE created_at >= ?
 		GROUP BY request_model ORDER BY COUNT(*) DESC`, since)
 	if err != nil {
@@ -186,7 +177,7 @@ func (s *Store) UsageByModel(ctx context.Context, since int64) ([]*ModelUsageSta
 	for rows.Next() {
 		var m ModelUsageStat
 		var cost sql.NullInt64
-		if err := rows.Scan(&m.Model, &m.Requests, &m.PromptTokens, &m.OutputTokens, &m.TotalTokens, &cost, &m.Credits); err != nil {
+		if err := rows.Scan(&m.Model, &m.Requests, &m.PromptTokens, &m.OutputTokens, &m.TotalTokens, &cost); err != nil {
 			return nil, err
 		}
 		m.CostNanos = nullInt(cost)

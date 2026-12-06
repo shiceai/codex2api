@@ -13,7 +13,7 @@ import (
 
 // 生成失败时客户端只拿到通用提示和请求 ID，拿不到上游地址等内部细节。
 func TestGenerateFailureHidesInternalError(t *testing.T) {
-	mock := mockupstream.Handler()
+	mock := mockupstream.NewServer()
 	// 生成接口一律断开连接，其它接口（导入账号用的控制面）照常。
 	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isGenerate(r) {
@@ -29,7 +29,7 @@ func TestGenerateFailureHidesInternalError(t *testing.T) {
 	srv := httptest.NewServer(svc.Router())
 	defer srv.Close()
 
-	resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, `{"api_key":"ksk_mock-key"}`)
+	resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, `{"credential":"tok_mock"}`)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("import account: status %d body %s", resp.StatusCode, readBody(resp))
 	}
@@ -39,7 +39,7 @@ func TestGenerateFailureHidesInternalError(t *testing.T) {
 	}
 	decode(t, resp, &key)
 
-	resp = doReq(t, srv, http.MethodPost, "/v1/messages", map[string]string{"x-api-key": key.Secret}, messagesBody("hi"))
+	resp = doReq(t, srv, http.MethodPost, "/v1/responses", map[string]string{"Authorization": "Bearer " + key.Secret}, responsesBody("hi"))
 	reqID := resp.Header.Get("X-Request-Id")
 	body := readBody(resp)
 	if resp.StatusCode != http.StatusServiceUnavailable {
@@ -55,7 +55,7 @@ func TestGenerateFailureHidesInternalError(t *testing.T) {
 	}
 }
 
-// 请求体超限返回 413，不静默截断，生成请求另记一条用量（计数请求不记）；管理端非法 JSON 返回 400，空请求体按 {} 处理。
+// 请求体超限返回 413，不静默截断，生成请求另记一条用量；管理端非法 JSON 返回 400，空请求体按 {} 处理。
 func TestRequestBodyLimits(t *testing.T) {
 	svc, st := newTestService(t)
 	srv := httptest.NewServer(svc.Router())
@@ -69,9 +69,9 @@ func TestRequestBodyLimits(t *testing.T) {
 	if key.Secret == "" {
 		t.Fatal("空请求体应能创建 Key")
 	}
-	auth := map[string]string{"x-api-key": key.Secret}
+	auth := map[string]string{"Authorization": "Bearer " + key.Secret}
 
-	huge := messagesBody(strings.Repeat("a", inboundBodyLimit))
+	huge := responsesBody(strings.Repeat("a", inboundBodyLimit))
 	cases := []struct {
 		name    string
 		path    string
@@ -79,9 +79,8 @@ func TestRequestBodyLimits(t *testing.T) {
 		body    string
 		want    int
 	}{
-		{"生成请求超过 32 MiB", "/v1/messages", auth, huge, http.StatusRequestEntityTooLarge},
-		{"计数请求超过 32 MiB", "/v1/messages/count_tokens", auth, huge, http.StatusRequestEntityTooLarge},
-		{"导入账号超过 4 KiB", "/api/admin/accounts/import", nil, `{"api_key":"` + strings.Repeat("a", 1<<13) + `"}`, http.StatusRequestEntityTooLarge},
+		{"生成请求超过 32 MiB", "/v1/responses", auth, huge, http.StatusRequestEntityTooLarge},
+		{"导入账号超过 68 KiB", "/api/admin/accounts/import", nil, `{"credential":"` + strings.Repeat("a", 1<<17) + `"}`, http.StatusRequestEntityTooLarge},
 		{"创建 Key 非法 JSON", "/api/admin/keys", nil, `{"name":`, http.StatusBadRequest},
 		{"导入账号非法 JSON", "/api/admin/accounts/import", nil, `not json`, http.StatusBadRequest},
 	}
@@ -101,7 +100,7 @@ func TestRequestBodyLimits(t *testing.T) {
 				t.Fatalf("应只记生成请求的一条用量：%d 条", len(recs))
 			}
 			r := recs[0]
-			if r.StatusCode != http.StatusRequestEntityTooLarge || r.RequestModel != "claude-sonnet-4.5" || r.APIKeyID == 0 ||
+			if r.StatusCode != http.StatusRequestEntityTooLarge || r.RequestModel != "mock-standard" || r.APIKeyID == 0 ||
 				!strings.Contains(string(r.Detail), `"kind":"request_too_large"`) || !strings.Contains(string(r.Detail), "exceeds 32 MiB (32.0 MiB)") {
 				t.Fatalf("请求体太大的用量记录不对：%+v %s", r, r.Detail)
 			}

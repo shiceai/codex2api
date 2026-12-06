@@ -16,12 +16,12 @@ import (
 // 保存失败请求的正文：默认关；开启后上游返回错误的请求在用量详情里有摘要和"已保存"，能下载发给上游的请求体；
 // 清空后下载 404。没开时只有摘要。
 func TestRequestCaptureAdmin(t *testing.T) {
-	mock := mockupstream.Handler()
+	mock := mockupstream.NewServer()
 	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isGenerate(r) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadRequest)
-			_, _ = w.Write([]byte(`{"message":"bad request from upstream"}`))
+			_, _ = w.Write([]byte(`{"error":{"code":"invalid_request","message":"bad request from upstream"}}`))
 			return
 		}
 		mock.ServeHTTP(w, r)
@@ -35,7 +35,7 @@ func TestRequestCaptureAdmin(t *testing.T) {
 	if view.Settings.Enabled || view.Count != 0 || view.MaxCount <= 0 || view.PerMinute <= 0 {
 		t.Fatalf("默认应关闭、没有存的：%+v", view)
 	}
-	if resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, `{"api_key":"`+testKiroKey+`"}`); resp.StatusCode != http.StatusOK {
+	if resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, `{"credential":"`+testToken+`"}`); resp.StatusCode != http.StatusOK {
 		t.Fatalf("import account: %d %s", resp.StatusCode, readBody(resp))
 	}
 	var key struct {
@@ -44,8 +44,8 @@ func TestRequestCaptureAdmin(t *testing.T) {
 	decode(t, doReq(t, srv, http.MethodPost, "/api/admin/keys", nil, `{"name":"capture"}`), &key)
 	generate := func(text string) {
 		t.Helper()
-		resp := doReq(t, srv, http.MethodPost, "/v1/messages",
-			map[string]string{"x-api-key": key.Secret}, messagesBody(text))
+		resp := doReq(t, srv, http.MethodPost, "/v1/responses",
+			map[string]string{"x-api-key": key.Secret}, responsesBody(text))
 		if body := readBody(resp); resp.StatusCode != http.StatusBadRequest {
 			t.Fatalf("上游 400 应原样返回 400：%d %s", resp.StatusCode, body)
 		}
@@ -81,7 +81,7 @@ func TestRequestCaptureAdmin(t *testing.T) {
 		resp := doReq(t, srv, http.MethodGet, path, nil, "")
 		body := readBody(resp)
 		if resp.StatusCode == http.StatusOK {
-			if !strings.Contains(body, "second-secret-word") || !strings.Contains(body, `"conversationState"`) ||
+			if !strings.Contains(body, "second-secret-word") || !strings.Contains(body, `"stream":true`) ||
 				!strings.Contains(resp.Header.Get("Content-Disposition"), "attachment") {
 				t.Fatalf("下载的应是发给上游的请求体：%s %.300s", resp.Header.Get("Content-Disposition"), body)
 			}

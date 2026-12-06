@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/shiceai/codex2api/internal/store"
@@ -23,7 +24,7 @@ func TestClientSession(t *testing.T) {
 		{map[string]string{"X-Claude-Code-Agent-Id": "a1"}, "", "", "只有 agent ID 不算"},
 	}
 	for _, c := range cases {
-		r := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+		r := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 		for k, v := range c.headers {
 			r.Header.Set(k, v)
 		}
@@ -33,16 +34,16 @@ func TestClientSession(t *testing.T) {
 	}
 }
 
-// 端到端：用量详情的会话一节记下按什么认的对话。Claude Code 的会话头和子代理、通用会话头，都没有时按发给上游的
-// 会话 ID（首条用户消息派生）。
+// 端到端：用量详情的会话一节记下按什么认的对话：Claude Code 的会话头和子代理、通用会话头、请求体的
+// prompt_cache_key；都没有时不粘，不记。
 func TestSessionSourceInUsage(t *testing.T) {
 	svc, _ := newTestService(t)
 	srv := httptest.NewServer(svc.Router())
 	defer srv.Close()
-	ah := anthropicHeaders(t, srv)
-	with := func(h map[string]string, extra map[string]string) map[string]string {
+	auth := importAndKey(t, srv)
+	with := func(extra map[string]string) map[string]string {
 		out := map[string]string{}
-		for k, v := range h {
+		for k, v := range auth {
 			out[k] = v
 		}
 		for k, v := range extra {
@@ -50,20 +51,21 @@ func TestSessionSourceInUsage(t *testing.T) {
 		}
 		return out
 	}
-	messages := `{"model":"claude-sonnet-4.5","max_tokens":10,"messages":[{"role":"user","content":"hi"}]}`
+	body := responsesBody("hi")
 	reqs := []struct {
-		path, body string
-		headers    map[string]string
+		body    string
+		headers map[string]string
 	}{
-		{"/v1/messages", messages, with(ah, map[string]string{"X-Claude-Code-Session-Id": "cc-1"})},
-		{"/v1/messages", messages, with(ah, map[string]string{"X-Claude-Code-Session-Id": "cc-1", "X-Claude-Code-Agent-Id": "ag-1"})},
-		{"/v1/messages", messages, with(ah, map[string]string{"X-Session-Id": "u-1"})},
-		{"/v1/messages", messages, ah},
+		{body, with(map[string]string{"X-Claude-Code-Session-Id": "cc-1"})},
+		{body, with(map[string]string{"X-Claude-Code-Session-Id": "cc-1", "X-Claude-Code-Agent-Id": "ag-1"})},
+		{body, with(map[string]string{"X-Session-Id": "u-1"})},
+		{strings.Replace(body, `"input"`, `"prompt_cache_key":"pk-1","input"`, 1), auth},
+		{body, auth},
 	}
 	for _, q := range reqs {
-		resp := doReq(t, srv, http.MethodPost, q.path, q.headers, q.body)
+		resp := doReq(t, srv, http.MethodPost, "/v1/responses", q.headers, q.body)
 		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("%s: %d %s", q.path, resp.StatusCode, readBody(resp))
+			t.Fatalf("%d %s", resp.StatusCode, readBody(resp))
 		}
 		_ = readBody(resp)
 	}
@@ -78,8 +80,8 @@ func TestSessionSourceInUsage(t *testing.T) {
 	if len(logs.Records) != len(reqs) {
 		t.Fatalf("records = %d", len(logs.Records))
 	}
-	// 列表按时间倒序。
-	want := []string{store.SessionFirstMessage, store.SessionHeader, store.SessionClaudeCodeAgent, store.SessionClaudeCode}
+	// 列表按时间倒序；空表示不粘。
+	want := []string{"", store.SessionPromptCacheKey, store.SessionHeader, store.SessionClaudeCodeAgent, store.SessionClaudeCode}
 	for i, rec := range logs.Records {
 		var one struct {
 			Record struct {
@@ -88,6 +90,12 @@ func TestSessionSourceInUsage(t *testing.T) {
 		}
 		decode(t, doReq(t, srv, http.MethodGet, fmt.Sprintf("/api/admin/usage/logs/%d", rec.ID), nil, ""), &one)
 		a := one.Record.Detail.Affinity
+		if want[i] == "" {
+			if a != nil {
+				t.Fatalf("record %d: no session should not be sticky: %+v", i, a)
+			}
+			continue
+		}
 		if a == nil || a.Source != want[i] || a.Result != "new" {
 			t.Fatalf("record %d: affinity = %+v, want source %s", i, a, want[i])
 		}

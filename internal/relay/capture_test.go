@@ -10,30 +10,24 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/codex2api/internal/kiro"
 	"github.com/shiceai/codex2api/internal/logx"
 	"github.com/shiceai/codex2api/internal/mockupstream"
 	"github.com/shiceai/codex2api/internal/store"
 )
 
-// captureBody 是带各种内容块的请求：两轮对话（含一张 base64 图片、一个 URL 文档、工具调用和结果）、系统提示、
-// 工具（一个服务端工具）、生成参数。
-func captureBody() *kiro.MessagesRequest {
-	raw := `{"model":"claude-sonnet-4.5","max_tokens":1024,"system":"你是助手",
-		"thinking":{"type":"enabled","budget_tokens":2048},
-		"messages":[
-			{"role":"user","content":[{"type":"text","text":"看看这张图"},
-				{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAAAAAA"}},
-				{"type":"document","source":{"type":"url","url":"https://example.com/a.pdf"}}]},
-			{"role":"assistant","content":[{"type":"text","text":"好的"},{"type":"tool_use","id":"t1","name":"f","input":{}}]},
-			{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}],
-		"tools":[{"name":"f","input_schema":{"type":"object"}},{"name":"g","input_schema":{"type":"object"}},
-			{"type":"web_search_20250305","name":"web_search"}]}`
-	req, err := kiro.ParseMessagesRequest([]byte(raw))
-	if err != nil {
-		panic(err)
-	}
-	return req
+// captureBody 是带各种内容的 Responses 请求：系统提示、一条带图片（base64）和文件（文件 ID）的用户消息、助手回复、
+// 工具调用和结果，两个函数工具和一个内置工具，生成参数。
+func captureBody() []byte {
+	return []byte(`{"model":"mock-standard","instructions":"你是助手","max_output_tokens":1024,"reasoning":{"effort":"high"},
+		"input":[
+			{"role":"user","content":[{"type":"input_text","text":"看看这张图"},
+				{"type":"input_image","image_url":"data:image/png;base64,AAAAAAAA"},
+				{"type":"input_file","file_id":"file_1"}]},
+			{"type":"message","role":"assistant","content":[{"type":"output_text","text":"好的"}]},
+			{"type":"function_call","call_id":"t1","name":"f","arguments":"{}"},
+			{"type":"function_call_output","call_id":"t1","output":"ok"}],
+		"tools":[{"type":"function","name":"f","parameters":{"type":"object"}},{"type":"function","name":"g","parameters":{"type":"object"}},
+			{"type":"web_search"}]}`)
 }
 
 // 上游返回错误：用量详情里有请求的结构摘要（不含文字）和上游错误原文；没开保存正文时不存、不标。
@@ -41,7 +35,7 @@ func TestFailureRecordsRequestSummary(t *testing.T) {
 	e := newEnv(t, "a")
 	e.up.Script("a", mockupstream.BadRequest)
 	ctx := logx.WithRequestID(context.Background(), "req-summary")
-	if _, err := e.relay.Generate(ctx, Request{Messages: captureBody()}); err == nil {
+	if _, err := e.relay.Generate(ctx, Request{Body: captureBody(), Model: standard}); err == nil {
 		t.Fatal("应失败")
 	}
 	_, d := e.usageByRequest("req-summary")
@@ -49,15 +43,16 @@ func TestFailureRecordsRequestSummary(t *testing.T) {
 	if s == nil {
 		t.Fatal("失败的请求应有结构摘要")
 	}
-	if s.Bytes <= 0 || s.Turns != 3 || s.Roles["user"] != 2 || s.Roles["assistant"] != 1 || s.TextChars != 7 || s.SystemChars != 4 ||
-		s.FunctionCalls != 1 || s.FunctionResponses != 1 || s.Tools != 2 || len(s.OtherTools) != 1 || s.OtherTools[0] != "web_search_20250305" {
+	// 文字：看看这张图（5）、好的（2）、工具调用的参数 {}（2）、工具结果 ok（2）。
+	if s.Bytes <= 0 || s.Turns != 4 || s.Roles["user"] != 1 || s.Roles["assistant"] != 1 || s.TextChars != 11 || s.SystemChars != 4 ||
+		s.FunctionCalls != 1 || s.FunctionResponses != 1 || s.Tools != 2 || len(s.OtherTools) != 1 || s.OtherTools[0] != "web_search" {
 		t.Fatalf("摘要的计数不对：%+v", s)
 	}
-	if len(s.Media) != 2 || s.Media[0].MimeType != "image/png" || s.Media[0].Count != 1 || s.Media[0].Bytes != 6 ||
-		s.Media[1].MimeType != "unknown" || s.Media[1].Files != 1 {
+	if len(s.Media) != 2 || s.Media[0].MimeType != "application/octet-stream" || s.Media[0].Files != 1 ||
+		s.Media[1].MimeType != "image/png" || s.Media[1].Count != 1 || s.Media[1].Bytes != 6 {
 		t.Fatalf("媒体按类型汇总不对：%+v", s.Media)
 	}
-	if s.Generation["max_tokens"] != float64(1024) || s.Generation["thinking"] == nil {
+	if s.Generation["max_output_tokens"] != float64(1024) || s.Generation["effort"] != "high" {
 		t.Fatalf("生成参数应保留关键字段：%+v", s.Generation)
 	}
 	if d.Error == nil || !strings.Contains(d.Error.Raw, "Improperly formed request") {
@@ -71,16 +66,16 @@ func TestFailureRecordsRequestSummary(t *testing.T) {
 	}
 }
 
-// 开了保存正文：失败请求把发给上游的请求体（含信封）压缩存下，用量详情标 saved；成功的请求不存、不记摘要。
+// 开了保存正文：失败请求把发给上游的请求体（适配改写后的）压缩存下，用量详情标 saved；成功的请求不存、不记摘要。
 func TestRequestCaptureSavesFailedBody(t *testing.T) {
 	e := newEnv(t, "a")
 	e.relay.SetRequestCapture(true)
 	e.up.Script("a", mockupstream.BadRequest)
 	ctx := logx.WithRequestID(context.Background(), "req-capture")
-	if _, err := e.relay.Generate(ctx, Request{Messages: captureBody()}); err == nil {
+	if _, err := e.relay.Generate(ctx, Request{Body: captureBody(), Model: standard}); err == nil {
 		t.Fatal("应失败")
 	}
-	resp, err := e.relay.Generate(logx.WithRequestID(context.Background(), "req-ok"), Request{Messages: captureBody()})
+	resp, err := e.relay.Generate(logx.WithRequestID(context.Background(), "req-ok"), Request{Body: captureBody(), Model: standard})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +96,7 @@ func TestRequestCaptureSavesFailedBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := io.ReadAll(zr)
-	if int64(len(raw)) != size || !strings.Contains(string(raw), `"conversationState"`) || !strings.Contains(string(raw), "看看这张图") {
+	if int64(len(raw)) != size || !strings.Contains(string(raw), `"stream":true`) || !strings.Contains(string(raw), "看看这张图") {
 		t.Fatalf("存的应是发给上游的完整请求体：%d/%d %.200s", len(raw), size, raw)
 	}
 

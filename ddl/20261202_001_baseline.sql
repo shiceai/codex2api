@@ -1,4 +1,4 @@
--- 基线表结构（codex2api 第一版：账号是 Kiro API Key）。时间统一为 Unix 毫秒整数；JSON 以文本存储，在 Go 里解析。
+-- 基线表结构（codex2api 第一版）。时间统一为 Unix 毫秒整数；JSON 以文本存储，在 Go 里解析。
 -- 使用 STRICT 表让类型检查更接近 PostgreSQL，便于以后迁移。
 
 -- 管理端可调的运行设置，键值存储。值统一存文本，含义和校验在 Go 里定义。
@@ -45,34 +45,38 @@ CREATE TABLE IF NOT EXISTS account_groups (
 ) STRICT;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_account_groups_name ON account_groups (name COLLATE NOCASE);
 
--- 账号：一个 Kiro API Key。api_key_enc 是加密后的 Key；machine_id 是由 Key 派生的设备标识（sha256，不可逆），
--- 请求头里要带，也用来防重复导入。region 是这个 Key 能用的区域（导入时查额度确认，美区不通换欧区）。
--- email、subscription_json 来自 getUsageLimits（订阅、credit 额度、重置时间，原样存用得到的字段），
--- subscription_checked_at 是上次查询的时间；models_json 是 ListAvailableModels 的模型目录（含上下文窗口），
--- models_refreshed_at 是上次刷新的时间。max_concurrency 是单独设置的并发上限，0 表示跟随全局默认值。
+-- 账号：号池里的一个上游账号。通用列之外，上游私有的数据放在 JSON 列里，表结构不随上游变。
+-- identity 是账号在上游的身份（由上游适配给出），同一个账号重复导入时相同，用来防重复导入；
+-- credential_enc 是加密后的凭据（格式由上游适配定，如令牌 JSON），credential_hint 是界面和日志里的称呼（打过码）。
+-- email、plan（套餐显示名）、tier（套餐档次 free、pro、ultra，决定默认并发上限）来自上游，不知道时为空。
+-- models_json 是模型目录（id、name、上下文窗口），models_refreshed_at 是上次刷新的时间；
+-- quota_json 是额度窗口（名称、适用的模型、剩余比例、重置时间、窗口长度），quota_refreshed_at 是上次刷新的时间，
+-- 还没查过时为空串。synced_at 是上次导入或手动同步的时间。max_concurrency 是单独设置的并发上限，0 表示跟随全局默认值。
 -- proxy_id 是绑定的代理，NULL 表示直连（或进程的 HTTPS_PROXY 环境变量）；还有账号绑定的代理不能删除。
 CREATE TABLE IF NOT EXISTS accounts (
-    id                      INTEGER PRIMARY KEY AUTOINCREMENT,
-    email                   TEXT    NOT NULL DEFAULT '',
-    name                    TEXT    NOT NULL DEFAULT '',
-    api_key_enc             TEXT    NOT NULL,
-    machine_id              TEXT    NOT NULL,
-    region                  TEXT    NOT NULL DEFAULT '',
-    status                  TEXT    NOT NULL DEFAULT 'enabled',   -- enabled | disabled
-    disabled_reason         TEXT    NOT NULL DEFAULT '',
-    max_concurrency         INTEGER NOT NULL DEFAULT 0,
-    models_json             TEXT    NOT NULL DEFAULT '[]',
-    models_refreshed_at     INTEGER NOT NULL DEFAULT 0,
-    subscription_json       TEXT    NOT NULL DEFAULT '',
-    subscription_checked_at INTEGER NOT NULL DEFAULT 0,
-    synced_at               INTEGER NOT NULL DEFAULT 0,
-    proxy_id                INTEGER REFERENCES proxies(id),
-    group_id                INTEGER REFERENCES account_groups(id) ON DELETE SET NULL,
-    created_at              INTEGER NOT NULL,
-    updated_at              INTEGER NOT NULL
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    identity            TEXT    NOT NULL,
+    credential_enc      TEXT    NOT NULL,
+    credential_hint     TEXT    NOT NULL DEFAULT '',
+    email               TEXT    NOT NULL DEFAULT '',
+    name                TEXT    NOT NULL DEFAULT '',
+    plan                TEXT    NOT NULL DEFAULT '',
+    tier                TEXT    NOT NULL DEFAULT '',
+    status              TEXT    NOT NULL DEFAULT 'enabled',   -- enabled | disabled
+    disabled_reason     TEXT    NOT NULL DEFAULT '',
+    max_concurrency     INTEGER NOT NULL DEFAULT 0,
+    models_json         TEXT    NOT NULL DEFAULT '[]',
+    models_refreshed_at INTEGER NOT NULL DEFAULT 0,
+    quota_json          TEXT    NOT NULL DEFAULT '',
+    quota_refreshed_at  INTEGER NOT NULL DEFAULT 0,
+    synced_at           INTEGER NOT NULL DEFAULT 0,
+    proxy_id            INTEGER REFERENCES proxies(id),
+    group_id            INTEGER REFERENCES account_groups(id) ON DELETE SET NULL,
+    created_at          INTEGER NOT NULL,
+    updated_at          INTEGER NOT NULL
 ) STRICT;
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_machine_id ON accounts(machine_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_identity ON accounts(identity);
 
 -- 账号标签：只用来在账号页筛选、批量勾选和备注，不影响调度。一个账号可以有多个标签，同一账号的标签不分大小写
 -- 不重复（tag 的 COLLATE NOCASE 让主键按不分大小写比较），按添加先后排（rowid），删账号时连带删。
@@ -127,10 +131,10 @@ CREATE TABLE IF NOT EXISTS api_key_groups (
 CREATE INDEX IF NOT EXISTS idx_api_key_groups_group ON api_key_groups (group_id);
 
 -- 用量记录，每个下游请求一条。request_id 与响应头 X-Request-Id、日志里的 request_id 对应。protocol 是入站接口
--- （目前只有 anthropic）。prompt_tokens 是全部输入（含缓存读写），cached_tokens 是其中读缓存的部分，
--- cache_write_tokens 是其中写缓存的部分；cached_tokens、cache_write_tokens、thoughts_tokens、first_token_ms、credits
--- 允许 NULL：上游没给这项数据时界面显示"—"而不是 0；首字延迟只有流式请求有。credits 是上游计量的 credit 消耗
--- （Kiro 实际扣的量）。reasoning 是推理强度，resolved_model 是实际发给上游的模型。
+-- （openai_responses 等）。prompt_tokens 是全部输入（含缓存读写），cached_tokens 是其中读缓存的部分，
+-- cache_write_tokens 是其中写缓存的部分，thoughts_tokens 是输出里思考的部分；cached_tokens、cache_write_tokens、
+-- thoughts_tokens、first_token_ms 允许 NULL：上游没给这项数据时界面显示"—"而不是 0；首字延迟只有流式请求有。
+-- reasoning 是推理强度，resolved_model 是实际发给上游的模型。
 -- client_ip、user_agent（截断到 512 字符）是客户端信息；detail_json 是耗时明细、选中时账号的并发占用、每次尝试的结果、
 -- 失败原因（JSON），只在管理端的详情里用，不参与筛选。
 -- cost_nanos 是按记录时的模型价格估算的费用，单位十亿分之一美元（整数，避免小数累加误差）；NULL 表示没有算：
@@ -153,14 +157,13 @@ CREATE TABLE IF NOT EXISTS usage_records (
     cache_write_tokens INTEGER,
     thoughts_tokens    INTEGER,
     first_token_ms     INTEGER,
-    credits            REAL,
     reasoning          TEXT    NOT NULL DEFAULT '',
     resolved_model     TEXT    NOT NULL DEFAULT '',
     client_ip          TEXT    NOT NULL DEFAULT '',
     user_agent         TEXT    NOT NULL DEFAULT '',
     detail_json        TEXT    NOT NULL DEFAULT '',
     cost_nanos         INTEGER,
-    protocol           TEXT    NOT NULL DEFAULT 'anthropic'
+    protocol           TEXT    NOT NULL DEFAULT ''
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_usage_created ON usage_records(created_at);
@@ -183,8 +186,7 @@ CREATE TABLE IF NOT EXISTS usage_archive (
     total_tokens  INTEGER NOT NULL DEFAULT 0,
     cost_nanos    INTEGER NOT NULL DEFAULT 0,
     unpriced      INTEGER NOT NULL DEFAULT 0,
-    first_at      INTEGER NOT NULL DEFAULT 0,
-    credits       REAL    NOT NULL DEFAULT 0
+    first_at      INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 
 -- 失败请求的完整请求体：开了"保存失败请求的正文"（设置 → 数据，默认关）时，上游返回了错误的请求把实际发给上游的

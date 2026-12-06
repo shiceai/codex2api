@@ -36,12 +36,6 @@ type Config struct {
 	// Version 是构建时注入的版本号（见 scripts/build.sh），不来自环境变量，main 在 Load 之后填；空为开发构建。
 	Version string
 
-	// 以下覆盖 Kiro 上游的默认值，只用于测试或本机开发，留空用 internal/kiro 里的默认值（按账号区域）。
-
-	// RuntimeBase 是数据面（生成）的基址，ManagementBase 是控制面（额度、模型目录）的基址。
-	RuntimeBase    string
-	ManagementBase string
-
 	// PriceSync 定时从厂商官方价格页同步模型价格，用来估算用量的费用。
 	// 环境变量默认开启；直接构造 Config 时（测试）为关闭，不访问外网。
 	PriceSync bool
@@ -52,7 +46,7 @@ type Config struct {
 	// UpdateAPI 换查新版本用的 GitHub API 地址，只用于测试，只能是本机地址；留空用 https://api.github.com。
 	UpdateAPI string
 
-	// EmbedMock 在同进程启动模拟上游并把上游地址指向它，仅用于本机开发。
+	// EmbedMock 在同进程启动模拟上游并接上它的适配，仅用于本机开发（Codex 上游接入前也是唯一能用的上游）。
 	EmbedMock bool
 	// MockAddr 是内置模拟上游的监听地址。
 	MockAddr string
@@ -69,8 +63,6 @@ func Load() Config {
 		LogLevel:         env("CODEX2API_LOG_LEVEL", "info"),
 		TrustedProxies:   listEnv("CODEX2API_TRUSTED_PROXIES", DefaultTrustedProxies),
 		AdminAllow:       listEnv("CODEX2API_ADMIN_ALLOW", ""),
-		RuntimeBase:      env("CODEX2API_RUNTIME_BASE", ""),
-		ManagementBase:   env("CODEX2API_MANAGEMENT_BASE", ""),
 		PriceSync:        !offEnv("CODEX2API_PRICE_SYNC"),
 		Update:           !offEnv("CODEX2API_UPDATE"),
 		UpdateAPI:        env("CODEX2API_UPDATE_API", ""),

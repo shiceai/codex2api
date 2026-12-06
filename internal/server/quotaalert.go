@@ -6,16 +6,14 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"strconv"
-	"strings"
 	"time"
 
-	"github.com/shiceai/codex2api/internal/kiro"
 	"github.com/shiceai/codex2api/internal/notify"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
-// 额度告警（"设置 → 通知"的"账号额度快用完""号池额度快用完"和"额度告警线"）：单个启用账号或启用账号合计的
-// credit（订阅、有效的试用和奖励，不含超额付费）用到某一档告警线时通知一次。
+// 额度告警（"设置 → 通知"的"账号额度快用完""号池额度快用完"和"额度告警线"）：单个启用账号最紧的额度窗口，或全部
+// 启用账号的平均用量，用到某一档告警线时通知一次。
 //
 // 什么时候查：后台刷新额度后（relay 的 EventQuotaRefreshed）、管理端改了账号重新加载号池后、改了通知设置后。
 // 发过的档位存在 settings 的 quota_alert_state 键，重启、升级后不重复发；用量降回告警线以下（重置、加了账号）后
@@ -29,16 +27,30 @@ type quotaAlertState struct {
 	Pool     int           `json:"pool,omitempty"`
 }
 
-// quotaAccount 是检查额度告警用的账号信息。
+// quotaAccount 是检查额度告警用的账号信息：最紧的额度窗口（剩余最少的）。
 type quotaAccount struct {
-	ID      int64
-	Label   string // 通知里的写法（名称和打码邮箱）
-	Credits kiro.Credits
+	ID     int64
+	Label  string  // 通知里的写法（名称和打码邮箱）
+	Used   float64 // 已用比例（0～1）
+	Window string  // 窗口的显示名
+	Reset  time.Time
 }
 
-// quotaLevel 返回 used/limit 达到的最高一档告警线，一档都没到时为 0。
-func quotaLevel(levels []int, used, limit float64) int {
-	pct := used / limit * 100
+// tightestWindow 返回剩余最少的额度窗口；没有窗口时 ok 为 false。
+func tightestWindow(windows []upstream.QuotaWindow) (upstream.QuotaWindow, bool) {
+	var out upstream.QuotaWindow
+	ok := false
+	for _, w := range windows {
+		if !ok || w.Remaining < out.Remaining {
+			out, ok = w, true
+		}
+	}
+	return out, ok
+}
+
+// quotaLevel 返回已用比例 used 达到的最高一档告警线，一档都没到时为 0。
+func quotaLevel(levels []int, used float64) int {
+	pct := used * 100
 	reached := 0
 	for _, l := range levels {
 		if pct >= float64(l) {
@@ -49,25 +61,24 @@ func quotaLevel(levels []int, used, limit float64) int {
 }
 
 // planQuotaAlerts 按告警线和已通知的档位算出这次要发的通知和新的状态（不改 prev）。accounts 只含知道额度的启用账号。
+// 号池的用量是各账号最紧窗口已用比例的平均。
 func planQuotaAlerts(levels []int, accounts []quotaAccount, prev quotaAlertState, accountOn, poolOn bool) ([]notify.Message, quotaAlertState) {
 	next := quotaAlertState{Accounts: map[int64]int{}, Pool: prev.Pool}
 	var msgs []notify.Message
-	var sum kiro.Credits
+	var sum float64
 	var exhausted int
 	var earliest time.Time
 	for _, a := range accounts {
-		c := a.Credits
-		sum.Used += c.Used
-		sum.Limit += c.Limit
-		if c.Used >= c.Limit {
+		sum += a.Used
+		if a.Used >= 1 {
 			exhausted++
 		}
-		if !c.ResetAt.IsZero() && (earliest.IsZero() || c.ResetAt.Before(earliest)) {
-			earliest = c.ResetAt
+		if !a.Reset.IsZero() && (earliest.IsZero() || a.Reset.Before(earliest)) {
+			earliest = a.Reset
 		}
 		level := prev.Accounts[a.ID]
 		if accountOn {
-			reached := quotaLevel(levels, c.Used, c.Limit)
+			reached := quotaLevel(levels, a.Used)
 			if reached > level {
 				msgs = append(msgs, accountQuotaMessage(a, reached))
 			}
@@ -78,9 +89,10 @@ func planQuotaAlerts(levels []int, accounts []quotaAccount, prev quotaAlertState
 		}
 	}
 	if poolOn && len(accounts) > 0 {
-		reached := quotaLevel(levels, sum.Used, sum.Limit)
+		avg := sum / float64(len(accounts))
+		reached := quotaLevel(levels, avg)
 		if reached > prev.Pool {
-			msgs = append(msgs, poolQuotaMessage(sum, reached, len(accounts), exhausted, earliest))
+			msgs = append(msgs, poolQuotaMessage(avg, reached, len(accounts), exhausted, earliest))
 		}
 		next.Pool = reached
 	}
@@ -96,15 +108,16 @@ func accountQuotaMessage(a quotaAccount, level int) notify.Message {
 		Event: notify.EventQuotaAccount, Title: title,
 		Fields: []notify.Field{
 			{Label: "账号", Value: a.Label},
-			{Label: "已用", Value: creditsUsedText(a.Credits.Used, a.Credits.Limit)},
+			{Label: "额度窗口", Value: a.Window},
+			{Label: "已用", Value: usedText(a.Used)},
 			{Label: "告警线", Value: fmt.Sprintf("%d%%", level)},
-			{Label: "重置时间", Time: a.Credits.ResetAt},
+			{Label: "重置时间", Time: a.Reset},
 			{Label: "影响", Value: impact},
 		},
 	}
 }
 
-func poolQuotaMessage(sum kiro.Credits, level, accounts, exhausted int, earliest time.Time) notify.Message {
+func poolQuotaMessage(avg float64, level, accounts, exhausted int, earliest time.Time) notify.Message {
 	title, impact := "号池额度快用完", "全部用完后请求会因没有可用账号失败，直到有账号重置"
 	if level >= 100 {
 		title, impact = "号池额度已用完", "请求会因没有可用账号失败，直到有账号重置"
@@ -116,7 +129,7 @@ func poolQuotaMessage(sum kiro.Credits, level, accounts, exhausted int, earliest
 	return notify.Message{
 		Event: notify.EventQuotaPool, Title: title,
 		Fields: []notify.Field{
-			{Label: "合计已用", Value: creditsUsedText(sum.Used, sum.Limit)},
+			{Label: "平均已用", Value: usedText(avg)},
 			{Label: "告警线", Value: fmt.Sprintf("%d%%", level)},
 			{Label: "启用账号", Value: count},
 			{Label: "最早重置", Time: earliest},
@@ -125,32 +138,9 @@ func poolQuotaMessage(sum kiro.Credits, level, accounts, exhausted int, earliest
 	}
 }
 
-// creditsUsedText 写成"1,820.5 / 2,000 credit（91%）"，百分比向下取整（没到 95% 的不写成 95%）。
-func creditsUsedText(used, limit float64) string {
-	return fmt.Sprintf("%s / %s credit（%d%%）", creditText(used), creditText(limit), int(math.Floor(used/limit*100)))
-}
-
-// creditText 保留至多两位小数，整数部分加千分位。
-func creditText(v float64) string {
-	s := strconv.FormatFloat(math.Round(v*100)/100, 'f', -1, 64)
-	intPart, frac, _ := strings.Cut(s, ".")
-	neg := strings.HasPrefix(intPart, "-")
-	intPart = strings.TrimPrefix(intPart, "-")
-	var b strings.Builder
-	for i, r := range intPart {
-		if i > 0 && (len(intPart)-i)%3 == 0 {
-			b.WriteByte(',')
-		}
-		b.WriteRune(r)
-	}
-	out := b.String()
-	if neg {
-		out = "-" + out
-	}
-	if frac != "" {
-		out += "." + frac
-	}
-	return out
+// usedText 把已用比例写成百分比，向下取整（没到 95% 的不写成 95%）。
+func usedText(used float64) string {
+	return fmt.Sprintf("%d%%", int(math.Floor(used*100+1e-9)))
 }
 
 // checkQuotaAlerts 按号池里启用账号当前的额度检查额度告警，要发的交给通知队列，状态有变就落库。
@@ -169,15 +159,15 @@ func (s *Service) checkQuotaAlerts(ctx context.Context) {
 	}
 	var accounts []quotaAccount
 	for _, a := range s.relay.Accounts() {
-		c, ok := a.Credits()
-		if !ok || c.Limit <= 0 {
+		w, ok := tightestWindow(a.Quota())
+		if !ok {
 			continue
 		}
 		label := notify.AccountLabel(a.Name, a.Email)
-		if a.Name == "" && a.Email == "" {
-			label = kiro.MaskKey(a.APIKey)
+		if label == "" {
+			label = a.Label()
 		}
-		accounts = append(accounts, quotaAccount{ID: a.ID, Label: label, Credits: c})
+		accounts = append(accounts, quotaAccount{ID: a.ID, Label: label, Used: 1 - w.Remaining, Window: w.Name, Reset: w.Reset})
 	}
 	msgs, next := planQuotaAlerts(settings.QuotaLevels, accounts, prev,
 		settings.Enabled(notify.EventQuotaAccount), settings.Enabled(notify.EventQuotaPool))

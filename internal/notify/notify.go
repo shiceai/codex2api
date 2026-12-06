@@ -21,14 +21,14 @@ import (
 // 事件类型，也是设置里各事件开关的键。
 const (
 	EventAccountBanned = "account_banned" // 账号被上游停用
-	EventTokenInvalid  = "token_invalid"  // API Key 失效
+	EventTokenInvalid  = "token_invalid"  // 账号的凭据失效
 	EventNoAccount     = "no_account"     // 某模型没有可用账号
 	EventPoolPause     = "pool_pause"     // 号池暂停开始、结束
 	EventProxyFailed   = "proxy_failed"   // 代理后台测试失败
 	EventNewVersion    = "new_version"    // 有新版本
 	EventDiskLow       = "disk_low"       // 数据目录所在磁盘的剩余空间不足
-	EventQuotaAccount  = "quota_account"  // 单个账号的 credit 用到额度告警线
-	EventQuotaPool     = "quota_pool"     // 启用账号合计的 credit 用到额度告警线
+	EventQuotaAccount  = "quota_account"  // 单个账号最紧的额度窗口用到额度告警线
+	EventQuotaPool     = "quota_pool"     // 启用账号的平均用量用到额度告警线
 	eventTest          = "test"           // 管理端的发送测试，不受开关限制
 )
 
@@ -54,7 +54,7 @@ var defaultQuotaLevels = []int{80, 95}
 // Settings 是通知设置：哪些事件要通知、实例名称、显示时间用的时区、额度告警线。
 type Settings struct {
 	Events map[string]bool `json:"events"`
-	// QuotaLevels 是额度告警线：credit 用掉的百分比（1～100，从小到大），账号或号池用到哪一档就通知一次。
+	// QuotaLevels 是额度告警线：额度用掉的百分比（1～100，从小到大），账号或号池用到哪一档就通知一次。
 	// 老设置里没有这个字段时用默认值。
 	QuotaLevels []int `json:"quota_levels"`
 	// Instance 是实例名称，写进每条通知，区分多套部署；空时不写。

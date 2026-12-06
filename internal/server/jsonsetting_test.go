@@ -63,14 +63,14 @@ func TestJSONSettingEndpoints(t *testing.T) {
 	}
 	const ml = "/api/admin/settings/model-list"
 	decode(t, doReq(t, srv, http.MethodGet, ml, nil, ""), &got)
-	if got.Settings != modelListSetting.defaults() || got.Settings.Hidden != "auto" || !svc.hidden.hides("auto") {
-		t.Fatalf("默认应隐藏 auto：%+v", got.Settings)
+	if got.Settings != modelListSetting.defaults() || got.Settings.Hidden != "" || svc.hidden.hides("mock-mini") {
+		t.Fatalf("默认不隐藏：%+v", got.Settings)
 	}
 	if r := doReq(t, srv, http.MethodPut, ml, nil, `{"hidden":"two words"}`); r.StatusCode != http.StatusBadRequest {
 		t.Fatalf("不合法的规则应返回 400，实际 %d", r.StatusCode)
 	}
-	decode(t, doReq(t, srv, http.MethodPut, ml, nil, `{"hidden":"claude-haiku-*"}`), &got)
-	if got.Settings.Hidden != "claude-haiku-*" || !svc.hidden.hides("claude-haiku-4.5") {
+	decode(t, doReq(t, srv, http.MethodPut, ml, nil, `{"hidden":"mock-mini*"}`), &got)
+	if got.Settings.Hidden != "mock-mini*" || !svc.hidden.hides("mock-mini") {
 		t.Fatalf("保存后应读回并生效：%+v", got.Settings)
 	}
 

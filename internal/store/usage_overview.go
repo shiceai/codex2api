@@ -18,19 +18,17 @@ type UsageSummary struct {
 	CostNanos    int64 `json:"cost_nanos"`
 	// Unpriced 是有 Token 却没算出费用的请求数（模型没有价格），费用合计因此偏低。
 	Unpriced int64 `json:"unpriced"`
-	// Credits 是上游计量的 credit 消耗合计。
-	Credits float64 `json:"credits"`
 }
 
 // summaryColumns 是 UsageSummary 各字段的聚合表达式，按字段顺序；用量清理归档时用同一组表达式（见 PurgeUsageBatch）。
 const summaryColumns = `COUNT(*), COALESCE(SUM(status_code BETWEEN 200 AND 299), 0),
 	COALESCE(SUM(prompt_tokens), 0), COALESCE(SUM(output_tokens), 0), COALESCE(SUM(cached_tokens), 0),
 	COALESCE(SUM(total_tokens), 0), COALESCE(SUM(cost_nanos), 0),
-	COALESCE(SUM(cost_nanos IS NULL AND total_tokens > 0), 0), COALESCE(SUM(credits), 0)`
+	COALESCE(SUM(cost_nanos IS NULL AND total_tokens > 0), 0)`
 
 func (u *UsageSummary) scanArgs() []any {
 	return []any{&u.Requests, &u.Successes, &u.PromptTokens, &u.OutputTokens, &u.CachedTokens, &u.TotalTokens,
-		&u.CostNanos, &u.Unpriced, &u.Credits}
+		&u.CostNanos, &u.Unpriced}
 }
 
 func (u *UsageSummary) add(o UsageSummary) {
@@ -42,7 +40,6 @@ func (u *UsageSummary) add(o UsageSummary) {
 	u.TotalTokens += o.TotalTokens
 	u.CostNanos += o.CostNanos
 	u.Unpriced += o.Unpriced
-	u.Credits += o.Credits
 }
 
 // UsageSummaryBetween 返回 [from, to)（Unix 毫秒）内的用量合计；to 为 0 时不设上限。
@@ -78,7 +75,7 @@ func (s *Store) UsageTotals(ctx context.Context) (UsageTotals, error) {
 	var archived UsageSummary
 	var first int64
 	err := s.reader.QueryRowContext(ctx, `
-		SELECT requests, successes, prompt_tokens, output_tokens, cached_tokens, total_tokens, cost_nanos, unpriced, credits, first_at
+		SELECT requests, successes, prompt_tokens, output_tokens, cached_tokens, total_tokens, cost_nanos, unpriced, first_at
 		FROM usage_archive WHERE id = 1`).Scan(append(archived.scanArgs(), &first)...)
 	switch {
 	case err == sql.ErrNoRows:
@@ -160,16 +157,14 @@ type AccountUsageStat struct {
 	Requests    int64 `json:"requests"`
 	Errors      int64 `json:"errors"` // 非 2xx 的请求数
 	TotalTokens int64 `json:"total_tokens"`
-	// Credits 是上游计量的 credit 消耗合计。
-	Credits float64 `json:"credits"`
-	LastAt  int64   `json:"last_at"` // 最近一次请求的时间，Unix 毫秒
+	LastAt      int64 `json:"last_at"` // 最近一次请求的时间，Unix 毫秒
 }
 
 // UsageByAccount 返回 since 以来各账号的用量（没选到账号就失败的请求不算），按请求数降序。
 func (s *Store) UsageByAccount(ctx context.Context, since int64) ([]*AccountUsageStat, error) {
 	rows, err := s.reader.QueryContext(ctx, `
 		SELECT account_id, COUNT(*), COALESCE(SUM(status_code NOT BETWEEN 200 AND 299), 0),
-		       COALESCE(SUM(total_tokens), 0), COALESCE(SUM(credits), 0), MAX(created_at)
+		       COALESCE(SUM(total_tokens), 0), MAX(created_at)
 		FROM usage_records WHERE created_at >= ? AND account_id > 0
 		GROUP BY account_id ORDER BY COUNT(*) DESC, account_id`, since)
 	if err != nil {
@@ -179,7 +174,7 @@ func (s *Store) UsageByAccount(ctx context.Context, since int64) ([]*AccountUsag
 	var out []*AccountUsageStat
 	for rows.Next() {
 		var a AccountUsageStat
-		if err := rows.Scan(&a.AccountID, &a.Requests, &a.Errors, &a.TotalTokens, &a.Credits, &a.LastAt); err != nil {
+		if err := rows.Scan(&a.AccountID, &a.Requests, &a.Errors, &a.TotalTokens, &a.LastAt); err != nil {
 			return nil, err
 		}
 		out = append(out, &a)

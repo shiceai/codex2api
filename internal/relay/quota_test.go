@@ -9,21 +9,23 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/codex2api/internal/kiro"
 	"github.com/shiceai/codex2api/internal/mockupstream"
 	"github.com/shiceai/codex2api/internal/ops"
 	"github.com/shiceai/codex2api/internal/store"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
 func TestRefreshQuotas(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t, "a")
 	e.up.SetCatalog("a", "m1", "m2", "m3")
-	e.up.SetUsage("a", mockupstream.Usage{Title: "KIRO PRO+", Used: 40, Limit: 100})
+	reset := time.Now().Add(3 * time.Hour).Truncate(time.Millisecond)
+	e.up.SetQuota("a", mockupstream.Window{Name: "5 小时", Remaining: 0.6, Reset: reset, Period: 5 * time.Hour})
+	e.up.SetPlan("a", mockupstream.Plan{Name: "Mock Max", Tier: upstream.TierUltra})
 	id := e.ids["a"]
 
 	// 撞了额度耗尽的冷却，随后查到的额度还有剩余，冷却提前解除。
-	e.relay.pool.Cooldown(ctx, id, time.Now().Add(2*time.Hour), string(kiro.KindQuotaExhausted), "m1")
+	e.relay.pool.Cooldown(ctx, id, time.Now().Add(2*time.Hour), string(upstream.KindQuotaExhausted), "m1")
 	time.Sleep(5 * time.Millisecond)
 
 	task := ops.NewTasks().Add("quota_refresh")
@@ -40,23 +42,23 @@ func TestRefreshQuotas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if models := kiro.UnmarshalModels(a.ModelsJSON); len(models) != 3 {
+	if models := upstream.UnmarshalModels(a.ModelsJSON); len(models) != 3 || models[0].ID != "m1" {
 		t.Fatalf("models not refreshed: %+v", models)
 	}
-	u := kiro.ParseUsageLimits(a.SubscriptionJSON)
-	if cr, ok := u.Credits(time.Now()); !ok || cr.Used != 40 || cr.Limit != 100 || u.Subscription() != "KIRO PRO+" {
-		t.Fatalf("usage not saved: %+v", a.SubscriptionJSON)
+	q0 := upstream.UnmarshalQuota(a.QuotaJSON)
+	if len(q0) != 1 || q0[0].Remaining != 0.6 || !q0[0].Reset.Equal(reset) || a.Plan != "Mock Max" || a.Tier != upstream.TierUltra {
+		t.Fatalf("quota not saved: %s %q %q", a.QuotaJSON, a.Plan, a.Tier)
 	}
-	if a.ModelsRefreshedAt == 0 || a.SubscriptionCheckedAt == 0 {
-		t.Fatalf("refresh times not set: %d %d", a.ModelsRefreshedAt, a.SubscriptionCheckedAt)
+	if a.ModelsRefreshedAt == 0 || a.QuotaRefreshedAt == 0 {
+		t.Fatalf("refresh times not set: %d %d", a.ModelsRefreshedAt, a.QuotaRefreshedAt)
 	}
 	if cds := e.relay.Cooldowns()[id]; len(cds) != 0 {
 		t.Fatalf("quota cooldown not cleared: %+v", cds)
 	}
 	// 号池已重新加载，选号能看到新额度和档次。
 	acc := e.relay.pool.Accounts()[0]
-	if left, ok := acc.QuotaLeft(); !ok || left != 0.6 || acc.Tier() != "ultra" {
-		t.Fatalf("pool not reloaded: %v %v %q", left, ok, acc.Tier())
+	if left, ok := acc.QuotaLeft("m1"); !ok || left != 0.6 || acc.Tier != upstream.TierUltra || e.relay.pool.Limit(acc) != 10 {
+		t.Fatalf("pool not reloaded: %v %v %q", left, ok, acc.Tier)
 	}
 
 	// 没到间隔不再请求上游。
@@ -79,7 +81,7 @@ func TestRefreshQuotas(t *testing.T) {
 func TestRefreshQuotasFailureWaitsInterval(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t, "a")
-	e.up.FailControl("a", mockupstream.InvalidKey)
+	e.up.FailControl("a", mockupstream.InvalidToken)
 	task := ops.NewTasks().Add("quota_refresh")
 	q := newQuotaRefresher()
 	q.task = task
@@ -131,8 +133,8 @@ func TestControlPlaneUsesAccountProxy(t *testing.T) {
 	if err := e.store.SetAccountsProxy(ctx, map[int64]int64{e.ids["a"]: p.ID}); err != nil {
 		t.Fatal(err)
 	}
-	e.setCatalog("a", sonnet)
-	e.up.SetCatalog("a", sonnet, "m1")
+	e.setCatalog("a", standard)
+	e.up.SetCatalog("a", standard, "m1")
 
 	// 没有账号的目录里有请求的模型：先刷新目录。
 	if _, ok := e.relay.LookupModel(ctx, nil, "m1"); !ok {
@@ -142,7 +144,7 @@ func TestControlPlaneUsesAccountProxy(t *testing.T) {
 	if len(accounts) != 1 || accounts[0].ProxyURL == "" {
 		t.Fatalf("账号应绑着代理：%+v", accounts)
 	}
-	_, _ = e.relay.refreshAccountQuota(ctx, accounts[0], true, true)
+	_, _ = e.relay.refreshAccountQuota(ctx, accounts[0], upstream.PartModels|upstream.PartQuota)
 	if _, _, _, err := e.generate("m1", false); err != nil {
 		t.Fatal(err)
 	}
@@ -150,10 +152,10 @@ func TestControlPlaneUsesAccountProxy(t *testing.T) {
 	_, control := e.up.Calls("a")
 	mu.Lock()
 	defer mu.Unlock()
-	if viaProxy["/ListAvailableModels"]+viaProxy["/getUsageLimits"] != control || viaProxy["/getUsageLimits"] != 1 {
+	if viaProxy["/v1/models"]+viaProxy["/v1/quota"] != control || viaProxy["/v1/quota"] != 1 {
 		t.Fatalf("控制面请求应全部经代理：共 %d 次，经代理 %v", control, viaProxy)
 	}
-	if viaProxy["/"] != 1 {
+	if viaProxy["/v1/responses"] != 1 {
 		t.Fatalf("生成请求应经代理：%v", viaProxy)
 	}
 }
@@ -163,8 +165,8 @@ func TestRefreshCatalogsInParallel(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t, "a", "b", "c", "d")
 	for _, k := range []string{"a", "b", "c", "d"} {
-		e.setCatalog(k, sonnet)
-		e.up.SetCatalog(k, sonnet, "m1")
+		e.setCatalog(k, standard)
+		e.up.SetCatalog(k, standard, "m1")
 	}
 	e.up.ControlDelay = 300 * time.Millisecond
 	start := time.Now()

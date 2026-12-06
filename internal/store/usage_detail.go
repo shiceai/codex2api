@@ -25,8 +25,8 @@ type UsageDetail struct {
 	// RequestBody 是这次失败请求的完整请求体有没有存下（开了"保存失败请求的正文"时）：saved 已交给后台保存，
 	// skipped 因限速或排队满没存；没开时为空。正文在 request_bodies 表里，按请求 ID 取。
 	RequestBody string `json:"request_body,omitempty"`
-	// StopReason 是回给客户端的结束原因（Messages 的 stop_reason），只在上游完整返回时记；UpstreamStopReason 是 Kiro
-	// 给的原始值，没给时为空。看回复有没有被截断（max_tokens）、拒答（refusal）、上下文已满（model_context_window_exceeded）。
+	// StopReason 是响应的结束状态（Responses 的 status：completed、incomplete），只在上游完整返回时记；
+	// UpstreamStopReason 是没完成的原因（incomplete_details.reason，如 max_output_tokens、content_filter），没有时为空。
 	StopReason         string `json:"stop_reason,omitempty"`
 	UpstreamStopReason string `json:"upstream_stop_reason,omitempty"`
 }
@@ -37,23 +37,23 @@ const (
 	RequestBodySkipped = "skipped"
 )
 
-// UsageRequestSummary 是客户端 Messages 请求的结构摘要：只有计数和大小，不含文字内容。
+// UsageRequestSummary 是 Responses 请求（中间格式）的结构摘要：只有计数和大小，不含文字内容。
 type UsageRequestSummary struct {
 	Bytes int `json:"bytes"` // 发给上游的请求体字节数
-	// Turns 是 messages 的条数，Roles 是按角色（user、assistant）的条数。
+	// Turns 是 input 的条数（消息、工具调用和结果等），Roles 是消息按角色（user、assistant 等）的条数。
 	Turns int            `json:"turns"`
 	Roles map[string]int `json:"roles,omitempty"`
-	// TextChars 是 messages 里文字和思考的总字符数，SystemChars 是 system 的。
+	// TextChars 是 input 里文字、工具参数和结果、思考摘要的总字符数，SystemChars 是 instructions 的。
 	TextChars   int `json:"text_chars"`
 	SystemChars int `json:"system_chars"`
-	// Media 是图片和文档，按媒体类型汇总；FunctionCalls、FunctionResponses 是 tool_use、tool_result 的个数。
+	// Media 是图片和文件，按媒体类型汇总；FunctionCalls、FunctionResponses 是工具调用和工具结果的个数。
 	Media             []UsageMedia `json:"media,omitempty"`
 	FunctionCalls     int          `json:"function_calls,omitempty"`
 	FunctionResponses int          `json:"function_responses,omitempty"`
-	// Tools 是自定义工具的个数，OtherTools 是服务端工具（如 web_search_20250305）的类型。
+	// Tools 是自定义工具（function、custom）的个数，OtherTools 是内置工具（如 web_search）的类型。
 	Tools      int      `json:"tools,omitempty"`
 	OtherTools []string `json:"other_tools,omitempty"`
-	// Generation 是生成参数的关键字段（max_tokens、thinking、effort）。
+	// Generation 是生成参数的关键字段（max_output_tokens、effort、summary）。
 	Generation map[string]any `json:"generation,omitempty"`
 }
 
@@ -76,13 +76,12 @@ type UsageAffinity struct {
 	Source        string `json:"source,omitempty"`
 }
 
-// 会话粘性认对话的依据（UsageAffinity.Source）：客户端给的会话标识，没有时按首条用户消息。
+// 会话粘性认对话的依据（UsageAffinity.Source）：客户端给的会话标识，没有时不粘。
 const (
 	SessionClaudeCode      = "claude_code"       // 请求头 X-Claude-Code-Session-Id
 	SessionClaudeCodeAgent = "claude_code_agent" // 同上，另有 X-Claude-Code-Agent-Id（子代理）
 	SessionHeader          = "header"            // 请求头 X-Session-Id
 	SessionPromptCacheKey  = "prompt_cache_key"  // OpenAI 请求体的 prompt_cache_key
-	SessionFirstMessage    = "first_message"     // 首条用户消息
 )
 
 // UsageCost 是一条用量的费用和算法。单价是美元每百万 token，按百万分之一美元存整数。
@@ -116,8 +115,8 @@ type UsageTimings struct {
 	// UpstreamMs 是上游在响应头 Server-Timing 里自报的处理时长（时长，不是时间点）：非流式约等于整个生成，
 	// 流式接近首字。
 	UpstreamMs *int64 `json:"upstream_ms,omitempty"`
-	// MaxGapMs 是流式两次从上游读到数据之间的最长间隔（时长）：Kiro 把工具调用里很长的参数值生成完才一起发，写大文件时
-	// 上游几分钟没有数据，用来定空闲超时（设置 → 账号调度 → 空闲超时）。
+	// MaxGapMs 是流式两次从上游读到数据之间的最长间隔（时长）：上游可能把很长的工具调用参数生成完才一起发，写大文件时
+	// 几分钟没有数据，用来定空闲超时（设置 → 账号调度 → 空闲超时）。
 	MaxGapMs *int64 `json:"max_gap_ms,omitempty"`
 }
 

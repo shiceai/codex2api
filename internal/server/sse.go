@@ -8,16 +8,13 @@ import (
 	"time"
 )
 
-// pingInterval 是流式响应里客户端多久没收到数据就补一个 ping 事件（官方的流式响应里也有）。客户端可能几分钟收不到数据：
-// Kiro 把工具调用里很长的参数值生成完才一起发；不返回思考文字时（如 Opus 5.5 的默认）思考期间网关没有东西可写。
-// 不补的话客户端或中间的反代（如 nginx 默认 60 秒）可能按空闲先断开。
+// pingInterval 是流式响应里客户端多久没收到数据就补一个 ping。客户端可能几分钟收不到数据：上游把很长的工具调用参数
+// 生成完才一起发，或者不返回思考文字时思考期间网关没有东西可写。不补的话客户端或中间的反代（如 nginx 默认 60 秒）
+// 可能按空闲先断开。
 var pingInterval = 15 * time.Second
 
 // errClientGone 是写客户端已经失败（客户端断开）后再写时返回的错误。
 var errClientGone = errors.New("client connection closed")
-
-// anthropicPing 是 Messages 流式响应里的 ping 事件。
-var anthropicPing = []byte("event: ping\ndata: {\"type\": \"ping\"}\n\n")
 
 // commentPing 是 OpenAI 格式的流式响应里补的 ping：SSE 注释行，客户端按规范忽略（OpenAI 格式里没有 ping 事件）。
 var commentPing = []byte(": ping\n\n")

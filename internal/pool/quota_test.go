@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
 func TestLowQuotaAvoidance(t *testing.T) {
@@ -14,8 +14,8 @@ func TestLowQuotaAvoidance(t *testing.T) {
 	b := f.addAccount("b@example.com", "enabled", "claude-sonnet-4.5")
 	c := f.addAccount("c@example.com", "enabled", "claude-sonnet-4.5") // 没有额度信息，视为正常
 	reset := time.Now().Add(240 * time.Hour)
-	f.setUsage(a, "KIRO PRO", 95, 100, reset)
-	f.setUsage(b, "KIRO PRO", 40, 100, reset)
+	f.setQuota(a, upstream.TierPro, 0.05, reset)
+	f.setQuota(b, upstream.TierPro, 0.6, reset)
 
 	// 未设置阈值时不避让。
 	if got := f.selectIDs("claude-sonnet-4.5", 6); got[a] != 2 || got[b] != 2 || got[c] != 2 {
@@ -39,8 +39,8 @@ func TestLowQuotaAllLow(t *testing.T) {
 	f := newFixture(t)
 	a := f.addAccount("a@example.com", "enabled", "m")
 	b := f.addAccount("b@example.com", "enabled", "m")
-	f.setUsage(a, "KIRO PRO", 98, 100, time.Now().Add(time.Hour))
-	f.setUsage(b, "KIRO PRO", 100, 100, time.Now().Add(time.Hour))
+	f.setQuota(a, upstream.TierPro, 0.02, time.Now().Add(time.Hour))
+	f.setQuota(b, upstream.TierPro, 0, time.Now().Add(time.Hour))
 	f.pool.SetLowQuota(0.1)
 	if got := f.selectIDs("m", 4); got[a] != 2 || got[b] != 2 {
 		t.Fatalf("all low: want no avoidance, got %v", got)
@@ -54,11 +54,11 @@ func TestReconcileCooldowns(t *testing.T) {
 	a := f.addAccount("a@example.com", "enabled", "m1", "m2")
 	b := f.addAccount("b@example.com", "enabled", "m1")
 	reset := time.Now().Add(240 * time.Hour)
-	f.setUsage(a, "KIRO PRO", 10, 100, reset)
-	f.setUsage(b, "KIRO PRO", 100, 100, reset)
+	f.setQuota(a, upstream.TierPro, 0.9, reset)
+	f.setQuota(b, upstream.TierPro, 0, reset)
 	time.Sleep(5 * time.Millisecond)
 
-	quota := string(kiro.KindQuotaExhausted)
+	quota := string(upstream.KindQuotaExhausted)
 	f.pool.Cooldown(ctx, a, time.Now().Add(3*time.Hour), quota, "m1")        // 额度已恢复：解除
 	f.pool.Cooldown(ctx, a, time.Now().Add(3*time.Hour), "rate_limit", "m2") // 不是额度耗尽：保留
 	f.pool.Cooldown(ctx, b, time.Now().Add(3*time.Hour), quota, "m1")        // 额度仍是 0：保留
@@ -69,8 +69,8 @@ func TestReconcileCooldowns(t *testing.T) {
 	}
 
 	time.Sleep(5 * time.Millisecond)
-	f.setUsage(a, "KIRO PRO", 10, 100, reset)
-	f.setUsage(b, "KIRO PRO", 100, 100, reset)
+	f.setQuota(a, upstream.TierPro, 0.9, reset)
+	f.setQuota(b, upstream.TierPro, 0, reset)
 	if n := f.pool.ReconcileCooldowns(ctx); n != 1 {
 		t.Fatalf("cleared %d cooldowns, want 1", n)
 	}
@@ -86,5 +86,49 @@ func TestReconcileCooldowns(t *testing.T) {
 	}
 	if len(rows) != 2 {
 		t.Fatalf("store has %d cooldowns, want 2", len(rows))
+	}
+}
+
+// 额度窗口可以只适用于部分模型：避让只看请求的模型适用的窗口；额度用完时一起冷却的是共用窗口的模型，
+// 有不限模型的窗口时是目录里的全部模型。
+func TestModelScopedQuota(t *testing.T) {
+	f := newFixture(t)
+	a := f.addAccount("a@example.com", "enabled", "m-big", "m-small", "m-other")
+	b := f.addAccount("b@example.com", "enabled", "m-big", "m-small", "m-other")
+	reset := time.Now().Add(time.Hour)
+	f.setWindows(a, upstream.TierPro,
+		upstream.QuotaWindow{Name: "big", Models: []string{"m-big", "m-small"}, Remaining: 0.02, Reset: reset},
+		upstream.QuotaWindow{Name: "other", Models: []string{"m-other"}, Remaining: 0.8, Reset: reset})
+	f.pool.SetLowQuota(0.1)
+	if got := f.selectIDs("m-big", 4); got[a] != 0 || got[b] != 4 {
+		t.Fatalf("m-big: want a avoided, got %v", got)
+	}
+	if got := f.selectIDs("m-other", 4); got[a] != 2 || got[b] != 2 {
+		t.Fatalf("m-other: want no avoidance, got %v", got)
+	}
+
+	var acc *Account
+	for _, x := range f.pool.Accounts() {
+		if x.ID == a {
+			acc = x
+		}
+	}
+	if got := acc.QuotaPeers("m-small"); len(got) != 2 || got[0] != "m-small" || got[1] != "m-big" {
+		t.Fatalf("peers of m-small: %v", got)
+	}
+	if left, ok := acc.QuotaLeft(""); !ok || left != 0.02 {
+		t.Fatalf("tightest window: %v %v", left, ok)
+	}
+
+	f.setWindows(a, upstream.TierPro,
+		upstream.QuotaWindow{Name: "week", Remaining: 0.5, Reset: reset},
+		upstream.QuotaWindow{Name: "big", Models: []string{"m-big"}, Remaining: 0.5, Reset: reset})
+	for _, x := range f.pool.Accounts() {
+		if x.ID == a {
+			acc = x
+		}
+	}
+	if got := acc.QuotaPeers("m-big"); len(got) != 3 || got[0] != "m-big" {
+		t.Fatalf("peers with a whole-account window: %v", got)
 	}
 }

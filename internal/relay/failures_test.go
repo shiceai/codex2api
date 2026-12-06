@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/codex2api/internal/kiro"
 	"github.com/shiceai/codex2api/internal/logx"
 	"github.com/shiceai/codex2api/internal/mockupstream"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
 // 没拿到上游响应的失败也记一条用量：状态码是返回给客户端的，账号是最后尝试的那个，详情里有原因。
@@ -20,7 +20,7 @@ func TestNoResponseFailuresRecorded(t *testing.T) {
 	e.up.SetCatalog("a", "m1")
 	gen := func(ctx context.Context, id, model string) {
 		t.Helper()
-		req := Request{Messages: messages(model), APIKeyID: 7, ClientIP: "10.0.0.1", UserAgent: "cli"}
+		req := Request{Body: reqBody(model), Model: model, APIKeyID: 7, ClientIP: "10.0.0.1", UserAgent: "cli"}
 		if _, err := e.relay.Generate(logx.WithRequestID(ctx, id), req); err == nil {
 			t.Fatalf("%s: want error", id)
 		}
@@ -69,7 +69,7 @@ func TestClientCancelMidCallStopsRetry(t *testing.T) {
 	e.up.Script("a", mockupstream.StallStream) // 发一帧后挂住，非流式读响应体会一直等到请求取消
 	ctx, cancel := context.WithCancel(logx.WithRequestID(context.Background(), "r-cancel-mid"))
 	time.AfterFunc(200*time.Millisecond, cancel)
-	_, err := e.relay.Generate(ctx, Request{Messages: messages(sonnet)})
+	_, err := e.relay.Generate(ctx, Request{Body: reqBody(standard), Model: standard})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("应返回取消错误，实际 %v", err)
 	}
@@ -93,9 +93,9 @@ func TestClientCancelMidCallStopsRetry(t *testing.T) {
 // 每个失败分类都有来源（新加分类时要在 failureSources 里归类），上游错误和本地错误不重叠。
 func TestFailureSources(t *testing.T) {
 	kinds := []string{
-		string(kiro.KindUnauthorized), string(kiro.KindTOSViolation), string(kiro.KindVersionUnsupported),
-		string(kiro.KindForbidden), string(kiro.KindQuotaExhausted),
-		string(kiro.KindRateLimit), string(kiro.KindModelCapacity), string(kiro.KindServerError), string(kiro.KindClientError),
+		string(upstream.KindUnauthorized), string(upstream.KindTOSViolation),
+		string(upstream.KindForbidden), string(upstream.KindQuotaExhausted),
+		string(upstream.KindRateLimit), string(upstream.KindModelCapacity), string(upstream.KindServerError), string(upstream.KindClientError),
 		KindNoAccount, KindModelNotFound, KindCanceled, KindTransport, KindProxy, KindKeyQuota, KindModelNotAllowed,
 		KindInvalidRequest, KindRequestTooLarge, KindPoolPaused, KindStreamIdle,
 	}

@@ -12,8 +12,8 @@
 Codex2API 把多个 Codex 账号（ChatGPT 账号的 Codex 额度）组成号池，对外提供 OpenAI Responses、Chat Completions 和
 Anthropic Messages 接口，自带管理端。上游是官方 Codex CLI 使用的 ChatGPT 后端接口。
 
-**现状**：代码从 kiro2api v1.6.0 导入，上游还是 Kiro。改造顺序：先把上游相关的部分收到接口后面、拿掉 Kiro（接内置模拟上游时
-测试全过、管理端能用），再接 Codex。下面目录表里 Kiro 的部分是导入时的样子，随改造更新。
+**现状**：代码从 kiro2api v1.6.0 导入，Kiro 上游已拿掉，上游相关的部分收在 `internal/upstream` 接口后面，开发和测试接内置的
+模拟上游（`internal/mockupstream`）；下一步接 Codex。目前入站只有 Responses，Chat Completions 和 Anthropic Messages 的入站转换之后补上。
 
 名称写法：界面（管理端、告警通知）和文档里指代产品时写 Codex2API；命令、路径、网址、仓库、程序、镜像、服务、文件名等标识符保持小写 codex2api。
 
@@ -55,17 +55,17 @@ Anthropic Messages 接口，自带管理端。上游是官方 Codex CLI 使用�
 | `internal/logx` | slog 初始化，按 ctx 自动附加请求 ID |
 | `internal/store` | SQLite 打开、迁移执行、DAO；数据库访问只在这里 |
 | `internal/outbound` | 对上游的出网：代理地址校验、按出口（直连或代理）复用连接的控制面和数据面客户端、代理故障和"请求没发出"的错误类型（没发出的可以安全换号重发） |
-| `internal/kiro` | Kiro 上游：API Key 凭据和机器标识、数据面（CLI 端点）和控制面（getUsageLimits、ListAvailableModels，按区域选端点）的请求头；Messages 请求结构和转换（系统提示、消息合并、工具、图片、思考强度、会话 ID）、事件流解码并转回 Messages（流式 SSE、非流式 JSON）、用量（按上下文占用折算）、上游错误分类、本地 token 估算 |
-| `internal/relay` | 与入站协议无关的执行层：选号、会话粘性、上游错误处理决定（冷却、换号、停用）、调度设置、类型化错误、用量记录、后台额度和模型目录刷新、账号检测、告警事件（账号被停用、Key 失效、没号可用）、封禁后全池暂停 |
+| `internal/upstream` | 通用层看到的上游：适配实现的接口（凭据导入、取令牌、刷新模型目录和额度、发请求、失败分类，可选的测延迟地址）、额度窗口、模型目录、通用失败分类和适配的处理建议（Advice）、Responses 事件流读取（错误事件、用量、首字时间、读取节奏）和非流式收集 |
+| `internal/relay` | 与入站协议无关的执行层：选号、会话粘性、经上游接口取令牌和发请求、上游失败的处理决定（按通用分类和适配建议冷却、换号、停用）、调度设置、类型化错误、用量记录、失败请求的结构摘要、后台额度和模型目录刷新、账号检测、告警事件（账号被停用、Key 失效、没号可用）、封禁后全池暂停 |
 | `internal/pricing` | 模型价格：同步并解析 Anthropic 官方价格页（含缓存写入价）、手动价、内存价格表、算用量费用、补算 |
 | `internal/notify` | 告警通知：通知设置（事件开关、实例名称、时区）、消息渲染（邮箱打码）、各渠道发送（通用 Webhook、钉钉加签、飞书签名、企业微信、Telegram）、后台队列（限频、重试、记录结果） |
 | `internal/ops` | 运维页的数据来源：后台任务登记（各后台循环上报每次运行的结果）、进程和主机指标采样（Linux 读 `/proc` 和 cgroup，最近一小时留在内存里）、数据目录所在磁盘的容量 |
-| `internal/pool` | 内存号池：启用账号快照、选号（含会话粘性的优先账号、按剩余 credit 避让、只用绑定代理的账号）、账号×模型冷却（落库，额度恢复后提前解除）、代理故障时暂停账号、按套餐档次的每账号并发名额、新号预热 |
-| `internal/server` | HTTP：路由、中间件（客户端 IP 只认可信反代、管理端 IP 白名单、管理口令防爆破）、API Key 鉴权缓存（含到期、允许的模型、Token 上限检查）、Anthropic 入站（`/v1/messages`、`count_tokens`）、OpenAI 入站（`/v1/chat/completions`、`/v1/responses`）、模型列表（`/v1/models`，按请求头分辨格式）、按入站接口写错误、取客户端的会话标识（Claude Code 会话头、`X-Session-Id`、`prompt_cache_key`）、模型别名和模型列表隐藏、管理接口（账号导入、代理管理和测试、价格和用量口径、版本与在线升级、通知渠道和号池恢复）、把 relay 事件和代理测试、新版本检查转成告警通知、用量记录清理、运维页（体检、存储占用、后台任务、磁盘空间告警）、前端嵌入；账号变更后通知 relay 重新加载号池 |
-| `internal/anthropic` | Anthropic 格式的错误响应和模型记录（Messages 的请求结构和转换在 `internal/kiro`） |
-| `internal/openai` | OpenAI Chat Completions、Responses 和 Messages 之间的转换：请求（消息、图片、工具、思考强度、自动缓存断点）转成 Messages，Messages 响应（非流式 JSON、流式 SSE）转回 chat.completion 和 chunk、Responses 的响应对象和事件；Responses 的命名空间工具和自定义工具展开与还原、思考签名放在 encrypted_content 里往返；OpenAI 格式的错误响应和模型记录 |
+| `internal/pool` | 内存号池：启用账号快照、选号（含会话粘性的优先账号、按额度窗口剩余比例避让、只用绑定代理的账号）、账号×模型冷却（落库，额度窗口恢复后提前解除）、代理故障时暂停账号、按套餐档次的每账号并发名额、新号预热 |
+| `internal/server` | HTTP：路由、中间件（客户端 IP 只认可信反代、管理端 IP 白名单、管理口令防爆破）、API Key 鉴权缓存（含到期、允许的模型、Token 上限检查）、OpenAI Responses 入站（`/v1/responses`，取模型、流式、推理强度和会话标识，请求体原样交给执行层）、模型列表（`/v1/models`，按请求头分辨格式）、按入站接口写错误、取客户端的会话标识（Claude Code 会话头、`X-Session-Id`、`prompt_cache_key`）、模型别名和模型列表隐藏、管理接口（账号导入、代理管理和测试、价格和用量口径、版本与在线升级、通知渠道和号池恢复）、额度告警（按账号最紧的额度窗口）、把 relay 事件和代理测试、新版本检查转成告警通知、用量记录清理、运维页（体检、存储占用、后台任务、磁盘空间告警）、前端嵌入；账号变更后通知 relay 重新加载号池 |
+| `internal/anthropic` | Anthropic 格式的错误响应和模型记录（Messages 入站转换写好前，模型列表、鉴权等共用接口已按这个格式回给 Anthropic 客户端） |
+| `internal/openai` | OpenAI 格式的入站部分：错误响应、模型记录和列表、Responses 流式中途出错时补发的 response.failed 事件 |
 | `internal/upgrade` | 在线升级：查 GitHub Releases 的新版本，下载、校验、备份数据库后把新程序放进数据目录；启动时在自带的程序和数据目录里的新程序中选较新的运行，连续起不来时停用；原地重启（exec） |
-| `internal/mockupstream` | 开发与测试用的模拟 Kiro 上游：事件流、额度、模型目录，可按账号编排各种错误 |
+| `internal/mockupstream` | 开发与测试用的模拟上游：假上游服务（Responses 事件流、额度窗口、模型目录，可按令牌编排各种错误）和对接它的上游适配（`CODEX2API_EMBED_MOCK` 时内置运行）；通用层的测试只依赖它 |
 | `ddl` | SQLite 迁移脚本，规则见 `ddl/README.md` |
 | `web` | 管理端前端，构建输出到 `internal/server/webdist`；`web/src/demo` 是演示站的模拟后端 |
 | `docs` | 部署说明（`deploy.md`：安装、反代、备份升级、卸载、环境变量）、接口说明（`api.md`：接口、请求转换和限制、用量和费用、失败处理、会话粘性） |
@@ -112,7 +112,7 @@ Anthropic Messages 接口，自带管理端。上游是官方 Codex CLI 使用�
 - 页面结构：所有页面铺满内容区，响应式排版按内容区宽度（`@container/main` 的容器查询，如 `@6xl/main:`），不按视口，侧边栏收起展开都准；设置页用 `SettingCard`（卡片头是标题、最多一句话的说明和分区操作，背景原理放 `info` 插槽、标题旁 ⓘ 点开看）装 `SettingRow`（shadcn Field，名称和一行说明在左、控件在右，放不下时控件折到下一行），卡片放进 `SettingGrid`（够宽时两列瀑布流），大块内容（模板文本框、价格表）的卡片单独占满整行；设置标签页的保存用 `UnsavedBar`（有改动才出现，琥珀色浅底停靠在内容面板底部、铺满宽度，保存成功时变浅绿，带放弃和保存、Ctrl+S 保存，并登记未保存状态，切换标签、离开页面前确认），不在页面底部放保存按钮；只有一个开关的卡片切换即保存；宽屏表格每条记录一行，主列加 `w-full` 吃掉多余宽度，其他列按内容收紧，操作列表头和按钮居中，手机上用卡片列表；表格正文 13px；分页栏在表格下方（左侧只放条数，右侧每页条数、页码、翻页按钮），每页默认 10 条；可点击筛选的值用 `FilterButton`（悬停出虚线下划线，点击筛选写在悬停说明里，不在页面上写操作提示）；互斥筛选用 `SegmentedControl`；行内图标按钮用 `IconAction`（带悬停说明，按危险程度给颜色：普通操作灰色；可恢复的如停用 `tone="warning"` 悬停变橙；不可恢复的如删除 `tone="danger"` 常驻淡红）；状态类标签用 `DotBadge`（`StatusBadge`、`HttpStatus` 基于它）；弹窗用 `BaseDialog`（标题、正文、底部按钮三段，内容多时只有正文滚动，正文超出时才出分隔线），不直接拼 `Dialog`、`DialogContent`；删除等不可恢复操作用 `useConfirm` 弹确认框；操作结果（同步、启停、删除、批量操作等）用 Toast（`lib/toast.ts`、vue-sonner，桌面右下、手机顶部），标题带上操作对象，失败的说明写可读原因，成功但列表上看不出变化的才提示成功；页面数据加载失败用内容区顶部的 `LoadError`（Alert），不在内容区放红字；批量操作用首列勾选框（表头全选，部分勾选显示横杠）加 `SelectionBar`：有勾选时顶栏进入选择模式（浅灰底，页名和页面操作收起，换成取消选择、已选数量和操作按钮），手机上操作按钮只显示图标。
 ## 数据与安全
 
-- 真实凭据（refresh token、access token、导出的凭据文件，Kiro 拿掉之前还有 Kiro API Key）、`data/` 目录、密钥文件不得入库；
+- 真实凭据（refresh token、access token、导出的凭据文件）、`data/` 目录、密钥文件不得入库；
   日志不输出令牌和 Key 明文，不记 URL 查询串。
 - 日志用 `log/slog`，请求链路上用带 ctx 的方法（`slog.InfoContext` 等），请求 ID 会自动带上。
 - 上游请求形态（端点、请求头、客户端身份、请求体字段、传输方式）只照官方 Codex CLI 的实抓写，没有实抓依据的写法不引入；

@@ -14,13 +14,12 @@ import (
 	"math"
 	"slices"
 	"sort"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/shiceai/codex2api/internal/kiro"
 	"github.com/shiceai/codex2api/internal/store"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
 // ErrNoAccount 表示当前没有可用账号。没有任何可调度账号时直接返回它；支持该模型的账号暂时都不可用
@@ -47,29 +46,7 @@ func (e *UnavailableError) Error() string {
 // Is 让 errors.Is(err, ErrNoAccount) 成立。
 func (e *UnavailableError) Is(target error) bool { return target == ErrNoAccount }
 
-// 套餐档次：按订阅名归成三档，决定账号没单独设置时的默认并发上限（见 PlanTier）。
-const (
-	TierFree  = "free"
-	TierPro   = "pro"
-	TierUltra = "ultra" // Pro+、Power 等更高的档
-)
-
-// PlanTier 把 Kiro 的订阅名（如 KIRO FREE、KIRO PRO、KIRO PRO+、KIRO PRO MAX、KIRO POWER）归到档次；认不出
-// （还没查过额度等）时为空。PRO MAX 是实测见到的（每月 5000 credit，介于 PRO+ 和 POWER 之间）。
-func PlanTier(title string) string {
-	t := strings.ToUpper(title)
-	switch {
-	case t == "":
-		return ""
-	case strings.Contains(t, "FREE"):
-		return TierFree
-	case strings.Contains(t, "PRO+"), strings.Contains(t, "PRO PLUS"), strings.Contains(t, "MAX"), strings.Contains(t, "POWER"):
-		return TierUltra
-	}
-	return TierPro
-}
-
-// TierConcurrency 是按套餐档次的默认并发上限：账号没单独设置时按它的档次取（见 PlanTier），认不出档次的
+// TierConcurrency 是按套餐档次（upstream.Tier*）的默认并发上限：账号没单独设置时按它的档次取，不知道档次的
 // （还没查过额度等）按 Pro。
 type TierConcurrency struct {
 	Free  int `json:"free"`
@@ -77,12 +54,12 @@ type TierConcurrency struct {
 	Ultra int `json:"ultra"`
 }
 
-// For 返回某档次（Tier*）的默认上限，认不出的按 Pro。
+// For 返回某档次（upstream.Tier*）的默认上限，认不出的按 Pro。
 func (c TierConcurrency) For(tier string) int {
 	switch tier {
-	case TierFree:
+	case upstream.TierFree:
 		return c.Free
-	case TierUltra:
+	case upstream.TierUltra:
 		return c.Ultra
 	}
 	return c.Pro
@@ -99,51 +76,49 @@ var DefaultConcurrency = TierConcurrency{Free: 2, Pro: 5, Ultra: 10}
 // strikeReset：距离上一次瞬时限流超过这么久，连续次数从头算。
 const strikeReset = 10 * time.Minute
 
-// Account 是注册表里的账号快照：库里的账号加上解析好的模型目录和额度。
+// Account 是注册表里的账号快照：库里的账号加上解析好的模型目录和额度窗口。
 // 快照只读，账号变更时整体替换，持有旧快照的请求不受影响。
 type Account struct {
 	*store.Account
-	models map[string]kiro.ModelInfo
+	catalog []upstream.Model // 按适配给的顺序
+	models  map[string]upstream.Model
 	// known 是有模型目录；没有目录的账号视为未知，什么模型都放行。
 	known bool
-	// tier 是套餐档次（见 PlanTier），没单独设并发上限时按它取默认值；加载时算好，选号时不解析额度。
-	tier string
-	// credits 是加载时算好的 credit 额度（见 kiro.UsageLimits.Credits），hasCredits 为假表示不知道。
-	credits    kiro.Credits
-	hasCredits bool
+	// quota 是额度窗口，还没查过时为 nil。
+	quota []upstream.QuotaWindow
 }
 
-// NewAccount 用库里的账号构造号池账号（解析模型目录和额度）。号池只放启用的账号；检测停用的账号时直接用它构造。
+// NewAccount 用库里的账号构造号池账号（解析模型目录和额度窗口）。号池只放启用的账号；检测停用的账号时直接用它构造。
 func NewAccount(a *store.Account) *Account {
-	catalog := kiro.UnmarshalModels(a.ModelsJSON)
-	models := make(map[string]kiro.ModelInfo, len(catalog))
+	catalog := upstream.UnmarshalModels(a.ModelsJSON)
+	models := make(map[string]upstream.Model, len(catalog))
 	for _, m := range catalog {
 		models[m.ID] = m
 	}
-	acc := &Account{Account: a, models: models, known: len(models) > 0}
-	if u := kiro.ParseUsageLimits(a.SubscriptionJSON); u != nil {
-		acc.tier = PlanTier(u.Subscription())
-		acc.credits, acc.hasCredits = u.Credits(time.Now())
-	}
-	return acc
+	return &Account{Account: a, catalog: catalog, models: models, known: len(models) > 0,
+		quota: upstream.UnmarshalQuota(a.QuotaJSON)}
 }
 
-// Tier 返回账号的套餐档次（见 PlanTier），不知道时为空。
-func (a *Account) Tier() string { return a.tier }
+// Upstream 返回适配看到的账号（身份和凭据）。
+func (a *Account) Upstream() upstream.Account {
+	return UpstreamAccount(a.Account)
+}
+
+// UpstreamAccount 返回库里账号在适配那边的样子（身份和凭据）。
+func UpstreamAccount(a *store.Account) upstream.Account {
+	return upstream.Account{ID: a.ID, Identity: a.Identity, Credential: a.Credential}
+}
 
 // Model 返回账号目录里某模型的信息。
-func (a *Account) Model(id string) (kiro.ModelInfo, bool) {
+func (a *Account) Model(id string) (upstream.Model, bool) {
 	m, ok := a.models[id]
 	return m, ok
 }
 
-// Credential 返回调上游用的凭据（Key、设备标识、区域）。
-func (a *Account) Credential() kiro.Credential {
-	return kiro.Credential{APIKey: a.APIKey, MachineID: a.MachineID, Region: a.Region}
-}
+// Catalog 返回账号的模型目录（适配给的顺序，第一个是检测默认用的），没有目录时为空。
+func (a *Account) Catalog() []upstream.Model { return a.catalog }
 
-// resolve 在账号目录里找请求的模型（已规范化成 Kiro 的模型 ID，见 kiro.NormalizeModel）。
-// 目录为空时视为未知，原样放行，由上游兜底。
+// resolve 在账号目录里找请求的模型。目录为空时视为未知，原样放行，由上游兜底。
 func (a *Account) resolve(requested string) (string, bool) {
 	if !a.known {
 		return requested, true
@@ -152,25 +127,51 @@ func (a *Account) resolve(requested string) (string, bool) {
 	return requested, ok
 }
 
-// QuotaLeft 返回账号剩余 credit 的比例（订阅、有效的试用和奖励额度合计）；不知道额度或额度为 0 时 ok 为 false。
-func (a *Account) QuotaLeft() (float64, bool) {
-	if !a.hasCredits || a.credits.Limit <= 0 {
-		return 0, false
-	}
-	return max(a.credits.Limit-a.credits.Used, 0) / a.credits.Limit, true
+// Quota 返回账号的额度窗口，还没查过时为 nil。
+func (a *Account) Quota() []upstream.QuotaWindow { return a.quota }
+
+// QuotaLeft 返回这个模型的剩余额度比例（适用窗口里最紧的，见 upstream.QuotaFor），不知道时 ok 为 false。
+// model 为空时看全部窗口。
+func (a *Account) QuotaLeft(model string) (float64, bool) {
+	rem, _, ok := upstream.QuotaFor(a.quota, model)
+	return rem, ok
 }
 
-// Credits 返回加载时算好的 credit 额度（订阅、有效的试用和奖励合计）；不知道时 ok 为 false。
-func (a *Account) Credits() (kiro.Credits, bool) {
-	return a.credits, a.hasCredits
+// QuotaReset 返回这个模型的额度下次重置的时间（见 upstream.QuotaFor），不知道时为零值。
+func (a *Account) QuotaReset(model string) time.Time {
+	_, reset, _ := upstream.QuotaFor(a.quota, model)
+	return reset
 }
 
-// CreditsResetAt 返回 credit 额度下次重置的时间，不知道时为零值。
-func (a *Account) CreditsResetAt() time.Time {
-	if !a.hasCredits {
-		return time.Time{}
+// QuotaPeers 返回和这个模型共用额度的模型（含它自己，它在最前）：额度用完时它们一起冷却。适用的窗口里有不限模型的，
+// 或者不知道额度时，额度按整个账号算，是目录里的全部模型。
+func (a *Account) QuotaPeers(model string) []string {
+	peers := []string{model}
+	add := func(id string) {
+		if !slices.Contains(peers, id) {
+			peers = append(peers, id)
+		}
 	}
-	return a.credits.ResetAt
+	whole := true
+	for _, w := range a.quota {
+		if !w.Applies(model) {
+			continue
+		}
+		if len(w.Models) == 0 {
+			whole = true
+			break
+		}
+		whole = false
+		for _, id := range w.Models {
+			add(id)
+		}
+	}
+	if whole {
+		for _, id := range a.ModelIDs() {
+			add(id)
+		}
+	}
+	return peers
 }
 
 // ModelIDs 返回账号目录里的模型 ID，按 ID 排序。
@@ -247,7 +248,7 @@ type Pool struct {
 
 	cursor       atomic.Uint64
 	defaultLimit atomic.Pointer[TierConcurrency]
-	// lowQuota 是避让阈值（math.Float64bits 存的比例）：剩余 credit 低于它的账号先不选，0 表示不避让。
+	// lowQuota 是避让阈值（math.Float64bits 存的比例）：剩余额度低于它的账号先不选，0 表示不避让。
 	lowQuota atomic.Uint64
 	// requireProxy 为 true 时没绑定代理的账号不参与调度。
 	requireProxy atomic.Bool
@@ -344,7 +345,7 @@ func (p *Pool) SetDefaultConcurrency(c TierConcurrency) {
 	}
 }
 
-// SetLowQuota 设置避让阈值（0～1 的比例）：某账号剩余 credit 低于它时先不选；能选的都低于它时不避让。
+// SetLowQuota 设置避让阈值（0～1 的比例）：某账号这个模型的剩余额度低于它时先不选；能选的都低于它时不避让。
 func (p *Pool) SetLowQuota(threshold float64) {
 	p.lowQuota.Store(math.Float64bits(threshold))
 }
@@ -354,7 +355,7 @@ func (p *Pool) Limit(a *Account) int {
 	if a.MaxConcurrency > 0 {
 		return a.MaxConcurrency
 	}
-	return p.defaultLimit.Load().For(a.tier)
+	return p.defaultLimit.Load().For(a.Tier)
 }
 
 // Accounts 返回当前快照里的启用账号，按 ID 升序，只读。
@@ -377,7 +378,7 @@ const (
 	AffinityPaused      = "paused"      // 代理连不上，暂停调度中
 	AffinityCooldown    = "cooldown"    // 这个模型在冷却
 	AffinityBusy        = "busy"        // 并发已满（不等它，直接换号）
-	AffinityLowQuota    = "low_quota"   // 剩余 credit 低于避让阈值，而别的账号充足
+	AffinityLowQuota    = "low_quota"   // 剩余额度低于避让阈值，而别的账号充足
 )
 
 // Select 为请求的模型在 scope 里选一个可用账号，占用它的一个并发名额；不等待。
@@ -531,18 +532,18 @@ func (p *Pool) pick(scope Scope, requested string, exclude map[int64]bool, prefe
 	threshold := math.Float64frombits(p.lowQuota.Load())
 	// 严格粘性：优先账号只是并发已满就等它，额度低于避让阈值的不等（空出来也会先避开它）。
 	if waitPrefer && preferBusy != nil {
-		if rem, ok := preferBusy.account.QuotaLeft(); threshold <= 0 || !ok || rem >= threshold {
+		if rem, ok := preferBusy.account.QuotaLeft(preferBusy.model); threshold <= 0 || !ok || rem >= threshold {
 			return nil, p.freed, &UnavailableError{RetryAt: retryAt, Busy: true, preferBusy: true}
 		}
 	}
 	if len(candidates) == 0 {
 		return nil, p.freed, &UnavailableError{RetryAt: retryAt, Busy: busy}
 	}
-	// 额度避让：先排除剩余 credit 低于阈值的账号；都低时不避让。没有额度信息的视为正常。
+	// 额度避让：先排除这个模型剩余额度低于阈值的账号；都低时不避让。没有额度信息的视为正常。
 	if threshold > 0 {
 		healthy := candidates[:0:0]
 		for _, c := range candidates {
-			if rem, ok := c.account.QuotaLeft(); !ok || rem >= threshold {
+			if rem, ok := c.account.QuotaLeft(c.model); !ok || rem >= threshold {
 				healthy = append(healthy, c)
 			} else {
 				note(c.account.ID, AffinityLowQuota)
@@ -610,7 +611,7 @@ func (p *Pool) Recoverable(scope Scope, accountID int64, requested string, withi
 		return false
 	}
 	if threshold := math.Float64frombits(p.lowQuota.Load()); threshold > 0 {
-		if rem, ok := a.QuotaLeft(); ok && rem < threshold {
+		if rem, ok := a.QuotaLeft(model); ok && rem < threshold {
 			return false
 		}
 	}
@@ -642,7 +643,7 @@ func (p *Pool) InFlightAll() map[int64]int {
 }
 
 // Lookup 在 scope 里启用账号的目录里找请求的模型，返回第一个找到的模型信息。
-func (p *Pool) Lookup(scope Scope, requested string) (kiro.ModelInfo, bool) {
+func (p *Pool) Lookup(scope Scope, requested string) (upstream.Model, bool) {
 	for _, a := range p.snapshot() {
 		if !a.known || !scope.Allows(a.Account) {
 			continue
@@ -651,12 +652,12 @@ func (p *Pool) Lookup(scope Scope, requested string) (kiro.ModelInfo, bool) {
 			return m, true
 		}
 	}
-	return kiro.ModelInfo{}, false
+	return upstream.Model{}, false
 }
 
 // Models 返回 scope 里启用账号模型目录的并集，按 ID 排序。同一个模型取第一个账号的条目。
-func (p *Pool) Models(scope Scope) []kiro.ModelInfo {
-	seen := map[string]kiro.ModelInfo{}
+func (p *Pool) Models(scope Scope) []upstream.Model {
+	seen := map[string]upstream.Model{}
 	for _, a := range p.snapshot() {
 		if !scope.Allows(a.Account) {
 			continue
@@ -667,7 +668,7 @@ func (p *Pool) Models(scope Scope) []kiro.ModelInfo {
 			}
 		}
 	}
-	out := make([]kiro.ModelInfo, 0, len(seen))
+	out := make([]upstream.Model, 0, len(seen))
 	for _, m := range seen {
 		out = append(out, m)
 	}
@@ -747,7 +748,7 @@ func (p *Pool) RelaxCooldown(ctx context.Context, accountID int64, model string,
 }
 
 // ReconcileCooldowns 按当前快照里的额度，提前解除已经恢复的"额度耗尽"冷却：冷却写入后查过额度，
-// 该账号的 credit 还有剩余。内存和库都删。返回解除的条数。刷新额度后调用。
+// 该账号这个模型的额度还有剩余。内存和库都删。返回解除的条数。刷新额度后调用。
 func (p *Pool) ReconcileCooldowns(ctx context.Context) int {
 	accounts := map[int64]*Account{}
 	for _, a := range p.snapshot() {
@@ -756,17 +757,17 @@ func (p *Pool) ReconcileCooldowns(ctx context.Context) int {
 	var cleared []store.Cooldown
 	p.mu.Lock()
 	for key, cd := range p.cooldowns {
-		if cd.reason != string(kiro.KindQuotaExhausted) {
+		if cd.reason != string(upstream.KindQuotaExhausted) {
 			continue
 		}
 		a := accounts[key.accountID]
 		if a == nil {
 			continue
 		}
-		if !time.UnixMilli(a.SubscriptionCheckedAt).After(cd.set) {
+		if !time.UnixMilli(a.QuotaRefreshedAt).After(cd.set) {
 			continue // 额度是冷却之前查的，不能说明已恢复
 		}
-		if rem, ok := a.QuotaLeft(); ok && rem > 0 {
+		if rem, ok := a.QuotaLeft(key.model); ok && rem > 0 {
 			delete(p.cooldowns, key)
 			cleared = append(cleared, store.Cooldown{AccountID: key.accountID, Model: key.model})
 		}
@@ -872,13 +873,20 @@ func (p *Pool) NoteSuccess(accountID int64, firstByte time.Duration) {
 	}
 }
 
-// Label 返回账号在日志、用量详情、告警里的称呼：邮箱，没有时用名称，再没有用打码的 Key。
+// Label 返回账号在日志、用量详情、告警里的称呼：邮箱，没有时用名称，再没有用凭据的称呼（打过码），都没有时用账号 ID。
 func (a *Account) Label() string {
+	return Label(a.Account)
+}
+
+// Label 返回库里账号的称呼，见 Account.Label。
+func Label(a *store.Account) string {
 	switch {
 	case a.Email != "":
 		return a.Email
 	case a.Name != "":
 		return a.Name
+	case a.CredentialHint != "":
+		return a.CredentialHint
 	}
-	return kiro.MaskKey(a.APIKey)
+	return fmt.Sprintf("#%d", a.ID)
 }

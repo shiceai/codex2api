@@ -5,9 +5,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/shiceai/codex2api/internal/kiro"
 	"github.com/shiceai/codex2api/internal/pool"
 	"github.com/shiceai/codex2api/internal/store"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
 // trace 记录一次生成请求的过程：每次换号尝试的结果，最终写进用量记录的详情（store.UsageDetail）。
@@ -20,7 +20,7 @@ type trace struct {
 	// request、requestBody 是失败请求的结构摘要和正文保存结果（见 recordFailure），成功时为空。
 	request     *store.UsageRequestSummary
 	requestBody string
-	// stopReason、upstreamStop 是回给客户端的结束原因和 Kiro 的原始值（见 kiro.Usage），上游没完整返回时为空。
+	// stopReason、upstreamStop 是响应的结束状态和没完成的原因（见 upstream.Usage），上游没完整返回时为空。
 	stopReason, upstreamStop string
 }
 
@@ -52,10 +52,8 @@ type call struct {
 	try        int
 	started    time.Time
 	lease      *pool.Lease
-	up         *kiro.Response
+	up         *upstream.Call
 	acquireDur time.Duration
-	// payload 是这次发给上游的请求体，失败时做请求摘要、保存正文用。
-	payload []byte
 }
 
 // detail 生成详情 JSON。uerr 是最终失败原因，成功时为 nil；cost 是费用，没算时为 nil。流式要在读完后调用，时间点才完整。
@@ -81,12 +79,12 @@ func (t *trace) detail(c *call, uerr *store.UsageError, cost *store.UsageCost) j
 	}
 	if c.up != nil {
 		d.Timings.HeaderMs = offset(t.start, c.up.HeaderAt)
-		d.Timings.FirstTextMs = offset(t.start, c.up.FirstTokenAt())
-		if gap := c.up.MaxGap(); gap > 0 {
-			d.Timings.MaxGapMs = ms(gap)
-		}
-		if c.up.Header != nil {
-			d.ResponseID = c.up.Header.Get("X-Amzn-Requestid")
+		d.ResponseID = c.up.RequestID
+		if st := c.up.Stream; st != nil {
+			d.Timings.FirstTextMs = offset(t.start, st.FirstTokenAt())
+			if gap := st.MaxGap(); gap > 0 {
+				d.Timings.MaxGapMs = ms(gap)
+			}
 		}
 	}
 	raw, err := json.Marshal(d)

@@ -1,16 +1,57 @@
 package server
 
 import (
+	"errors"
+	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
+	"github.com/tidwall/gjson"
+
 	"github.com/shiceai/codex2api/internal/openai"
+	"github.com/shiceai/codex2api/internal/relay"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
-// OpenAI Responses 入站：POST /v1/responses（Codex 等）。只做无状态的部分，不存响应（见 internal/openai 的
-// ParseResponsesRequest）；错误格式同 Chat Completions。
+// OpenAI Responses 入站：POST /v1/responses（Codex 等）。Responses 是中间格式，请求体原样交给执行层，这里只取出
+// 模型、是否流式、推理强度和会话标识（prompt_cache_key）；响应（非流式的响应对象、流式的事件）原样转发。
+// 怎么改写成上游要的请求由上游适配决定。
+
+// readInboundBody 读取入站请求体，失败时已写回 413 或 400；超过上限时另记一条用量。
+func (s *Service) readInboundBody(w http.ResponseWriter, r *http.Request, start time.Time) ([]byte, bool) {
+	body, err := readRequestBody(w, r, inboundBodyLimit)
+	switch {
+	case errors.Is(err, errBodyTooLarge):
+		msg := fmt.Sprintf("request body exceeds %d MiB", inboundBodyLimit>>20)
+		s.recordTooLarge(r, body, start, msg)
+		inboundError(w, r, http.StatusRequestEntityTooLarge, msg)
+		return nil, false
+	case err != nil:
+		inboundError(w, r, http.StatusBadRequest, "read body: "+err.Error())
+		return nil, false
+	}
+	return body, true
+}
+
+// recordTooLarge 给超过上限的生成请求记一条用量，用量页能看到，不用翻日志。请求体没读完，模型和是否流式从读到的部分里
+// 尽量取（这两个字段排在大段内容后面时取不到）。大小取 Content-Length（分块上传时没有），写在说明里。
+func (s *Service) recordTooLarge(r *http.Request, partial []byte, start time.Time, msg string) {
+	req := inboundRequest(r, gjson.GetBytes(partial, "model").String(), gjson.GetBytes(partial, "stream").Bool())
+	if r.ContentLength > 0 {
+		msg += fmt.Sprintf(" (%.1f MiB)", float64(r.ContentLength)/(1<<20))
+	}
+	s.relay.RecordRejected(r.Context(), req, start, http.StatusRequestEntityTooLarge, relay.KindRequestTooLarge, msg)
+}
+
+// withPromptCacheKey 没有会话头时用 prompt_cache_key 认对话：OpenAI 官方的缓存路由字段，同一个 key 的请求共享缓存
+// （Codex 填会话 ID）。会话头优先。
+func withPromptCacheKey(req *relay.Request, key string) {
+	if req.Session == "" && key != "" {
+		req.Session, req.SessionSource = key, store.SessionPromptCacheKey
+	}
+}
 
 // handleResponses 处理 POST /v1/responses。
 func (s *Service) handleResponses(w http.ResponseWriter, r *http.Request) {
@@ -19,20 +60,68 @@ func (s *Service) handleResponses(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	in, err := openai.ParseResponsesRequest(body)
-	if err != nil {
-		inboundError(w, r, http.StatusBadRequest, err.Error())
+	in := gjson.ParseBytes(body)
+	if !gjson.ValidBytes(body) || !in.IsObject() {
+		inboundError(w, r, http.StatusBadRequest, "request body must be a JSON object")
 		return
 	}
-	if len(in.Dropped) > 0 {
-		// Codex 每个请求都带 web_search 等内置工具，记 debug，不刷屏。
-		slog.DebugContext(r.Context(), "Responses 请求里有上游不支持的内容，已去掉", "dropped", in.Dropped)
+	requested := strings.TrimSpace(in.Get("model").String())
+	if requested == "" {
+		inboundError(w, r, http.StatusBadRequest, "model: field required")
+		return
 	}
-	in.Messages.Model = s.resolveModel(in.Model)
-	req := inboundRequest(r, in.Model, in.Stream)
-	req.Messages = in.Messages
-	withPromptCacheKey(&req, in.PromptCacheKey)
-	s.generateConverted(w, r, req, start,
-		func(raw []byte) ([]byte, error) { return openai.ConvertResponsesResponse(raw, in) },
-		func(out io.Writer) streamConverter { return openai.NewResponsesStreamer(out, in) })
+	stream := in.Get("stream").Bool()
+	model := s.resolveModel(requested)
+	req := inboundRequest(r, requested, stream)
+	req.Body, req.Model, req.Reasoning = body, model, in.Get("reasoning.effort").String()
+	withPromptCacheKey(&req, in.Get("prompt_cache_key").String())
+	if !keyAllowsModel(apiKeyFromContext(r.Context()), model) {
+		s.relay.RecordRejected(r.Context(), req, start, http.StatusForbidden,
+			relay.KindModelNotAllowed, "model "+model+" is not allowed for this API key")
+		modelNotAllowed(w, r, model)
+		return
+	}
+	if s.quotaExceeded(w, r, req, start) {
+		return
+	}
+	resp, err := s.relay.Generate(r.Context(), req)
+	if err != nil {
+		writeRelayError(w, r, err, model, stream)
+		return
+	}
+	defer resp.Close()
+	if !stream {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.Copy(w, resp.Body)
+		return
+	}
+	streamResponses(w, resp.Body)
+}
+
+// streamResponses 把执行层的 Responses 事件逐块转发给客户端，每块立即 flush，上游太久没数据时补 ping 注释（见
+// sseWriter）；上游中途出错（太久没数据被断开、推来错误事件、连接断开）时状态码已经发出去了，补一个 response.failed
+// 事件，客户端据此知道回复不完整。
+func streamResponses(w http.ResponseWriter, body io.Reader) {
+	out := newSSEWriter(w, commentPing)
+	defer out.Close()
+	buf := make([]byte, 32<<10)
+	id := ""
+	for {
+		n, err := body.Read(buf)
+		if n > 0 {
+			if id == "" {
+				id = openai.ResponseID(buf[:n])
+			}
+			if _, werr := out.Write(buf[:n]); werr != nil {
+				return
+			}
+		}
+		if err != nil {
+			if re := relay.StreamFailure(err); re != nil {
+				_, _ = out.Write(openai.ResponseFailedEvent(id, re.Status, re.Message))
+			}
+			return
+		}
+	}
 }

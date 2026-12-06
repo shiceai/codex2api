@@ -55,7 +55,7 @@ func (s *Store) PurgeUsageBatch(ctx context.Context, cutoff int64, limit int) (i
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO usage_archive (id, requests, successes, prompt_tokens, output_tokens, cached_tokens, total_tokens,
-		                           cost_nanos, unpriced, credits, first_at)
+		                           cost_nanos, unpriced, first_at)
 		SELECT 1, `+summaryColumns+`, COALESCE(MIN(created_at), 0)
 		FROM usage_records WHERE created_at < ?1 AND id <= ?2
 		ON CONFLICT (id) DO UPDATE SET
@@ -63,7 +63,6 @@ func (s *Store) PurgeUsageBatch(ctx context.Context, cutoff int64, limit int) (i
 		  prompt_tokens = prompt_tokens + excluded.prompt_tokens, output_tokens = output_tokens + excluded.output_tokens,
 		  cached_tokens = cached_tokens + excluded.cached_tokens, total_tokens = total_tokens + excluded.total_tokens,
 		  cost_nanos = cost_nanos + excluded.cost_nanos, unpriced = unpriced + excluded.unpriced,
-		  credits = credits + excluded.credits,
 		  first_at = CASE WHEN first_at = 0 OR excluded.first_at < first_at THEN excluded.first_at ELSE first_at END`,
 		cutoff, maxID.Int64); err != nil {
 		return 0, err

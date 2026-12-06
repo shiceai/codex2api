@@ -18,8 +18,8 @@ func (fakeEncryptor) Decrypt(s string) (string, error) {
 	return strings.TrimPrefix(s, "enc:"), nil
 }
 
-// Key 加密存储；同一个 Key（machine_id）重复导入返回 ErrConflict；同步只改邮箱、区域、目录和订阅。
-func TestAccountKeyAndSync(t *testing.T) {
+// 凭据加密存储；同一个上游账号（identity）重复导入返回 ErrConflict；刷新快照只改给了的部分和对应的刷新时间。
+func TestAccountCredentialAndSnapshot(t *testing.T) {
 	s, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -28,29 +28,51 @@ func TestAccountKeyAndSync(t *testing.T) {
 	ctx := context.Background()
 	enc := fakeEncryptor{}
 
-	a := &Account{APIKey: "ksk_1", MachineID: "m1", Name: "n"}
+	a := &Account{Identity: "u1", Credential: "tok_1", CredentialHint: "tok…", Name: "n", ModelsJSON: `[{"id":"m1"}]`, SyncedAt: 42}
 	if err := s.CreateAccount(ctx, enc, a); err != nil {
 		t.Fatal(err)
 	}
-	if n := countRows(t, s, `SELECT count(*) FROM accounts WHERE api_key_enc='enc:ksk_1'`); n != 1 {
-		t.Fatalf("Key 应加密存储")
+	if n := countRows(t, s, `SELECT count(*) FROM accounts WHERE credential_enc='enc:tok_1'`); n != 1 {
+		t.Fatalf("凭据应加密存储")
 	}
-	if err := s.CreateAccount(ctx, enc, &Account{APIKey: "ksk_1", MachineID: "m1"}); !errors.Is(err, ErrConflict) {
-		t.Fatalf("同一个 Key 重复导入应返回 ErrConflict，实际 %v", err)
+	if err := s.CreateAccount(ctx, enc, &Account{Identity: "u1", Credential: "tok_2"}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("同一个账号重复导入应返回 ErrConflict，实际 %v", err)
 	}
-	a.Email, a.Region, a.ModelsJSON, a.SubscriptionJSON, a.SyncedAt = "a@example.com", "eu-central-1", `[{"modelId":"claude-sonnet-4.5"}]`, `{"x":1}`, 42
-	if err := s.UpdateAccountSync(ctx, a); err != nil {
-		t.Fatal(err)
-	}
-	got, err := s.GetAccountByMachineID(ctx, enc, "m1")
+	got, err := s.GetAccountByIdentity(ctx, enc, "u1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.APIKey != "ksk_1" || got.Email != "a@example.com" || got.Region != "eu-central-1" || got.ModelsJSON != a.ModelsJSON ||
-		got.SubscriptionJSON != a.SubscriptionJSON || got.SyncedAt != 42 || got.ModelsRefreshedAt != 42 || got.Name != "n" {
-		t.Fatalf("同步结果：%+v", got)
+	if got.Credential != "tok_1" || got.ModelsRefreshedAt != 42 || got.QuotaRefreshedAt != 0 || got.QuotaJSON != "" {
+		t.Fatalf("新建结果：%+v", got)
 	}
-	if _, err := s.GetAccountByMachineID(ctx, enc, "none"); !errors.Is(err, ErrNotFound) {
+
+	// 只刷新额度：目录不变，额度和套餐写入，同步时间不变。
+	if err := s.UpdateAccountSnapshot(ctx, a.ID, AccountSnapshot{Plan: "Pro", Tier: "pro", QuotaJSON: `[{"name":"w"}]`}, false); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.GetAccount(ctx, enc, a.ID)
+	if got.ModelsJSON != a.ModelsJSON || got.ModelsRefreshedAt != 42 || got.QuotaJSON != `[{"name":"w"}]` ||
+		got.QuotaRefreshedAt <= 42 || got.Plan != "Pro" || got.Tier != "pro" || got.SyncedAt != 42 || got.Email != "" {
+		t.Fatalf("刷新额度后：%+v", got)
+	}
+	// 同步：邮箱、目录写入，记同步时间；没给的套餐不清掉。
+	if err := s.UpdateAccountSnapshot(ctx, a.ID, AccountSnapshot{Email: "a@example.com", ModelsJSON: `[{"id":"m2"}]`}, true); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.GetAccount(ctx, enc, a.ID)
+	if got.Email != "a@example.com" || got.ModelsJSON != `[{"id":"m2"}]` || got.SyncedAt <= 42 || got.Plan != "Pro" || got.Name != "n" {
+		t.Fatalf("同步后：%+v", got)
+	}
+	if err := s.UpdateAccountCredential(ctx, enc, a.ID, "tok_3", "new…"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = s.GetAccount(ctx, enc, a.ID); got.Credential != "tok_3" || got.CredentialHint != "new…" {
+		t.Fatalf("换凭据后：%+v", got)
+	}
+	if _, err := s.GetAccountByIdentity(ctx, enc, "none"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("不存在时应返回 ErrNotFound，实际 %v", err)
+	}
+	if err := s.UpdateAccountSnapshot(ctx, 999, AccountSnapshot{}, false); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("账号不存在时应返回 ErrNotFound，实际 %v", err)
 	}
 }

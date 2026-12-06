@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/shiceai/codex2api/internal/kiro"
 	"github.com/shiceai/codex2api/internal/pool"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
 // Error 是生成失败时交给入站协议层的类型化错误。
@@ -52,9 +52,9 @@ func errRateLimited(retryAfter time.Duration, err error) *Error {
 }
 
 // errFromUpstream 把不再换号的上游错误改写成给客户端的错误。
-// 403 改写成 503：Claude Code 等客户端收到 403 会以为要重新登录，而这类问题对它来说只是暂时不可用。
+// 403 改写成 503：客户端收到 403 常以为要重新登录，而这类问题对它来说只是暂时不可用。
 // 请求本身的问题（4xx）保留状态码和上游的错误说明，去掉其余细节。
-func errFromUpstream(e kiro.UpstreamError) *Error {
+func errFromUpstream(e upstream.Failure) *Error {
 	cause := upstreamCause(e)
 	if e.Status == http.StatusForbidden || e.Status >= 500 {
 		return errUnavailable(cause)
@@ -67,7 +67,7 @@ func errFromUpstream(e kiro.UpstreamError) *Error {
 }
 
 // upstreamCause 是上游错误的内部描述，只进日志。
-func upstreamCause(e kiro.UpstreamError) error {
+func upstreamCause(e upstream.Failure) error {
 	return fmt.Errorf("upstream HTTP %d %s %s: %s", e.Status, e.Kind, e.Reason, e.Message)
 }
 
@@ -75,21 +75,21 @@ func upstreamCause(e kiro.UpstreamError) error {
 // 客户端据此知道回复不完整，而不是把截断的内容当成正常结束。正常结束和客户端断开（请求取消）返回 nil，
 // 其它读取错误是上游连接中途断开，返回 502。
 func StreamFailure(err error) *Error {
-	var se *kiro.StreamError
+	var se *upstream.StreamError
 	switch {
 	case err == nil, errors.Is(err, io.EOF), errors.Is(err, context.Canceled):
 		return nil
 	case errors.Is(err, ErrStreamIdle):
 		return &Error{Status: http.StatusGatewayTimeout, Code: "DEADLINE_EXCEEDED", Message: "upstream stream idle timeout", Err: err}
 	case errors.As(err, &se):
-		return errMidStream(se.UpstreamError)
+		return errMidStream(se.Failure)
 	}
 	return &Error{Status: http.StatusBadGateway, Code: "UNAVAILABLE", Message: "upstream connection lost mid-stream", Err: err}
 }
 
-// errMidStream 是上游在流式中途推来错误帧时给客户端的错误：和非 2xx 一样不转发上游原文；限流类给 429
+// errMidStream 是上游在流式中途推来错误事件时给客户端的错误：和非 2xx 一样不转发上游原文；限流类给 429
 // （流已经开始，带不了 Retry-After 头），其余同 errFromUpstream。
-func errMidStream(e kiro.UpstreamError) *Error {
+func errMidStream(e upstream.Failure) *Error {
 	if (&failure{kind: e.Kind}).rateLimited() {
 		return &Error{Status: http.StatusTooManyRequests, Code: "RESOURCE_EXHAUSTED",
 			Message: "upstream rate limit hit mid-stream, retry later", Err: upstreamCause(e)}
@@ -112,7 +112,7 @@ func clientErrorCode(status int) string {
 
 // failure 记录一次换号重试前的失败，重试用完或没号可选时据此决定返回什么。
 type failure struct {
-	kind     kiro.ErrorKind // 传输失败时为空
+	kind     upstream.Kind // 传输失败时为空
 	err      error
 	cooldown time.Duration // 这次失败让账号冷却了多久，0 表示没冷却
 }
@@ -128,7 +128,7 @@ func (f *failure) rateLimited() bool {
 		return false
 	}
 	switch f.kind {
-	case kiro.KindQuotaExhausted, kiro.KindRateLimit, kiro.KindModelCapacity:
+	case upstream.KindQuotaExhausted, upstream.KindRateLimit, upstream.KindModelCapacity:
 		return true
 	}
 	return false

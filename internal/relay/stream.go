@@ -8,8 +8,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/shiceai/codex2api/internal/kiro"
 )
 
 // 上游调用的时间限制：
@@ -47,7 +45,7 @@ func startCall(ctx context.Context, stream bool) (callCtx context.Context, cance
 	return callCtx, cancel, func() { timer.Stop() }, fired.Load
 }
 
-// idleBody 包住流式响应体：后台定期看上游最近一次来数据的时间（kiro.Response.LastRead，含不产生输出的事件），
+// idleBody 包住流式响应体：后台定期看上游最近一次来数据的时间（upstream.Stream.LastRead，含不产生输出的事件），
 // 超过 idle 就取消上游请求，之后的 Read 返回 ErrStreamIdle。关闭时停止检查。
 type idleBody struct {
 	io.ReadCloser
@@ -57,12 +55,13 @@ type idleBody struct {
 	once   sync.Once
 }
 
-// watchIdle 给流式响应体加空闲检查；idle 为 0 时不检查，只在关闭时取消 ctx。
-func watchIdle(up *kiro.Response, idle time.Duration, cancel context.CancelFunc) io.ReadCloser {
+// watchIdle 给流式响应体加空闲检查，lastRead 返回最近一次从上游读到数据的时间；idle 为 0 时不检查，只在关闭时
+// 取消 ctx。
+func watchIdle(body io.ReadCloser, lastRead func() time.Time, idle time.Duration, cancel context.CancelFunc) io.ReadCloser {
 	if idle <= 0 {
-		return withCancel(up.Body, cancel)
+		return withCancel(body, cancel)
 	}
-	b := &idleBody{ReadCloser: up.Body, cancel: cancel, stop: make(chan struct{})}
+	b := &idleBody{ReadCloser: body, cancel: cancel, stop: make(chan struct{})}
 	tick := min(max(idle/4, 50*time.Millisecond), 5*time.Second)
 	go func() {
 		t := time.NewTicker(tick)
@@ -72,7 +71,7 @@ func watchIdle(up *kiro.Response, idle time.Duration, cancel context.CancelFunc)
 			case <-b.stop:
 				return
 			case now := <-t.C:
-				if now.Sub(up.LastRead()) >= idle {
+				if now.Sub(lastRead()) >= idle {
 					b.fired.Store(true)
 					cancel()
 					return

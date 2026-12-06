@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/codex2api/internal/kiro"
 	"github.com/shiceai/codex2api/internal/logx"
 	"github.com/shiceai/codex2api/internal/pool"
 	"github.com/shiceai/codex2api/internal/store"
@@ -27,34 +26,19 @@ func stickyEnv(t *testing.T, accounts ...string) *env {
 	return e
 }
 
-// turn 构造一个对话的第 n 轮请求（模型 m1）：首条用户消息相同，历史随轮次增长。
-func turn(first string, n int) *kiro.MessagesRequest {
-	text := func(s string) kiro.Content { return kiro.Content{{Type: "text", Text: s}} }
-	msgs := []kiro.Message{{Role: "user", Content: text(first)}}
-	for i := 1; i < n; i++ {
-		msgs = append(msgs, kiro.Message{Role: "assistant", Content: text(fmt.Sprintf("reply %d", i))},
-			kiro.Message{Role: "user", Content: text(fmt.Sprintf("more %d", i))})
-	}
-	return &kiro.MessagesRequest{Model: "m1", MaxTokens: 100, Messages: msgs}
+// turn 构造对话 session 的一轮请求（模型 m1），会话标识来自 X-Session-Id。
+func turn(session string) Request {
+	return Request{Body: reqBody("m1"), Model: "m1", Session: session, SessionSource: store.SessionHeader}
 }
 
-// generateBody 发一次请求并读完，返回状态码、响应体和服务账号的 Key。
-func (e *env) generateBody(model string, stream bool, msgs *kiro.MessagesRequest) (int, string, string, error) {
+// generateTurn 发对话 session 的一轮请求并读完，返回状态码、响应体和服务账号的令牌。
+func (e *env) generateTurn(session string) (int, string, string, error) {
 	e.t.Helper()
-	msgs.Model = model
-	return e.generateReq(context.Background(), Request{Messages: msgs, Stream: stream})
+	return e.generateReq(context.Background(), turn(session))
 }
 
-// keyOf 按执行层的做法转换请求后取会话粘性键。
-func keyOf(t *testing.T, req Request) string {
-	t.Helper()
-	if req.Messages != nil && len(req.Messages.Messages) > 0 {
-		built, err := kiro.BuildRequest(req.Messages)
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.built = built
-	}
+// keyOf 取请求的会话粘性键。
+func keyOf(req Request) string {
 	key, _ := affinityKey(req)
 	return key
 }
@@ -68,7 +52,7 @@ func TestStickyConversation(t *testing.T) {
 	for c := range 4 {
 		var first string
 		for n := 1; n <= 3; n++ {
-			status, _, rt, err := e.generateBody("m1", false, turn(fmt.Sprintf("conversation %d", c), n))
+			status, _, rt, err := e.generateTurn(fmt.Sprintf("conversation %d", c))
 			if err != nil || status != http.StatusOK {
 				t.Fatalf("conversation %d turn %d: %d %v", c, n, status, err)
 			}
@@ -93,17 +77,17 @@ func TestStickyDivertKeepsBinding(t *testing.T) {
 	e.relay.SetPolicy(p)
 	e.setCatalog("a", "m1")
 	e.setCatalog("b", "m1")
-	_, _, owner, err := e.generateBody("m1", false, turn("hello", 1))
+	_, _, owner, err := e.generateTurn("hello")
 	if err != nil {
 		t.Fatal(err)
 	}
 	other := map[string]string{"a": "b", "b": "a"}[owner]
 	e.up.Script(owner, http.StatusServiceUnavailable)
-	_, _, rt, err := e.generateBody("m1", false, turn("hello", 2))
+	_, _, rt, err := e.generateTurn("hello")
 	if err != nil || rt != other {
 		t.Fatalf("after failure should borrow %s, got %s %v", other, rt, err)
 	}
-	if _, _, rt, _ := e.generateBody("m1", false, turn("hello", 3)); rt != owner {
+	if _, _, rt, _ := e.generateTurn("hello"); rt != owner {
 		t.Fatalf("should go back to the bound account %s, got %s", owner, rt)
 	}
 }
@@ -113,16 +97,16 @@ func TestStickySwitchRebinds(t *testing.T) {
 	e := stickyEnv(t, "a", "b")
 	e.setCatalog("a", "m1")
 	e.setCatalog("b", "m1")
-	_, _, owner, err := e.generateBody("m1", false, turn("hello", 1))
+	_, _, owner, err := e.generateTurn("hello")
 	if err != nil {
 		t.Fatal(err)
 	}
 	other := map[string]string{"a": "b", "b": "a"}[owner]
 	e.relay.pool.Cooldown(withRequestID("x"), e.ids[owner], time.Now().Add(time.Hour), "quota_exhausted", "m1")
-	if _, _, rt, err := e.generateBody("m1", false, turn("hello", 2)); err != nil || rt != other {
+	if _, _, rt, err := e.generateTurn("hello"); err != nil || rt != other {
 		t.Fatalf("should switch to %s, got %s %v", other, rt, err)
 	}
-	key := keyOf(t, Request{Messages: turn("hello", 1)})
+	key := keyOf(turn("hello"))
 	if got := e.relay.affinity.get(key, time.Now(), time.Hour); got != e.ids[other] {
 		t.Fatalf("binding should move to %s, got %d", other, got)
 	}
@@ -133,29 +117,29 @@ func TestStickyUsageDetail(t *testing.T) {
 	e := stickyEnv(t, "a", "b")
 	e.setCatalog("a", "m1")
 	e.setCatalog("b", "m1")
-	gen := func(id string, n int) {
+	gen := func(id string) {
 		t.Helper()
-		resp, err := e.relay.Generate(withRequestID(id), Request{Messages: turn("detail", n)})
+		resp, err := e.relay.Generate(withRequestID(id), turn("detail"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		resp.Close()
 	}
-	gen("r-new", 1)
-	gen("r-hit", 2)
+	gen("r-new")
+	gen("r-hit")
 	owner := ""
-	key := keyOf(t, Request{Messages: turn("detail", 1)})
+	key := keyOf(turn("detail"))
 	for rt, id := range e.ids {
 		if e.relay.affinity.get(key, time.Now(), time.Hour) == id {
 			owner = rt
 		}
 	}
 	e.relay.pool.Cooldown(withRequestID("x"), e.ids[owner], time.Now().Add(time.Minute), "rate_limit", "m1")
-	gen("r-divert", 3)
+	gen("r-divert")
 	e.relay.pool.Cooldown(withRequestID("x"), e.ids[owner], time.Now().Add(time.Hour), "quota_exhausted", "m1")
-	gen("r-switch", 4)
+	gen("r-switch")
 
-	if _, d := e.usageByRequest("r-new"); d.Affinity == nil || d.Affinity.Result != AffinityNew || d.Affinity.Source != store.SessionFirstMessage {
+	if _, d := e.usageByRequest("r-new"); d.Affinity == nil || d.Affinity.Result != AffinityNew || d.Affinity.Source != store.SessionHeader {
 		t.Fatalf("new: %+v", d.Affinity)
 	}
 	if _, d := e.usageByRequest("r-hit"); d.Affinity == nil || d.Affinity.Result != AffinityHit {
@@ -188,40 +172,28 @@ func TestAffinityStore(t *testing.T) {
 	if len(s.entries) > 10 || s.get("k0", now.Add(time.Minute), time.Hour) != 0 || s.get("new", now.Add(time.Minute), time.Hour) != 99 {
 		t.Fatalf("eviction: %d entries", len(s.entries))
 	}
-	if key, _ := affinityKey(Request{Messages: &kiro.MessagesRequest{Model: "m1"}}); key != "" {
-		t.Fatal("request without user message should not be sticky")
+	if key := keyOf(Request{Body: reqBody("m1"), Model: "m1"}); key != "" {
+		t.Fatal("request without a session should not be sticky")
 	}
 }
 
-// 客户端给了会话标识时按它认对话：首条消息相同、标识不同的是两个对话（分到不同账号），标识相同、首条消息不同的是
-// 同一个对话（沿用账号）；用量详情记下依据。没有用户消息但有标识时也粘。
-func TestStickyExplicitSession(t *testing.T) {
-	e := stickyEnv(t, "a", "b")
-	e.setCatalog("a", "m1")
-	e.setCatalog("b", "m1")
-	gen := func(id, session, first string) {
-		t.Helper()
-		resp, err := e.relay.Generate(withRequestID(id), Request{Messages: turn(first, 1),
-			Session: session, SessionSource: store.SessionHeader})
-		if err != nil {
-			t.Fatal(err)
+// 粘性键按 API Key、模型、会话标识的来源和值区分：同一个标识在不同 Key、不同模型、不同来源下是不同的对话。
+func TestAffinityKeyScope(t *testing.T) {
+	base := turn("user-1")
+	keys := map[string]bool{keyOf(base): true}
+	for _, req := range []Request{
+		func() Request { r := base; r.APIKeyID = 7; return r }(),
+		func() Request { r := base; r.Model = "m2"; return r }(),
+		func() Request { r := base; r.SessionSource = store.SessionPromptCacheKey; return r }(),
+		turn("user-2"),
+	} {
+		k := keyOf(req)
+		if k == "" || keys[k] {
+			t.Fatalf("key should be distinct: %+v", req)
 		}
-		resp.Close()
+		keys[k] = true
 	}
-	gen("s1", "user-1", "hi")
-	gen("s2", "user-2", "hi")
-	gen("s3", "user-1", "a different first message")
-	for id, want := range map[string]string{"s1": AffinityNew, "s2": AffinityNew, "s3": AffinityHit} {
-		if _, d := e.usageByRequest(id); d.Affinity == nil || d.Affinity.Result != want || d.Affinity.Source != store.SessionHeader {
-			t.Fatalf("%s: affinity = %+v, want %s", id, d.Affinity, want)
-		}
-	}
-	k1 := keyOf(t, Request{Messages: turn("hi", 1), Session: "user-1", SessionSource: store.SessionHeader})
-	k2 := keyOf(t, Request{Messages: turn("hi", 1), Session: "user-2", SessionSource: store.SessionHeader})
-	if e.relay.affinity.get(k1, time.Now(), time.Hour) == e.relay.affinity.get(k2, time.Now(), time.Hour) {
-		t.Fatal("two conversations on two accounts should be remembered separately")
-	}
-	if key, source := affinityKey(Request{Messages: &kiro.MessagesRequest{Model: "m1"}, Session: "x", SessionSource: store.SessionHeader}); key == "" || source != store.SessionHeader {
-		t.Fatal("a session without user message should still be sticky")
+	if keyOf(base) != keyOf(turn("user-1")) {
+		t.Fatal("same session should give the same key")
 	}
 }

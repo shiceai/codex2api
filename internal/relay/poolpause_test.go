@@ -55,9 +55,9 @@ func TestBanPausesPool(t *testing.T) {
 	e := newEnv(t, "a", "b")
 	events := e.collectEvents()
 	e.enableTOSPause(time.Hour)
-	e.up.Script("a", mockupstream.Suspended)
+	e.up.Script("a", mockupstream.Banned)
 
-	if _, _, _, err := e.generate(sonnet, false); relayError(t, err).Status != http.StatusServiceUnavailable {
+	if _, _, _, err := e.generate(standard, false); relayError(t, err).Status != http.StatusServiceUnavailable {
 		t.Fatalf("账号被停用应返回 503：%v", err)
 	}
 	pp := e.relay.PoolPause()
@@ -73,7 +73,7 @@ func TestBanPausesPool(t *testing.T) {
 	}
 
 	ctx := logx.WithRequestID(context.Background(), "req-paused")
-	_, err := e.relay.Generate(ctx, Request{Messages: messages(sonnet)})
+	_, err := e.relay.Generate(ctx, Request{Body: reqBody(standard), Model: standard})
 	re := relayError(t, err)
 	if re.Status != http.StatusServiceUnavailable || !strings.Contains(re.Message, "paused") || re.RetryAfter < 59*time.Minute || re.RetryAfter > time.Hour+time.Second {
 		t.Fatalf("暂停中应返回 503 和到暂停结束的 Retry-After：%+v", re)
@@ -83,7 +83,7 @@ func TestBanPausesPool(t *testing.T) {
 	}
 
 	// 重启后读回暂停。
-	other := New(e.relay.client, e.store, e.enc)
+	other := New(e.relay.Upstream(), e.relay.Routes(), e.store, e.enc)
 	if err := other.LoadPoolPause(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -101,10 +101,10 @@ func TestBanPausesPool(t *testing.T) {
 	if e.relay.ResumePool(context.Background()) {
 		t.Fatal("没在暂停时恢复应返回 false")
 	}
-	if got := e.servedBy(sonnet, 2); got["b"] != 2 {
+	if got := e.servedBy(standard, 2); got["b"] != 2 {
 		t.Fatalf("恢复后应由 b 服务：%v", got)
 	}
-	again := New(e.relay.client, e.store, e.enc)
+	again := New(e.relay.Upstream(), e.relay.Routes(), e.store, e.enc)
 	if err := again.LoadPoolPause(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -123,8 +123,8 @@ func TestBanPausesPool(t *testing.T) {
 func TestBanWithoutPause(t *testing.T) {
 	e := newEnv(t, "a", "b")
 	events := e.collectEvents()
-	e.up.Script("a", mockupstream.Suspended)
-	_, _, _, _ = e.generate(sonnet, false)
+	e.up.Script("a", mockupstream.Banned)
+	_, _, _, _ = e.generate(standard, false)
 	if e.relay.PoolPause() != nil {
 		t.Fatal("没开封禁保护不应暂停")
 	}
@@ -134,7 +134,7 @@ func TestBanWithoutPause(t *testing.T) {
 	if len(events.of(EventPoolPaused)) != 0 {
 		t.Fatal("不应发出暂停事件")
 	}
-	if got := e.servedBy(sonnet, 2); got["b"] != 2 {
+	if got := e.servedBy(standard, 2); got["b"] != 2 {
 		t.Fatalf("应由 b 照常服务：%v", got)
 	}
 }
@@ -177,8 +177,8 @@ func TestAlertEvents(t *testing.T) {
 	t.Run("Key 失效", func(t *testing.T) {
 		e := newEnv(t, "a", "b")
 		events := e.collectEvents()
-		e.up.Script("a", mockupstream.InvalidKey)
-		_ = e.servedBy(sonnet, 2)
+		e.up.Script("a", mockupstream.InvalidToken)
+		_ = e.servedBy(standard, 2)
 		if got := events.of(EventTokenInvalid); len(got) != 1 || got[0].AccountID != e.ids["a"] {
 			t.Fatalf("应发出 Key 失效事件：%+v", got)
 		}
@@ -188,11 +188,11 @@ func TestAlertEvents(t *testing.T) {
 		events := e.collectEvents()
 		e.up.Script("a", mockupstream.QuotaExhausted)
 		e.up.Script("b", mockupstream.QuotaExhausted)
-		if _, _, _, err := e.generate(sonnet, false); relayError(t, err).Status != http.StatusTooManyRequests {
+		if _, _, _, err := e.generate(standard, false); relayError(t, err).Status != http.StatusTooManyRequests {
 			t.Fatalf("都额度耗尽应返回 429：%v", err)
 		}
 		got := events.of(EventNoAccount)
-		if len(got) != 1 || got[0].Model != sonnet || time.Until(got[0].RetryAt) < 50*time.Minute {
+		if len(got) != 1 || got[0].Model != standard || time.Until(got[0].RetryAt) < 50*time.Minute {
 			t.Fatalf("应发出带最早恢复时间的没号可用事件：%+v", got)
 		}
 	})

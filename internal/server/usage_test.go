@@ -21,11 +21,11 @@ func TestUsageEndpoints(t *testing.T) {
 	auth := importAndKey(t, srv)
 
 	for _, body := range []string{
-		`{"model":"claude-sonnet-4.5","max_tokens":10,"messages":[{"role":"user","content":"hi"}]}`,
-		`{"model":"claude-sonnet-4.5","max_tokens":10,"stream":true,"messages":[{"role":"user","content":"hi"}]}`,
-		`{"model":"claude-opus-5-5-20261001","max_tokens":10,"output_config":{"effort":"high"},"messages":[{"role":"user","content":"hi"}]}`,
+		`{"model":"mock-standard","input":"hi"}`,
+		`{"model":"mock-standard","stream":true,"input":"hi"}`,
+		`{"model":"mock-max-20261001","reasoning":{"effort":"high"},"input":"hi"}`,
 	} {
-		readBody(doReq(t, srv, http.MethodPost, "/v1/messages", auth, body))
+		readBody(doReq(t, srv, http.MethodPost, "/v1/responses", auth, body))
 	}
 	// 用量异步写入，关掉服务等它写完。
 	if err := svc.Close(context.Background()); err != nil {
@@ -33,24 +33,24 @@ func TestUsageEndpoints(t *testing.T) {
 	}
 
 	type logRecord struct {
-		RequestID     string   `json:"request_id"`
-		RequestModel  string   `json:"request_model"`
-		ResolvedModel string   `json:"resolved_model"`
-		Reasoning     string   `json:"reasoning"`
-		AccountID     int64    `json:"account_id"`
-		AccountEmail  string   `json:"account_email"`
-		APIKeyID      int64    `json:"api_key_id"`
-		APIKeyName    string   `json:"api_key_name"`
-		Stream        bool     `json:"stream"`
-		Credits       *float64 `json:"credits"`
-		FirstTokenMs  *int64   `json:"first_token_ms"`
+		RequestID     string `json:"request_id"`
+		RequestModel  string `json:"request_model"`
+		ResolvedModel string `json:"resolved_model"`
+		Reasoning     string `json:"reasoning"`
+		AccountID     int64  `json:"account_id"`
+		AccountEmail  string `json:"account_email"`
+		APIKeyID      int64  `json:"api_key_id"`
+		APIKeyName    string `json:"api_key_name"`
+		Stream        bool   `json:"stream"`
+		TotalTokens   int64  `json:"total_tokens"`
+		FirstTokenMs  *int64 `json:"first_token_ms"`
 	}
 	var logs struct {
 		Records []logRecord `json:"records"`
 		Total   int64       `json:"total"`
 	}
 
-	// 全部记录：流式有首字延迟，非流式没有；Anthropic 写法记录规范化后的模型和推理强度。
+	// 全部记录：流式有首字延迟，非流式没有；带日期后缀的模型记录解析后的模型和推理强度。
 	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/usage/logs", nil, ""), &logs)
 	if logs.Total != 3 {
 		t.Fatalf("应有 3 条记录：%+v", logs)
@@ -59,19 +59,19 @@ func TestUsageEndpoints(t *testing.T) {
 	for _, r := range logs.Records {
 		if r.Stream {
 			streamRec = r
-		} else if r.RequestModel == "claude-opus-5-5-20261001" {
+		} else if r.RequestModel == "mock-max-20261001" {
 			syncRec = r
 		}
 	}
-	if streamRec.FirstTokenMs == nil || *streamRec.FirstTokenMs < 0 || streamRec.Credits == nil {
-		t.Fatalf("流式记录应有首字延迟和 credit：%+v", streamRec)
+	if streamRec.FirstTokenMs == nil || *streamRec.FirstTokenMs < 0 || streamRec.TotalTokens != 37 {
+		t.Fatalf("流式记录应有首字延迟和用量：%+v", streamRec)
 	}
-	if syncRec.FirstTokenMs != nil || syncRec.ResolvedModel != "claude-opus-5.5" || syncRec.Reasoning != "high" {
-		t.Fatalf("非流式记录应无首字延迟、记录规范化后的模型和推理强度：%+v", syncRec)
+	if syncRec.FirstTokenMs != nil || syncRec.ResolvedModel != "mock-max" || syncRec.Reasoning != "high" {
+		t.Fatalf("非流式记录应无首字延迟、记录解析后的模型和推理强度：%+v", syncRec)
 	}
-	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/usage/logs?model=claude-sonnet-4.5&stream=sync", nil, ""), &logs)
+	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/usage/logs?model=mock-standard&stream=sync", nil, ""), &logs)
 	if logs.Total != 1 || len(logs.Records) != 1 || logs.Records[0].Stream ||
-		logs.Records[0].AccountEmail != testKiroKey+"@example.com" || logs.Records[0].APIKeyName != "test" {
+		logs.Records[0].AccountEmail != testToken+"@example.com" || logs.Records[0].APIKeyName != "test" {
 		t.Fatalf("按模型和类型筛选不对：%+v", logs)
 	}
 	reqID := logs.Records[0].RequestID
@@ -102,8 +102,8 @@ func TestUsageEndpoints(t *testing.T) {
 		Models []usageModelView `json:"models"`
 	}
 	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/usage/models", nil, ""), &models)
-	if len(models.Models) != 2 || models.Models[0] != (usageModelView{Model: "claude-sonnet-4.5", Requests: 2}) ||
-		models.Models[1] != (usageModelView{Model: "claude-opus-5-5-20261001", Requests: 1}) {
+	if len(models.Models) != 2 || models.Models[0] != (usageModelView{Model: "mock-standard", Requests: 2}) ||
+		models.Models[1] != (usageModelView{Model: "mock-max-20261001", Requests: 1}) {
 		t.Fatalf("请求模型候选不对：%+v", models)
 	}
 	future := fmt.Sprintf("/api/admin/usage/models?since=%d", time.Now().Add(time.Hour).UnixMilli())
@@ -203,7 +203,7 @@ func TestUsageLogDetail(t *testing.T) {
 	defer srv.Close()
 	auth := importAndKey(t, srv)
 	auth["User-Agent"] = "detail-test/2.0"
-	readBody(doReq(t, srv, http.MethodPost, "/v1/messages", auth, messagesBody("hi")))
+	readBody(doReq(t, srv, http.MethodPost, "/v1/responses", auth, responsesBody("hi")))
 	if err := svc.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}

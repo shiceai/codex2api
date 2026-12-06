@@ -12,27 +12,30 @@ import (
 // ErrNotFound 表示按条件未查到记录。
 var ErrNotFound = errors.New("store: not found")
 
-// Account 是一个 Kiro API Key 账号。Key 以加密形态存库，这里的 APIKey 字段在读出后由上层解密填充（见 DAO 方法）。
+// Account 是号池里的一个上游账号。凭据以加密形态存库，这里的 Credential 字段在读出后由上层解密填充（见 DAO 方法）。
 type Account struct {
 	ID    int64
-	Email string // 来自 getUsageLimits，上游没给时为空
+	Email string // 来自上游，没给时为空
 	Name  string
-	// APIKey 是明文 Key（已解密），MachineID 是由它派生的设备标识（见 kiro.MachineID），唯一。
-	APIKey    string
-	MachineID string
-	// Region 是这个 Key 能用的区域，空表示默认区域。
-	Region         string
+	// Identity 是账号在上游的身份（唯一，防重复导入）；Credential 是明文凭据（已解密，格式由上游适配定），
+	// CredentialHint 是界面和日志里的称呼（打过码）。
+	Identity       string
+	Credential     string
+	CredentialHint string
+	// Plan 是套餐的显示名，Tier 是套餐档次（free、pro、ultra），不知道时为空。
+	Plan           string
+	Tier           string
 	Status         string // enabled | disabled
 	DisabledReason string
 	// MaxConcurrency 是单独设置的并发上限，0 表示跟随全局默认值。
 	MaxConcurrency int
-	ModelsJSON     string // 模型目录快照（原始 JSON 文本），含上下文窗口
-	SyncedAt       int64  // 上次同步的 Unix 毫秒
-	// ModelsRefreshedAt 是模型目录上次刷新的 Unix 毫秒，同步和后台刷新都会更新。
+	ModelsJSON     string // 模型目录（JSON，见 upstream.MarshalModels）
+	// ModelsRefreshedAt 是模型目录上次刷新的 Unix 毫秒。
 	ModelsRefreshedAt int64
-	// SubscriptionJSON 是 getUsageLimits 返回的订阅和额度（JSON，见 kiro.UsageLimits），SubscriptionCheckedAt 是上次查询的 Unix 毫秒。
-	SubscriptionJSON      string
-	SubscriptionCheckedAt int64
+	// QuotaJSON 是额度窗口（JSON，见 upstream.MarshalQuota），还没查过时为空串；QuotaRefreshedAt 是上次查询的 Unix 毫秒。
+	QuotaJSON        string
+	QuotaRefreshedAt int64
+	SyncedAt         int64 // 上次导入或手动同步的 Unix 毫秒
 	// ProxyID 是绑定的代理，0 表示直连；ProxyURL 是它的地址（明文，已解密），ProxyDisabled 是它是否停用，
 	// 读账号时一起带出。
 	ProxyID       int64
@@ -51,9 +54,9 @@ func (a *Account) Enabled() bool { return a.Status == StatusEnabled }
 
 func nowMs() int64 { return time.Now().UnixMilli() }
 
-// CreateAccount 插入一个账号；machine_id（同一个 Key）冲突时返回 ErrConflict。
+// CreateAccount 插入一个账号（快照的刷新时间都记成 SyncedAt）；identity（同一个上游账号）冲突时返回 ErrConflict。
 func (s *Store) CreateAccount(ctx context.Context, enc Encryptor, a *Account) error {
-	keyEnc, err := enc.Encrypt(a.APIKey)
+	credEnc, err := enc.Encrypt(a.Credential)
 	if err != nil {
 		return err
 	}
@@ -65,14 +68,18 @@ func (s *Store) CreateAccount(ctx context.Context, enc Encryptor, a *Account) er
 	if a.ModelsJSON == "" {
 		a.ModelsJSON = "[]"
 	}
+	a.ModelsRefreshedAt = a.SyncedAt
+	if a.QuotaJSON != "" {
+		a.QuotaRefreshedAt = a.SyncedAt
+	}
 	res, err := s.execCtx(ctx, `
 		INSERT INTO accounts
-		  (email,name,api_key_enc,machine_id,region,status,disabled_reason,models_json,synced_at,created_at,updated_at,
-		   models_refreshed_at,subscription_json,subscription_checked_at,proxy_id)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-		ON CONFLICT(machine_id) DO NOTHING`,
-		a.Email, a.Name, keyEnc, a.MachineID, a.Region, a.Status, a.DisabledReason, a.ModelsJSON, a.SyncedAt, a.CreatedAt, a.UpdatedAt,
-		a.SyncedAt, a.SubscriptionJSON, a.SyncedAt, nullID(a.ProxyID))
+		  (identity,credential_enc,credential_hint,email,name,plan,tier,status,disabled_reason,models_json,models_refreshed_at,
+		   quota_json,quota_refreshed_at,synced_at,proxy_id,created_at,updated_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT(identity) DO NOTHING`,
+		a.Identity, credEnc, a.CredentialHint, a.Email, a.Name, a.Plan, a.Tier, a.Status, a.DisabledReason, a.ModelsJSON,
+		a.ModelsRefreshedAt, a.QuotaJSON, a.QuotaRefreshedAt, a.SyncedAt, nullID(a.ProxyID), a.CreatedAt, a.UpdatedAt)
 	if err != nil {
 		return err
 	}
@@ -87,16 +94,15 @@ func (s *Store) CreateAccount(ctx context.Context, enc Encryptor, a *Account) er
 	return nil
 }
 
-// ErrConflict 表示唯一约束冲突（如同一个 Key 已导入）。
+// ErrConflict 表示唯一约束冲突（如同一个账号已导入）。
 var ErrConflict = errors.New("store: conflict")
 
 func scanAccount(enc Encryptor, row interface{ Scan(...any) error }) (*Account, error) {
 	var a Account
-	var keyEnc, proxyEnc, tags string
-	if err := row.Scan(&a.ID, &a.Email, &a.Name, &keyEnc, &a.MachineID, &a.Region, &a.Status, &a.DisabledReason,
-		&a.MaxConcurrency, &a.ModelsJSON, &a.SyncedAt, &a.CreatedAt, &a.UpdatedAt,
-		&a.ModelsRefreshedAt, &a.SubscriptionJSON, &a.SubscriptionCheckedAt,
-		&a.ProxyID, &proxyEnc, &a.ProxyDisabled, &a.GroupID, &tags); err != nil {
+	var credEnc, proxyEnc, tags string
+	if err := row.Scan(&a.ID, &a.Identity, &credEnc, &a.CredentialHint, &a.Email, &a.Name, &a.Plan, &a.Tier, &a.Status,
+		&a.DisabledReason, &a.MaxConcurrency, &a.ModelsJSON, &a.ModelsRefreshedAt, &a.QuotaJSON, &a.QuotaRefreshedAt,
+		&a.SyncedAt, &a.CreatedAt, &a.UpdatedAt, &a.ProxyID, &proxyEnc, &a.ProxyDisabled, &a.GroupID, &tags); err != nil {
 		return nil, err
 	}
 	a.Tags = []string{}
@@ -109,14 +115,14 @@ func scanAccount(enc Encryptor, row interface{ Scan(...any) error }) (*Account, 
 			return nil, err
 		}
 	}
-	if a.APIKey, err = enc.Decrypt(keyEnc); err != nil {
+	if a.Credential, err = enc.Decrypt(credEnc); err != nil {
 		return nil, err
 	}
 	return &a, nil
 }
 
-const accountCols = `id,email,name,api_key_enc,machine_id,region,status,disabled_reason,max_concurrency,models_json,synced_at,
-	created_at,updated_at,models_refreshed_at,subscription_json,subscription_checked_at,COALESCE(proxy_id,0),
+const accountCols = `id,identity,credential_enc,credential_hint,email,name,plan,tier,status,disabled_reason,max_concurrency,
+	models_json,models_refreshed_at,quota_json,quota_refreshed_at,synced_at,created_at,updated_at,COALESCE(proxy_id,0),
 	COALESCE((SELECT p.url_enc FROM proxies p WHERE p.id = accounts.proxy_id),''),
 	COALESCE((SELECT p.status = 'disabled' FROM proxies p WHERE p.id = accounts.proxy_id),0),COALESCE(group_id,0),
 	(SELECT json_group_array(tag) FROM (SELECT tag FROM account_tags t WHERE t.account_id = accounts.id ORDER BY t.rowid))`
@@ -131,9 +137,9 @@ func (s *Store) GetAccount(ctx context.Context, enc Encryptor, id int64) (*Accou
 	return a, err
 }
 
-// GetAccountByMachineID 按 machine_id（同一个 Key）读取账号，没有时返回 ErrNotFound。
-func (s *Store) GetAccountByMachineID(ctx context.Context, enc Encryptor, machineID string) (*Account, error) {
-	row := s.reader.QueryRowContext(ctx, `SELECT `+accountCols+` FROM accounts WHERE machine_id=?`, machineID)
+// GetAccountByIdentity 按上游身份读取账号，没有时返回 ErrNotFound。
+func (s *Store) GetAccountByIdentity(ctx context.Context, enc Encryptor, identity string) (*Account, error) {
+	row := s.reader.QueryRowContext(ctx, `SELECT `+accountCols+` FROM accounts WHERE identity=?`, identity)
 	a, err := scanAccount(enc, row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -178,21 +184,41 @@ func (s *Store) ListEnabledAccounts(ctx context.Context, enc Encryptor) ([]*Acco
 	return out, rows.Err()
 }
 
-// UpdateAccountSync 在一次同步后回写邮箱、区域、模型目录和订阅（额度）。
-func (s *Store) UpdateAccountSync(ctx context.Context, a *Account) error {
-	a.UpdatedAt = nowMs()
-	_, err := s.execCtx(ctx, `
-		UPDATE accounts SET email=?,region=?,models_json=?,synced_at=?,updated_at=?,
-		  models_refreshed_at=?,subscription_json=?,subscription_checked_at=?
-		WHERE id=?`,
-		a.Email, a.Region, a.ModelsJSON, a.SyncedAt, a.UpdatedAt, a.SyncedAt, a.SubscriptionJSON, a.SyncedAt, a.ID)
+// UpdateAccountCredential 换掉账号的凭据和称呼（重新导入同一个账号时用）。
+func (s *Store) UpdateAccountCredential(ctx context.Context, enc Encryptor, id int64, credential, hint string) error {
+	credEnc, err := enc.Encrypt(credential)
+	if err != nil {
+		return err
+	}
+	_, err = s.execCtx(ctx, `UPDATE accounts SET credential_enc=?,credential_hint=?,updated_at=? WHERE id=?`,
+		credEnc, hint, nowMs(), id)
 	return err
 }
 
-// UpdateAccountModels 只更新账号的模型目录（含额度）和刷新时间（运行中刷新目录、后台刷新额度时用），不动凭据和身份。
-func (s *Store) UpdateAccountModels(ctx context.Context, id int64, modelsJSON string) error {
+// AccountSnapshot 是一次刷新拿到的上游快照（见 UpdateAccountSnapshot）。空串的字段这次没取到，不改。
+type AccountSnapshot struct {
+	Email, Plan, Tier string
+	ModelsJSON        string
+	QuotaJSON         string
+}
+
+// UpdateAccountSnapshot 回写一次刷新拿到的快照，更新对应部分的刷新时间；synced 为真（导入、手动同步）时同时记同步时间。
+// 账号不存在时返回 ErrNotFound。
+func (s *Store) UpdateAccountSnapshot(ctx context.Context, id int64, snap AccountSnapshot, synced bool) error {
 	now := nowMs()
-	res, err := s.execCtx(ctx, `UPDATE accounts SET models_json=?,models_refreshed_at=?,updated_at=? WHERE id=?`, modelsJSON, now, now, id)
+	res, err := s.execCtx(ctx, `
+		UPDATE accounts SET
+		  email = COALESCE(NULLIF(?1,''), email),
+		  plan = COALESCE(NULLIF(?2,''), plan),
+		  tier = COALESCE(NULLIF(?3,''), tier),
+		  models_json = COALESCE(NULLIF(?4,''), models_json),
+		  models_refreshed_at = CASE WHEN ?4 <> '' THEN ?6 ELSE models_refreshed_at END,
+		  quota_json = COALESCE(NULLIF(?5,''), quota_json),
+		  quota_refreshed_at = CASE WHEN ?5 <> '' THEN ?6 ELSE quota_refreshed_at END,
+		  synced_at = CASE WHEN ?7 THEN ?6 ELSE synced_at END,
+		  updated_at = ?6
+		WHERE id = ?8`,
+		snap.Email, snap.Plan, snap.Tier, snap.ModelsJSON, snap.QuotaJSON, now, synced, id)
 	if err != nil {
 		return err
 	}
@@ -200,14 +226,6 @@ func (s *Store) UpdateAccountModels(ctx context.Context, id int64, modelsJSON st
 		return ErrNotFound
 	}
 	return nil
-}
-
-// SetAccountSubscription 更新账号的订阅信息和检查时间（后台定期检查时用）。
-func (s *Store) SetAccountSubscription(ctx context.Context, id int64, subscriptionJSON string) error {
-	now := nowMs()
-	_, err := s.execCtx(ctx, `UPDATE accounts SET subscription_json=?,subscription_checked_at=?,updated_at=? WHERE id=?`,
-		subscriptionJSON, now, now, id)
-	return err
 }
 
 // SetAccountMaxConcurrency 设置账号单独的并发上限，0 表示跟随全局默认值。

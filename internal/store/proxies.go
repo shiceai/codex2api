@@ -18,7 +18,7 @@ type Proxy struct {
 	// Status 是 enabled / disabled：停用的不参与自动分配，绑定它的账号暂停调度。
 	Status string
 	// EgressIP、EgressCountry 等是最近一次测试拿到的出口：IP、国家（两位代码）、地区、城市、运营商；
-	// CheckError 是最近一次测试的失败原因；ConnectMs 是服务器和代理建立 TCP 连接的耗时，LatencyMs 是经代理连上 Kiro 后
+	// CheckError 是最近一次测试的失败原因；ConnectMs 是服务器和代理建立 TCP 连接的耗时，LatencyMs 是经代理连上上游后
 	// 在同一连接上再请求一次的往返（都是毫秒，0 表示没测出来）。
 	EgressIP      string
 	EgressCountry string
@@ -165,7 +165,7 @@ func (s *Store) DeleteProxy(ctx context.Context, id int64) error {
 }
 
 // ProxyCheck 是一次代理测试的结果。IP 为空表示没拿到出口（连不上代理）；Error 不为空表示测试没通过
-// （连不上代理，或出口拿到了但经代理连不上 Kiro）。ConnectMs、LatencyMs 见 Proxy，为 0 表示没测出来。
+// （连不上代理，或出口拿到了但经代理连不上上游）。ConnectMs、LatencyMs 见 Proxy，为 0 表示没测出来。
 type ProxyCheck struct {
 	IP, Country, Region, City, Org string
 	ConnectMs, LatencyMs           int64

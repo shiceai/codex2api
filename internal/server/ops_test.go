@@ -91,7 +91,7 @@ func TestOpsAdmin(t *testing.T) {
 	if resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil, `{"tos_pause":true,"tos_pause_hours":2}`); resp.StatusCode != http.StatusOK {
 		t.Fatalf("开启封禁保护失败：%d %s", resp.StatusCode, readBody(resp))
 	}
-	postImport(t, srv, "/api/admin/accounts/import", `{"api_key":"rt-ops"}`)
+	postImport(t, srv, "/api/admin/accounts/import", `{"credential":"rt-ops"}`)
 	var checks struct {
 		Checks []opsCheck `json:"checks"`
 	}

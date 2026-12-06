@@ -27,9 +27,9 @@ type Policy struct {
 	RateLimitRetryDelay time.Duration
 	// ServerErrorCooldown 是上游 5xx 后该账号这个模型的休息时间，0 表示不休息。
 	ServerErrorCooldown time.Duration
-	// QuotaRefresh 是后台刷新各账号额度（credit）的间隔，0 表示不刷新（只在同步时更新）。
+	// QuotaRefresh 是后台刷新各账号额度的间隔，0 表示不刷新（只在同步时更新）。
 	QuotaRefresh time.Duration
-	// LowQuota 是避让阈值（0～1 的比例）：账号剩余 credit 低于它时先选别的账号，0 表示不避让。
+	// LowQuota 是避让阈值（0～1 的比例）：账号这个模型的剩余额度低于它时先选别的账号，0 表示不避让。
 	LowQuota float64
 	// StreamIdleTimeout 是流式响应中途两次从上游读到数据的最长间隔，超过就断开；0 表示不断开。
 	StreamIdleTimeout time.Duration
@@ -49,7 +49,7 @@ type Policy struct {
 
 // DefaultPolicy 是未配置时的设置。5xx 休息时间按小号池取得较短：一两个号的池子不能因为一次 500
 // 整体停很久。等冷却默认 30 秒：容量不足（10 秒）、5xx 休息（30 秒）这类短冷却等得到，瞬时限流（60 秒起）和额度耗尽不等。
-// 流式空闲 300 秒：Kiro 把工具调用里很长的参数值生成完才一起发，模型写大文件时上游几分钟没有数据（Opus 5.5 约 33 token/秒，
+// 流式空闲 300 秒：上游可能把工具调用里很长的参数生成完才一起发，模型写大文件时几分钟没有数据（按 33 token/秒算，
 // 写 4,000 token 以上就超过 2 分钟）；300 秒约够写 1 万 token。
 func DefaultPolicy() Policy {
 	return Policy{

@@ -60,13 +60,13 @@ func main() {
 
 // run 启动服务，直到收到退出信号或需要重启（在线升级、撤销），关停后返回是否要重启。
 func run(cfg config.Config) (restart bool) {
-	// 开发联调：在同进程内另起一个模拟上游，并把令牌/上游地址指向它。
-	if cfg.EmbedMock {
-		base := startMockUpstream(cfg.MockAddr)
-		cfg.RuntimeBase = base
-		cfg.ManagementBase = base
-		slog.Info("模拟上游已启动", "base", base)
+	// Codex 上游还没接入，只能接内置模拟上游（同进程另起一个假上游，适配指向它）开发联调。
+	if !cfg.EmbedMock {
+		fatal("Codex 上游还没接入；本机开发设 CODEX2API_EMBED_MOCK=true 接内置模拟上游")
 	}
+	base := startMockUpstream(cfg.MockAddr)
+	up := &mockupstream.Adapter{Base: base}
+	slog.Info("模拟上游已启动", "base", base)
 
 	if cfg.AdminPassword == "" && !cfg.AllowNoAdminAuth {
 		fatal("CODEX2API_ADMIN_PASSWORD 未设置；本机开发可设 CODEX2API_ALLOW_NO_ADMIN_AUTH=true 跳过管理端鉴权")
@@ -95,7 +95,7 @@ func run(cfg config.Config) (restart bool) {
 		slog.Warn("数据库被更新的版本改过结构，当前程序可能不兼容；请换回新版本，或恢复升级前的备份", "migrations", unknown)
 	}
 
-	svc, err := server.NewService(context.Background(), cfg, st, enc)
+	svc, err := server.NewService(context.Background(), cfg, st, enc, up)
 	if err != nil {
 		fatal("初始化服务失败", "err", err)
 	}
@@ -174,7 +174,7 @@ func startMockUpstream(addr string) string {
 		fatal("启动模拟上游失败", "err", err)
 	}
 	go func() {
-		_ = http.Serve(ln, mockupstream.Handler())
+		_ = http.Serve(ln, mockupstream.NewServer())
 	}()
 	return "http://" + ln.Addr().String()
 }

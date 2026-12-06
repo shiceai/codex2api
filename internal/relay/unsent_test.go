@@ -11,9 +11,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/codex2api/internal/kiro"
 	"github.com/shiceai/codex2api/internal/logx"
+	"github.com/shiceai/codex2api/internal/mockupstream"
+	"github.com/shiceai/codex2api/internal/outbound"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
+
+// splitAdapter 的生成请求发到另一个地址（data），控制面仍是模拟上游。
+type splitAdapter struct {
+	*mockupstream.Adapter
+	data *mockupstream.Adapter
+}
+
+func (s splitAdapter) Send(ctx context.Context, hc *http.Client, a upstream.Account, token string, req *upstream.Request) (*upstream.Call, error) {
+	return s.data.Send(ctx, hc, a, token, req)
+}
 
 // useRuntime 换一个数据面地址重建 relay（控制面仍是模拟上游，调度设置照旧），模拟连不上上游或上游中途断开。
 func (e *env) useRuntime(base string) {
@@ -22,8 +34,8 @@ func (e *env) useRuntime(base string) {
 	if err := e.relay.Close(context.Background()); err != nil {
 		e.t.Fatal(err)
 	}
-	client := kiro.NewClient(kiro.Options{RuntimeBase: base, ManagementBase: e.base})
-	e.relay = New(client, e.store, e.enc)
+	up := splitAdapter{Adapter: &mockupstream.Adapter{Base: e.base}, data: &mockupstream.Adapter{Base: base}}
+	e.relay = New(up, outbound.NewRoutes(), e.store, e.enc)
 	e.relay.SetPolicy(p)
 	if err := e.relay.Reload(context.Background()); err != nil {
 		e.t.Fatal(err)
@@ -57,7 +69,7 @@ func TestUnsentRetriedOnSameAccount(t *testing.T) {
 	e.useRuntime("https://" + dropConns(t))
 	ctx := logx.WithRequestID(context.Background(), "r-unsent")
 	start := time.Now()
-	_, err := e.relay.Generate(ctx, Request{Messages: messages(sonnet)})
+	_, err := e.relay.Generate(ctx, Request{Body: reqBody(standard), Model: standard})
 	var re *Error
 	if !errors.As(err, &re) || re.Status != http.StatusServiceUnavailable {
 		t.Fatalf("应回 503，实际 %v", err)
@@ -79,7 +91,7 @@ func TestUnsentRetriedOnSameAccount(t *testing.T) {
 	}
 }
 
-// 请求发到上游之后连接断开：上游可能已经开始生成、扣了 credit，不在同一账号重试，只换号；只有一个账号时直接回 503。
+// 请求发到上游之后连接断开：上游可能已经开始生成、扣了额度，不在同一账号重试，只换号；只有一个账号时直接回 503。
 func TestSentFailureNotRetriedOnSameAccount(t *testing.T) {
 	e := newEnv(t, "a")
 	var hits atomic.Int32
@@ -93,7 +105,7 @@ func TestSentFailureNotRetriedOnSameAccount(t *testing.T) {
 	defer srv.Close()
 	e.useRuntime(srv.URL)
 	ctx := logx.WithRequestID(context.Background(), "r-sent")
-	_, err := e.relay.Generate(ctx, Request{Messages: messages(sonnet)})
+	_, err := e.relay.Generate(ctx, Request{Body: reqBody(standard), Model: standard})
 	var re *Error
 	if !errors.As(err, &re) || re.Status != http.StatusServiceUnavailable {
 		t.Fatalf("应回 503，实际 %v", err)

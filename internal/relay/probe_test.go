@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shiceai/codex2api/internal/kiro"
 	"github.com/shiceai/codex2api/internal/logx"
 	"github.com/shiceai/codex2api/internal/mockupstream"
 	"github.com/shiceai/codex2api/internal/store"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
 func TestProbe(t *testing.T) {
@@ -41,7 +41,7 @@ func TestProbe(t *testing.T) {
 		t.Fatalf("ok probe: %+v", res)
 	}
 	if !strings.Contains(e.up.LastHeader("a").Get("Authorization"), "Bearer a") {
-		t.Fatal("应用账号 a 的 Key")
+		t.Fatal("应用账号 a 的令牌")
 	}
 
 	// 模型不在目录里、账号不存在。
@@ -55,7 +55,7 @@ func TestProbe(t *testing.T) {
 	// 限流：和正常请求一样冷却。
 	e.up.Script("a", mockupstream.Capacity)
 	res = probe("a", "m2")
-	if res.OK || res.Kind != string(kiro.KindModelCapacity) || res.CooldownMs <= 0 {
+	if res.OK || res.Kind != string(upstream.KindModelCapacity) || res.CooldownMs <= 0 {
 		t.Fatalf("429 probe: %+v", res)
 	}
 	cooled := false
@@ -66,8 +66,8 @@ func TestProbe(t *testing.T) {
 		t.Fatal("want m2 cooling after probe 429")
 	}
 
-	// 账号被停用：停用账号。
-	e.up.Script("b", mockupstream.Suspended)
+	// 账号被封：停用账号。
+	e.up.Script("b", mockupstream.Banned)
 	res = probe("b", "m1")
 	if res.OK || res.Disabled != ReasonSuspended {
 		t.Fatalf("suspended probe: %+v", res)
@@ -84,10 +84,10 @@ func TestProbe(t *testing.T) {
 		t.Fatalf("b re-enabled by probe: %s", s)
 	}
 
-	// Key 无效：停用账号。
-	e.up.Script("c", mockupstream.InvalidKey)
+	// 令牌无效：停用账号。
+	e.up.Script("c", mockupstream.InvalidToken)
 	res = probe("c", "m1")
-	if res.OK || res.Kind != string(kiro.KindUnauthorized) || res.Disabled != ReasonInvalidKey {
+	if res.OK || res.Kind != string(upstream.KindUnauthorized) || res.Disabled != ReasonUnauthorized {
 		t.Fatalf("invalid key probe: %+v", res)
 	}
 	if s, _ := status("c"); s != store.StatusDisabled {
@@ -97,14 +97,14 @@ func TestProbe(t *testing.T) {
 	// 用量：检测和正常请求一样记一条（API Key 为 ProbeKeyID，调用方是管理端），不记并发占用。
 	rec, d := e.usageByRequest("probe-a-m1")
 	if rec.APIKeyID != ProbeKeyID || rec.AccountID != e.ids["a"] || rec.StatusCode != http.StatusOK || rec.Stream ||
-		rec.ClientIP != "10.0.0.9" || rec.UserAgent != "admin-ui" || rec.TotalTokens == 0 || rec.Credits == nil {
+		rec.ClientIP != "10.0.0.9" || rec.UserAgent != "admin-ui" || rec.TotalTokens == 0 {
 		t.Fatalf("probe success usage: %+v", rec)
 	}
 	if d.Slot != nil || len(d.Attempts) != 1 || d.Attempts[0].Result != "success" {
 		t.Fatalf("probe success detail: %+v", d)
 	}
 	rec, d = e.usageByRequest("probe-a-m2")
-	if rec.StatusCode != http.StatusTooManyRequests || d.Error == nil || d.Error.Kind != string(kiro.KindModelCapacity) ||
+	if rec.StatusCode != http.StatusTooManyRequests || d.Error == nil || d.Error.Kind != string(upstream.KindModelCapacity) ||
 		len(d.Attempts) != 1 || d.Attempts[0].CooldownMs <= 0 {
 		t.Fatalf("probe 429 usage: %+v %+v", rec, d)
 	}

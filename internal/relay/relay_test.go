@@ -12,34 +12,35 @@ import (
 	"time"
 
 	"github.com/shiceai/codex2api/internal/cryptox"
-	"github.com/shiceai/codex2api/internal/kiro"
 	"github.com/shiceai/codex2api/internal/logx"
 	"github.com/shiceai/codex2api/internal/mockupstream"
+	"github.com/shiceai/codex2api/internal/outbound"
 	"github.com/shiceai/codex2api/internal/store"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
 // 测试用的模型：模拟上游的默认目录里都有。
 const (
-	sonnet = "claude-sonnet-4.5"
-	haiku  = "claude-haiku-4.5"
-	opus   = "claude-opus-5.5"
+	standard = "mock-standard"
+	mini     = "mock-mini"
+	large    = "mock-max"
 )
 
 type env struct {
 	t     *testing.T
 	relay *Relay
-	up    *mockupstream.Upstream
+	up    *mockupstream.Server
 	base  string // 模拟上游的地址
 	store *store.Store
 	enc   *cryptox.Cipher
-	ids   map[string]int64 // API Key → 账号 ID
+	ids   map[string]int64 // 令牌 → 账号 ID
 }
 
-// newEnv 构造 relay 和模拟上游，accounts 是各账号的 API Key，按顺序入库。账号没有模型目录（什么模型都放行），
+// newEnv 构造 relay 和模拟上游，accounts 是各账号的令牌（也是身份），按顺序入库。账号没有模型目录（什么模型都放行），
 // 要目录的测试用 setCatalog。
 func newEnv(t *testing.T, accounts ...string) *env {
 	t.Helper()
-	up := mockupstream.New()
+	up := mockupstream.NewServer()
 	srv := httptest.NewServer(up)
 	t.Cleanup(srv.Close)
 
@@ -54,14 +55,13 @@ func newEnv(t *testing.T, accounts ...string) *env {
 	}
 	e := &env{t: t, up: up, base: srv.URL, store: st, enc: enc, ids: map[string]int64{}}
 	for _, key := range accounts {
-		a := &store.Account{Email: key + "@example.com", APIKey: key, MachineID: kiro.MachineID(key)}
+		a := &store.Account{Email: key + "@example.com", Identity: key, Credential: key}
 		if err := st.CreateAccount(context.Background(), enc, a); err != nil {
 			t.Fatal(err)
 		}
 		e.ids[key] = a.ID
 	}
-	client := kiro.NewClient(kiro.Options{RuntimeBase: srv.URL, ManagementBase: srv.URL})
-	e.relay = New(client, st, enc)
+	e.relay = New(&mockupstream.Adapter{Base: srv.URL}, outbound.NewRoutes(), st, enc)
 	t.Cleanup(func() { e.relay.Close(context.Background()) })
 	// 这些测试发的是同样的请求，靠轮询分散到不同账号；会话粘性另有测试（affinity_test.go）。
 	// 换号次数用完时立即返回，不等冷却；等冷却另有测试（TestCooldownWait）。
@@ -76,17 +76,17 @@ func newEnv(t *testing.T, accounts ...string) *env {
 }
 
 func catalogJSON(models ...string) string {
-	catalog := make([]kiro.ModelInfo, 0, len(models))
+	catalog := make([]upstream.Model, 0, len(models))
 	for _, m := range models {
-		catalog = append(catalog, kiro.ModelInfo{ID: m, MaxInputTokens: 200000})
+		catalog = append(catalog, upstream.Model{ID: m, MaxInputTokens: 200000})
 	}
-	return kiro.MarshalModels(catalog)
+	return upstream.MarshalModels(catalog)
 }
 
 // setCatalog 给账号写入模型目录并重新加载号池。
 func (e *env) setCatalog(key string, models ...string) {
 	e.t.Helper()
-	if err := e.store.UpdateAccountModels(context.Background(), e.ids[key], catalogJSON(models...)); err != nil {
+	if err := e.store.UpdateAccountSnapshot(context.Background(), e.ids[key], store.AccountSnapshot{ModelsJSON: catalogJSON(models...)}, false); err != nil {
 		e.t.Fatal(err)
 	}
 	if err := e.relay.Reload(context.Background()); err != nil {
@@ -94,16 +94,27 @@ func (e *env) setCatalog(key string, models ...string) {
 	}
 }
 
-// messages 是一条只有一句用户消息的请求。
-func messages(model string) *kiro.MessagesRequest {
-	return &kiro.MessagesRequest{Model: model, MaxTokens: 100,
-		Messages: []kiro.Message{{Role: "user", Content: kiro.Content{{Type: "text", Text: "hi"}}}}}
+// reqBody 是一条只有一句用户消息的 Responses 请求体。
+func reqBody(model string) []byte {
+	return []byte(fmt.Sprintf(`{"model":%q,"input":[{"role":"user","content":[{"type":"input_text","text":"hi"}]}]}`, model))
+}
+
+// setQuota 给账号写入额度窗口并重新加载号池。
+func (e *env) setQuota(key string, windows ...upstream.QuotaWindow) {
+	e.t.Helper()
+	snap := store.AccountSnapshot{QuotaJSON: upstream.MarshalQuota(windows)}
+	if err := e.store.UpdateAccountSnapshot(context.Background(), e.ids[key], snap, false); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := e.relay.Reload(context.Background()); err != nil {
+		e.t.Fatal(err)
+	}
 }
 
 // generate 发一次请求并读完、关闭响应，返回状态码、响应体和服务账号的 Key。
 func (e *env) generate(model string, stream bool) (int, string, string, error) {
 	e.t.Helper()
-	return e.generateReq(context.Background(), Request{Messages: messages(model), Stream: stream})
+	return e.generateReq(context.Background(), Request{Body: reqBody(model), Model: model, Stream: stream})
 }
 
 func (e *env) generateReq(ctx context.Context, req Request) (int, string, string, error) {
@@ -161,12 +172,12 @@ func TestGenerateRetryAndFailover(t *testing.T) {
 		name   string
 		script []int
 	}{
-		{"Key 无效换号", []int{mockupstream.InvalidKey}},
+		{"令牌无效换号", []int{mockupstream.InvalidToken}},
 		{"额度耗尽换号", []int{mockupstream.QuotaExhausted}},
 		{"限流换号", []int{mockupstream.RateLimited}},
 		{"容量不足换号", []int{mockupstream.Capacity}},
 		{"5xx 换号", []int{500}},
-		{"版本太旧换号", []int{mockupstream.VersionTooOld}},
+		{"适配建议换号", []int{mockupstream.Unsupported}},
 		{"连接断开换号", []int{mockupstream.DropConn}},
 		{"200 但第一帧是错误，同样换号", []int{mockupstream.FirstFrameError}},
 	}
@@ -178,7 +189,7 @@ func TestGenerateRetryAndFailover(t *testing.T) {
 				p.RateLimitRetryDelay = 0
 				e.relay.SetPolicy(p)
 				e.up.Script("a", tc.script...)
-				status, body, key, err := e.generate(sonnet, stream)
+				status, body, key, err := e.generate(standard, stream)
 				if err != nil || status != http.StatusOK || key != "b" {
 					t.Fatalf("期望 b 返回 200，实际 %s %d %v %s", key, status, err, body)
 				}
@@ -204,16 +215,16 @@ func TestCooldownScope(t *testing.T) {
 			p := e.relay.Policy()
 			p.RateLimitRetryDelay = 0
 			e.relay.SetPolicy(p)
-			e.setCatalog("a", sonnet, haiku)
-			e.setCatalog("b", sonnet, haiku)
+			e.setCatalog("a", standard, mini)
+			e.setCatalog("b", standard, mini)
 			e.up.Script("a", tc.code)
-			if _, _, key, _ := e.generate(sonnet, false); key != "b" {
+			if _, _, key, _ := e.generate(standard, false); key != "b" {
 				t.Fatalf("应换到 b，实际 %s", key)
 			}
-			if got := e.servedBy(sonnet, 3); got["a"] != 0 {
-				t.Fatalf("a 的 %s 冷却中不应再被选中，实际 %v", sonnet, got)
+			if got := e.servedBy(standard, 3); got["a"] != 0 {
+				t.Fatalf("a 的 %s 冷却中不应再被选中，实际 %v", standard, got)
 			}
-			got := e.servedBy(haiku, 4)
+			got := e.servedBy(mini, 4)
 			if tc.allModels && got["a"] != 0 {
 				t.Fatalf("额度耗尽时 a 的其它模型也应冷却，实际 %v", got)
 			}
@@ -228,16 +239,10 @@ func TestCooldownScope(t *testing.T) {
 func TestQuotaCooldownUntilReset(t *testing.T) {
 	e := newEnv(t, "a", "b")
 	reset := time.Now().Add(72 * time.Hour)
-	raw := fmt.Sprintf(`{"nextDateReset":%d,"usageBreakdownList":[{"resourceType":"CREDIT","currentUsage":100,"usageLimit":100}]}`, reset.Unix())
-	if err := e.store.SetAccountSubscription(context.Background(), e.ids["a"], raw); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.relay.Reload(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	e.setQuota("a", upstream.QuotaWindow{Name: "每周", Remaining: 0, Reset: reset})
 	e.up.Script("a", mockupstream.QuotaExhausted)
 	e.up.Script("b", mockupstream.QuotaExhausted)
-	_, _, _, err := e.generate(sonnet, false)
+	_, _, _, err := e.generate(standard, false)
 	if re := relayError(t, err); re.Status != http.StatusTooManyRequests {
 		t.Fatalf("都额度耗尽时应返回 429，实际 %d", re.Status)
 	}
@@ -258,12 +263,12 @@ func TestAllAccountsLimited(t *testing.T) {
 	e.relay.SetPolicy(p)
 	e.up.Script("a", mockupstream.Capacity)
 	e.up.Script("b", mockupstream.Capacity)
-	_, _, _, err := e.generate(sonnet, false)
+	_, _, _, err := e.generate(standard, false)
 	re := relayError(t, err)
 	if re.Status != http.StatusTooManyRequests || re.RetryAfter < 9*time.Second || re.RetryAfter > 11*time.Second {
 		t.Fatalf("全部容量不足时应返回 429 和约 10 秒的 Retry-After，实际 %d %v", re.Status, re.RetryAfter)
 	}
-	_, _, _, err = e.generate(sonnet, false)
+	_, _, _, err = e.generate(standard, false)
 	if re := relayError(t, err); re.Status != http.StatusTooManyRequests || !errors.Is(err, ErrNoAccount) {
 		t.Fatalf("全部冷却中时应直接返回 429，实际 %d %v", re.Status, err)
 	}
@@ -274,7 +279,7 @@ func TestAllAccountsLimited(t *testing.T) {
 
 func TestNoAccount(t *testing.T) {
 	e := newEnv(t)
-	_, _, _, err := e.generate(sonnet, false)
+	_, _, _, err := e.generate(standard, false)
 	if re := relayError(t, err); re.Status != http.StatusServiceUnavailable || !errors.Is(err, ErrNoAccount) {
 		t.Fatalf("没有账号时应返回 503（ErrNoAccount），实际 %d %v", re.Status, err)
 	}
@@ -290,7 +295,7 @@ func TestMaxAttempts(t *testing.T) {
 		for _, k := range []string{"a", "b", "c", "d"} {
 			e.up.Script(k, 500)
 		}
-		_, _, _, err := e.generate(sonnet, false)
+		_, _, _, err := e.generate(standard, false)
 		if re := relayError(t, err); re.Status != http.StatusServiceUnavailable {
 			t.Fatalf("全部 5xx 时应返回 503，实际 %d", re.Status)
 		}
@@ -309,7 +314,7 @@ func TestClientErrorReturned(t *testing.T) {
 	e := newEnv(t, "a", "b")
 	e.up.Script("a", mockupstream.BadRequest)
 	ctx := logx.WithRequestID(context.Background(), "req-400")
-	_, err := e.relay.Generate(ctx, Request{Messages: messages(sonnet)})
+	_, err := e.relay.Generate(ctx, Request{Body: reqBody(standard), Model: standard})
 	re := relayError(t, err)
 	if re.Status != http.StatusBadRequest || re.Code != "INVALID_ARGUMENT" || re.Message != "Improperly formed request." {
 		t.Fatalf("应返回 400 和上游说明，实际 %+v", re)
@@ -326,10 +331,10 @@ func TestClientErrorReturned(t *testing.T) {
 	}
 }
 
-// 请求本身转换不了（比如没有用户消息）：不选号、不发上游，返回 400 并记一条用量。
+// 请求不齐（比如没有请求体）：不选号、不发上游，返回 400 并记一条用量。
 func TestInvalidRequestRejectedLocally(t *testing.T) {
 	e := newEnv(t, "a")
-	_, err := e.relay.Generate(context.Background(), Request{Messages: &kiro.MessagesRequest{Model: sonnet}})
+	_, err := e.relay.Generate(context.Background(), Request{Model: standard})
 	if re := relayError(t, err); re.Status != http.StatusBadRequest {
 		t.Fatalf("应返回 400，实际 %+v", re)
 	}
@@ -345,7 +350,7 @@ func TestInvalidRequestRejectedLocally(t *testing.T) {
 	}
 }
 
-// 403：账号被停用的停用账号、不换号；Key 无效的停用账号、换号；其它 403 不换号也不动账号。不换号的改写成 503。
+// 账号被封（403）的停用账号、不换号；令牌无效（401）的停用账号、换号；其它 403 不换号也不动账号。不换号的改写成 503。
 func TestForbiddenHandling(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -353,8 +358,8 @@ func TestForbiddenHandling(t *testing.T) {
 		disabled string // 期望的停用原因，空表示不停用
 		retried  bool   // 本次请求是否换号
 	}{
-		{"账号被停用", mockupstream.Suspended, ReasonSuspended, false},
-		{"Key 无效", mockupstream.InvalidKey, ReasonInvalidKey, true},
+		{"账号被封", mockupstream.Banned, ReasonSuspended, false},
+		{"令牌无效", mockupstream.InvalidToken, ReasonUnauthorized, true},
 		{"原因不明", mockupstream.Forbidden, "", false},
 	}
 	for _, tc := range cases {
@@ -363,13 +368,13 @@ func TestForbiddenHandling(t *testing.T) {
 			var events []Event
 			e.relay.SetEventHandler(func(ev Event) { events = append(events, ev) })
 			e.up.Script("a", tc.code)
-			status, _, key, err := e.generate(sonnet, false)
+			status, _, key, err := e.generate(standard, false)
 			if tc.retried {
 				if err != nil || status != http.StatusOK || key != "b" {
 					t.Fatalf("应换到 b 成功：%d %s %v", status, key, err)
 				}
 			} else {
-				if re := relayError(t, err); re.Status != http.StatusServiceUnavailable || strings.Contains(re.Message, "suspended") {
+				if re := relayError(t, err); re.Status != http.StatusServiceUnavailable || strings.Contains(re.Message, "banned") {
 					t.Fatalf("403 应改写成 503 且不带上游细节，实际 %+v", re)
 				}
 				if e.gen("b") != 0 {
@@ -387,31 +392,32 @@ func TestForbiddenHandling(t *testing.T) {
 				t.Fatalf("应停用 a 并记原因 %q，实际 %s %q", tc.disabled, acc.Status, acc.DisabledReason)
 			}
 			want := EventAccountBanned
-			if tc.code == mockupstream.InvalidKey {
+			if tc.code == mockupstream.InvalidToken {
 				want = EventTokenInvalid
 			}
 			if len(events) != 1 || events[0].Type != want || events[0].AccountID != e.ids["a"] {
 				t.Fatalf("应发出 %s 事件：%+v", want, events)
 			}
-			if got := e.servedBy(sonnet, 2); got["a"] != 0 {
+			if got := e.servedBy(standard, 2); got["a"] != 0 {
 				t.Fatalf("停用后不应再选 a：%v", got)
 			}
 		})
 	}
 }
 
-// 版本太旧：换号重试。
-func TestVersionUnsupportedRetries(t *testing.T) {
+// 上游特有的失败按适配的建议处理：模拟上游的 Unsupported 建议换号重试、不冷却。
+func TestAdviceRetries(t *testing.T) {
 	e := newEnv(t, "a", "b")
-	e.up.Script("a", mockupstream.VersionTooOld)
-	if status, _, key, err := e.generate(sonnet, false); err != nil || status != http.StatusOK || key != "b" {
+	e.up.Script("a", mockupstream.Unsupported)
+	if status, _, key, err := e.generate(standard, false); err != nil || status != http.StatusOK || key != "b" {
 		t.Fatalf("应换到 b 成功：%d %s %v", status, key, err)
 	}
-	if ua := e.up.LastHeader("b").Get("User-Agent"); !strings.Contains(ua, "appVersion-"+kiro.DefaultVersion) {
-		t.Fatalf("数据面应声明 CLI 版本：%s", ua)
-	}
 	if cds := e.relay.Cooldowns()[e.ids["a"]]; len(cds) != 0 {
-		t.Fatalf("版本太旧不冷却账号：%+v", cds)
+		t.Fatalf("建议不冷却时不冷却账号：%+v", cds)
+	}
+	acc, _ := e.store.GetAccount(context.Background(), e.enc, e.ids["a"])
+	if acc.Status != store.StatusEnabled {
+		t.Fatalf("不应停用 a：%s", acc.Status)
 	}
 }
 
@@ -433,7 +439,7 @@ func TestTransientRateLimitBackoff(t *testing.T) {
 		}
 		return time.Until(cds[0].Until)
 	}
-	_, _, _, err := e.generate(sonnet, false)
+	_, _, _, err := e.generate(standard, false)
 	if re := relayError(t, err); re.Status != http.StatusTooManyRequests {
 		t.Fatalf("唯一的账号被限流时应返回 429，实际 %d", re.Status)
 	}
@@ -441,7 +447,7 @@ func TestTransientRateLimitBackoff(t *testing.T) {
 		t.Fatalf("第一次应冷却约 300ms，实际 %v", d)
 	}
 	time.Sleep(350 * time.Millisecond)
-	_, _, _, _ = e.generate(sonnet, false)
+	_, _, _, _ = e.generate(standard, false)
 	if d := cooldownOfA(); d > 600*time.Millisecond || d < 450*time.Millisecond {
 		t.Fatalf("连续第二次应冷却约 600ms，实际 %v", d)
 	}
@@ -456,7 +462,7 @@ func TestTransientRateLimitRetryDelay(t *testing.T) {
 	e.up.Script("a", mockupstream.RateLimited)
 
 	start := time.Now()
-	status, _, _, err := e.generate(sonnet, false)
+	status, _, _, err := e.generate(standard, false)
 	elapsed := time.Since(start)
 	if err != nil || status != http.StatusOK {
 		t.Fatalf("a 限流后应换 b 成功：%d %v", status, err)
@@ -482,7 +488,7 @@ func TestRateLimitRetryDelayCanceled(t *testing.T) {
 		cancel()
 	}()
 	start := time.Now()
-	resp, err := e.relay.Generate(ctx, Request{Messages: messages(sonnet)})
+	resp, err := e.relay.Generate(ctx, Request{Body: reqBody(standard), Model: standard})
 	if resp != nil {
 		resp.Close()
 	}
@@ -497,7 +503,7 @@ func TestRateLimitRetryDelayCanceled(t *testing.T) {
 // 响应关闭时归还并发名额。
 func TestResponseCloseReleasesSlot(t *testing.T) {
 	e := newEnv(t, "a")
-	resp, err := e.relay.Generate(context.Background(), Request{Messages: messages(sonnet)})
+	resp, err := e.relay.Generate(context.Background(), Request{Body: reqBody(standard), Model: standard})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -511,25 +517,27 @@ func TestResponseCloseReleasesSlot(t *testing.T) {
 	}
 }
 
-// 请求头带账号的 Key 和由它派生的设备标识；请求体的模型是规范化后的 Kiro 模型 ID，响应里回客户端写的模型名。
+// 适配用账号自己的令牌发请求；发给上游的模型是 Request.Model（别名解析后的），不是请求体里客户端写的。
 func TestRequestShapePerAccount(t *testing.T) {
 	e := newEnv(t, "a")
-	status, body, _, err := e.generateReq(context.Background(), Request{Messages: messages("claude-sonnet-4-5-20250929"), RequestModel: "my-alias"})
+	status, out, _, err := e.generateReq(context.Background(), Request{Body: reqBody("my-alias"), Model: standard, RequestModel: "my-alias"})
 	if err != nil || status != http.StatusOK {
 		t.Fatalf("%d %v", status, err)
 	}
-	h := e.up.LastHeader("a")
-	if h.Get("Authorization") != "Bearer a" || h.Get("Tokentype") != "API_KEY" || h.Get("X-Amz-Target") == "" {
+	if h := e.up.LastHeader("a"); h.Get("Authorization") != "Bearer a" {
 		t.Fatalf("请求头不对：%v", h)
 	}
-	if !strings.Contains(body, "(claude-sonnet-4.5)") || !strings.Contains(body, `"model":"my-alias"`) {
-		t.Fatalf("应发规范化后的模型、回客户端写的模型名：%s", body)
+	if got := e.up.LastBody("a"); got["model"] != standard || got["stream"] != true {
+		t.Fatalf("请求体不对：%v", got)
+	}
+	if !strings.Contains(out, "(mock-standard)") {
+		t.Fatalf("响应应是上游的回复：%s", out)
 	}
 }
 
 func TestUsageRecordedOnClose(t *testing.T) {
 	e := newEnv(t, "a")
-	e.up.Script("a", http.StatusOK, mockupstream.WithTokenUsage, mockupstream.BadRequest)
+	e.up.Script("a", http.StatusOK, http.StatusOK, mockupstream.BadRequest)
 	cases := []struct {
 		reqID  string
 		stream bool
@@ -541,8 +549,8 @@ func TestUsageRecordedOnClose(t *testing.T) {
 	}
 	for _, tc := range cases {
 		ctx := logx.WithRequestID(context.Background(), tc.reqID)
-		req := Request{Messages: messages(opus), Stream: tc.stream, APIKeyID: 9}
-		req.Messages.OutputConfig = &kiro.OutputConfig{Effort: "high"}
+		req := Request{Body: []byte(`{"model":"mock-max","input":"hi","reasoning":{"effort":"high"}}`), Model: large,
+			Reasoning: "high", Protocol: store.ProtocolOpenAIResponses, Stream: tc.stream, APIKeyID: 9}
 		resp, err := e.relay.Generate(ctx, req)
 		if tc.status != 200 {
 			if err == nil {
@@ -579,26 +587,25 @@ func TestUsageRecordedOnClose(t *testing.T) {
 			t.Fatalf("缺少请求 %s 的用量记录", tc.reqID)
 		}
 		if r.StatusCode != tc.status || r.Stream != tc.stream || r.AccountID != e.ids["a"] || r.APIKeyID != 9 ||
-			r.ResolvedModel != opus || r.Reasoning != "high" || r.Protocol != store.ProtocolAnthropic {
+			r.ResolvedModel != large || r.Reasoning != "high" || r.Protocol != store.ProtocolOpenAIResponses {
 			t.Fatalf("请求 %s 的用量记录不对：%+v", tc.reqID, r)
 		}
 		if (r.FirstTokenMs != nil) != tc.stream {
 			t.Fatalf("请求 %s 的首字延迟不对：%v", tc.reqID, r.FirstTokenMs)
 		}
 	}
-	// 非流式：上游没报 token，输入按上下文百分比（1.5% × 200K = 3000 减输出）估算，缓存读写留空；credit 记上。
-	plain := byID["req-plain"]
-	if plain.PromptTokens < 2900 || plain.PromptTokens > 3000 || plain.CachedTokens != nil || plain.CacheWriteTokens != nil ||
-		plain.Credits == nil || *plain.Credits != 0.25 {
-		t.Fatalf("估算用量不对：%+v", plain)
+	// 成功的请求（流式、非流式都一样）记上游报的用量：输入含读缓存，输出含思考。
+	for _, id := range []string{"req-plain", "req-stream"} {
+		r := byID[id]
+		if r.PromptTokens != 30 || r.OutputTokens != 7 || r.TotalTokens != 37 || r.CachedTokens == nil || *r.CachedTokens != 20 ||
+			r.ThoughtsTokens == nil || *r.ThoughtsTokens != 3 {
+			t.Fatalf("请求 %s 的用量不对：%+v", id, r)
+		}
 	}
-	// 流式：上游报了 tokenUsage，输入含缓存读写。
-	st := byID["req-stream"]
-	if st.PromptTokens != 60 || st.OutputTokens != 7 || st.TotalTokens != 67 || st.CachedTokens == nil || *st.CachedTokens != 20 ||
-		st.CacheWriteTokens == nil || *st.CacheWriteTokens != 10 || *st.FirstTokenMs > st.LatencyMs {
-		t.Fatalf("上游报的用量不对：%+v", st)
+	if st := byID["req-stream"]; *st.FirstTokenMs > st.LatencyMs {
+		t.Fatalf("首字延迟不应超过总耗时：%+v", st)
 	}
-	if byID["req-error"].Credits != nil || byID["req-error"].TotalTokens != 0 {
+	if byID["req-error"].TotalTokens != 0 {
 		t.Fatalf("失败的请求没有用量：%+v", byID["req-error"])
 	}
 }
@@ -606,23 +613,23 @@ func TestUsageRecordedOnClose(t *testing.T) {
 // 没有账号的目录里有请求的模型：刷新一次目录（限频），刷新后有了就能请求；仍没有返回 ErrModelNotFound。
 func TestUnknownModelRefreshesCatalog(t *testing.T) {
 	e := newEnv(t, "a")
-	e.setCatalog("a", sonnet)
-	e.up.SetCatalog("a", sonnet, "claude-opus-5.5")
+	e.setCatalog("a", standard)
+	e.up.SetCatalog("a", standard, "mock-max")
 
-	status, body, _, err := e.generate("claude-opus-5.5", false)
-	if err != nil || status != http.StatusOK || !strings.Contains(body, "(claude-opus-5.5)") {
+	status, body, _, err := e.generate("mock-max", false)
+	if err != nil || status != http.StatusOK || !strings.Contains(body, "(mock-max)") {
 		t.Fatalf("刷新目录后应能请求新模型：%d %v %s", status, err, body)
 	}
 	acc, err := e.store.GetAccount(context.Background(), e.enc, e.ids["a"])
-	if err != nil || !strings.Contains(acc.ModelsJSON, "claude-opus-5.5") {
+	if err != nil || !strings.Contains(acc.ModelsJSON, "mock-max") {
 		t.Fatalf("刷新后的目录应落库：%v %v", acc, err)
 	}
 
 	// 限频期间再遇到未知模型不再刷新。
-	if _, _, _, err := e.generate("claude-opus-9", false); !errors.Is(err, ErrModelNotFound) {
+	if _, _, _, err := e.generate("mock-next", false); !errors.Is(err, ErrModelNotFound) {
 		t.Fatalf("应返回 ErrModelNotFound，实际 %v", err)
 	}
-	if _, ok := e.relay.LookupModel(context.Background(), nil, "claude-opus-9"); ok {
+	if _, ok := e.relay.LookupModel(context.Background(), nil, "mock-next"); ok {
 		t.Fatal("不存在的模型不应找到")
 	}
 	if _, control := e.up.Calls("a"); control != 1 {
@@ -633,8 +640,8 @@ func TestUnknownModelRefreshesCatalog(t *testing.T) {
 	e.relay.catalogMu.Lock()
 	e.relay.lastCatalogRefresh = time.Now().Add(-catalogRefreshInterval)
 	e.relay.catalogMu.Unlock()
-	e.up.SetCatalog("a", sonnet, "claude-opus-5.5", "claude-opus-9")
-	if m, ok := e.relay.LookupModel(context.Background(), nil, "claude-opus-9"); !ok || m.ID != "claude-opus-9" {
+	e.up.SetCatalog("a", standard, "mock-max", "mock-next")
+	if m, ok := e.relay.LookupModel(context.Background(), nil, "mock-next"); !ok || m.ID != "mock-next" {
 		t.Fatalf("间隔过后查模型应触发刷新并找到新模型，实际 %+v %v", m, ok)
 	}
 }

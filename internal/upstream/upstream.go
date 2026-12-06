@@ -1,0 +1,115 @@
+// Package upstream 是通用层看到的上游：上游适配实现的接口（凭据导入、取令牌、刷新额度和模型目录、发请求、失败分类），
+// 以及双方共用的数据形态（模型目录、额度窗口、用量、失败分类）。通用层只认这里的东西，不出现某个上游的特例。
+//
+// 中间格式是 OpenAI Responses：入站把客户端请求转成 Responses 请求体交给执行层，适配把上游的响应解包成 Responses 的
+// 事件流（见 Stream）。
+package upstream
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"time"
+)
+
+// Upstream 是一个上游适配。方法都可以并发调用。hc 是这个账号出口（直连或绑定的代理）上的客户端，见 outbound.Routes：
+// 控制面请求（导入、刷新）用 Control，生成请求用 Data。
+type Upstream interface {
+	// Import 解析管理端粘贴的凭据并向上游核对：认出账号身份，取第一份快照（邮箱、套餐、模型目录、额度）。
+	// 凭据不对或上游拒绝时返回 error（上游的拒绝是 *Failure）。
+	Import(ctx context.Context, hc *http.Client, raw string) (*Imported, error)
+	// Token 返回调用上游用的访问令牌。上游拒绝（凭据失效等）时返回 *Failure。
+	Token(ctx context.Context, hc *http.Client, a Account) (string, error)
+	// Refresh 刷新账号的模型目录和（或）额度（what），只填要的部分；上游拒绝时返回 *Failure。
+	Refresh(ctx context.Context, hc *http.Client, a Account, token string, what Parts) (Snapshot, error)
+	// Send 发一个生成请求。拿到上游响应（含非 2xx）就返回；连不上时返回 error，请求没完整发出去时包成
+	// outbound.NotSentError。2xx 时 Call.Stream 是 Responses 事件流（不管客户端要不要流式，适配都按流式取）。
+	Send(ctx context.Context, hc *http.Client, a Account, token string, req *Request) (*Call, error)
+	// Classify 给非 2xx 的上游响应分类。now 用于换算 Retry-After 等恢复时间。
+	Classify(status int, h http.Header, body []byte, now time.Time) Failure
+}
+
+// Account 是适配看到的账号：身份和解密后的凭据（格式由适配自己定）。
+type Account struct {
+	ID         int64
+	Identity   string
+	Credential string
+}
+
+// Imported 是一次导入的结果。
+type Imported struct {
+	// Identity 是账号在上游的身份，同一个账号重复导入时相同（防重复导入）。
+	Identity string
+	// Credential 是要存的凭据（通用层加密落库），Hint 是界面和日志里的称呼（打过码，不含凭据）。
+	Credential string
+	Hint       string
+	Snapshot   Snapshot
+}
+
+// Parts 是 Refresh 要刷新的部分。
+type Parts uint8
+
+const (
+	PartModels Parts = 1 << iota
+	PartQuota
+)
+
+// Snapshot 是账号在上游的快照。Models、Quota 为 nil 表示这次没取（或上游没给），通用层保留旧的。
+type Snapshot struct {
+	Email string
+	// Plan 是套餐的显示名，Tier 是套餐档次（TierFree 等），决定没单独设置时的并发上限；不知道时为空。
+	Plan   string
+	Tier   string
+	Models []Model
+	Quota  []QuotaWindow
+}
+
+// 套餐档次：通用层按档次取默认并发上限，适配把上游的套餐归到其中一档。
+const (
+	TierFree  = "free"
+	TierPro   = "pro"
+	TierUltra = "ultra"
+)
+
+// Model 是模型目录里的一个模型。目录按适配推荐的顺序排，第一个是账号检测默认用的模型（便宜、快）。
+type Model struct {
+	ID              string `json:"id"`
+	Name            string `json:"name,omitempty"`
+	MaxInputTokens  int    `json:"max_input_tokens,omitempty"`
+	MaxOutputTokens int    `json:"max_output_tokens,omitempty"`
+}
+
+// Request 是一次生成请求。Body 是客户端的 Responses 请求体（入站已转好），Model 是要用的模型（别名解析后，
+// 和 Body 里的可能不同，以它为准）。适配按上游的要求改写后发出。
+type Request struct {
+	Model string
+	Body  []byte
+}
+
+// Call 是一次 Send 的结果。
+type Call struct {
+	Status int
+	Proto  string
+	Header http.Header
+	// HeaderAt 是收到上游响应头的时间。
+	HeaderAt time.Time
+	// RequestID 是上游给的请求 ID（排查用），没有时为空。
+	RequestID string
+	// Body 非 2xx 时是上游的错误体（交给 Classify）；2xx 时同 Stream。
+	Body io.ReadCloser
+	// Stream 是 2xx 时的 Responses 事件流，非 2xx 时为 nil。
+	Stream *Stream
+	// Sent 是实际发给上游的请求体（失败时做请求摘要、保存正文用）。
+	Sent []byte
+}
+
+// Pinger 是适配可以另外实现的接口：给出测代理延迟用的地址（上游的接入点，不带账号信息、不碰生成和额度接口）。
+// 代理测试经代理请求它两次，第二次在已建好的连接上的往返就是延迟。不实现时代理测试只测出口。
+type Pinger interface {
+	PingURL() string
+}
+
+// ErrInvalidCredential 表示导入的凭据格式不对（没联网就发现了）。适配用 fmt.Errorf("%w：…", ErrInvalidCredential)
+// 带上说明，管理端原样显示。
+var ErrInvalidCredential = errors.New("凭据格式不对")
