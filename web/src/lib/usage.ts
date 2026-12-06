@@ -1,7 +1,8 @@
 import type { FailureSource, UsageAffinity, UsageRecord } from '@/api/client'
 
 // 用量和冷却里的结果分类对应的中文名：后端 upstream.Kind（上游错误的通用分类），加上 success、transport，
-// 以及没拿到上游响应的失败（relay 的 Kind* 常量）和流式中途断开。上游适配特有的分类原样显示。
+// 以及没拿到上游响应的失败（relay 的 Kind* 常量）和流式中途断开，最后是 Codex 适配特有的分类（codex.Kind*）。
+// 不认识的分类原样显示。
 export const resultLabels: Record<string, string> = {
   success: '成功',
   transport: '连接失败',
@@ -23,6 +24,9 @@ export const resultLabels: Record<string, string> = {
   model_not_allowed: '密钥不允许该模型',
   stream_idle: '流式空闲超时',
   pool_paused: '号池暂停',
+  model_unsupported: '账号不支持该模型',
+  identity_verification: '需要身份验证',
+  cloudflare_challenge: 'Cloudflare 拦截',
 }
 
 // 失败来源：状态列在状态码前标出错误是谁给的（label），悬停说明里写全（hint）。

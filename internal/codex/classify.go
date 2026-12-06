@@ -20,6 +20,13 @@ const (
 	KindChallenge upstream.Kind = "cloudflare_challenge"
 )
 
+var _ upstream.KindLister = (*Adapter)(nil)
+
+// Kinds 列出 Codex 特有的失败分类（用量里归到上游返回的失败）。
+func (a *Adapter) Kinds() []upstream.Kind {
+	return []upstream.Kind{KindModelUnsupported, KindVerification, KindChallenge}
+}
+
 const (
 	modelUnsupportedCooldown = 30 * time.Minute
 	challengeCooldown        = 5 * time.Minute
