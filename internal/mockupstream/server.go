@@ -65,12 +65,14 @@ type Server struct {
 	script   map[string][]int
 	catalogs map[string][]string
 	quota    map[string][]Window
-	plans    map[string]Plan
-	gen      map[string]int
-	control  map[string]int
-	bodies   map[string]map[string]any
-	headers  map[string]http.Header
-	failCtl  map[string]int
+	// headerQuota 是在生成请求的响应头里带的额度窗口（X-Mock-Quota，见 SetHeaderQuota）。
+	headerQuota map[string][]Window
+	plans       map[string]Plan
+	gen         map[string]int
+	control     map[string]int
+	bodies      map[string]map[string]any
+	headers     map[string]http.Header
+	failCtl     map[string]int
 	// revoked 是生成请求回过 401 的令牌：刷新（/v1/token）也被拒，像上游作废了的凭据。
 	revoked map[string]bool
 	seq     int
@@ -81,7 +83,8 @@ type Server struct {
 // NewServer 构造假上游。
 func NewServer() *Server {
 	return &Server{script: map[string][]int{}, catalogs: map[string][]string{}, quota: map[string][]Window{},
-		plans: map[string]Plan{}, gen: map[string]int{}, control: map[string]int{}, bodies: map[string]map[string]any{},
+		headerQuota: map[string][]Window{},
+		plans:       map[string]Plan{}, gen: map[string]int{}, control: map[string]int{}, bodies: map[string]map[string]any{},
 		headers: map[string]http.Header{}, failCtl: map[string]int{}, revoked: map[string]bool{}}
 }
 
@@ -104,6 +107,14 @@ func (s *Server) SetQuota(token string, windows ...Window) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.quota[token] = windows
+}
+
+// SetHeaderQuota 让账号的生成请求（任何状态码）在响应头 X-Mock-Quota 里带上这些额度窗口（JSON，同额度接口），
+// 测被动更新额度用。不设时不带。
+func (s *Server) SetHeaderQuota(token string, windows ...Window) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.headerQuota[token] = windows
 }
 
 // SetPlan 设置账号的套餐。
@@ -188,6 +199,12 @@ func (s *Server) quotaInfo(w http.ResponseWriter, r *http.Request) {
 	if !hasPlan {
 		plan = Plan{Name: "Mock Pro", Tier: "pro"}
 	}
+	writeJSON(w, http.StatusOK, map[string]any{"email": token + "@example.com", "plan": plan.Name, "tier": plan.Tier,
+		"windows": windowList(windows)})
+}
+
+// windowList 是额度窗口在额度接口和 X-Mock-Quota 里的形态（同 upstream.QuotaWindow 的 JSON）。
+func windowList(windows []Window) []map[string]any {
 	list := make([]map[string]any, 0, len(windows))
 	for _, win := range windows {
 		item := map[string]any{"name": win.Name, "remaining": win.Remaining, "period_ms": win.Period.Milliseconds()}
@@ -199,8 +216,7 @@ func (s *Server) quotaInfo(w http.ResponseWriter, r *http.Request) {
 		}
 		list = append(list, item)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"email": token + "@example.com", "plan": plan.Name, "tier": plan.Tier,
-		"windows": list})
+	return list
 }
 
 func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
@@ -239,7 +255,12 @@ func (s *Server) generate(w http.ResponseWriter, r *http.Request) {
 	if status == InvalidToken {
 		s.revoked[token] = true
 	}
+	hq, hasHQ := s.headerQuota[token]
 	s.mu.Unlock()
+	if hasHQ {
+		raw, _ := json.Marshal(windowList(hq))
+		w.Header().Set("X-Mock-Quota", string(raw))
+	}
 	if token == "" {
 		status = InvalidToken
 	}

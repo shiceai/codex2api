@@ -308,6 +308,25 @@ func (p *Pool) Reload(ctx context.Context) error {
 	return nil
 }
 
+// SetQuota 换上账号的额度窗口（生成请求的响应头里带来的），只改内存快照：复制一份账号换掉额度，其余不变；
+// 账号不在号池里时什么都不做。落库由调用方负责。
+func (p *Pool) SetQuota(accountID int64, windows []upstream.QuotaWindow) {
+	p.reloadMu.Lock()
+	defer p.reloadMu.Unlock()
+	cur := p.snapshot()
+	for i, a := range cur {
+		if a.ID != accountID {
+			continue
+		}
+		next := slices.Clone(cur)
+		na := *a
+		na.quota = windows
+		next[i] = &na
+		p.accounts.Store(&next)
+		return
+	}
+}
+
 // LoadCooldowns 从库读回未过期的冷却（顺手清理过期的），合并进内存。启动时调用一次；
 // 运行中内存是准的，库只是持久化副本。
 func (p *Pool) LoadCooldowns(ctx context.Context) error {

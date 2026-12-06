@@ -58,6 +58,8 @@ type Relay struct {
 
 	affinity *affinityStore // 会话粘性：对话上次用的账号
 	tokens   *tokenCache    // 各账号的访问令牌（见 token.go）
+	// quotaHeaders 是响应头里的额度落库的限频和后台写（见 quotaheader.go）。
+	quotaHeaders *quotaHeaders
 
 	// onEvent 是值得告警的事件回调（见 events.go），SetEventHandler 在开始服务前设置；为 nil 时不通知。
 	onEvent func(Event)
@@ -89,7 +91,8 @@ func (r *Relay) SetPricing(p *pricing.Service) {
 // 用完调用 Close。
 func New(up upstream.Upstream, routes *outbound.Routes, st *store.Store, enc store.Encryptor) *Relay {
 	r := &Relay{up: up, routes: routes, pool: pool.New(st, enc), store: st, enc: enc, usage: newUsageWriter(st),
-		capture: newCapturer(st), affinity: newAffinityStore(affinityLimit), tokens: newTokenCache()}
+		capture: newCapturer(st), affinity: newAffinityStore(affinityLimit), tokens: newTokenCache(),
+		quotaHeaders: newQuotaHeaders()}
 	r.cfg.Store(&runtimeConfig{})
 	r.SetPolicy(DefaultPolicy())
 	return r
@@ -129,6 +132,7 @@ func (r *Relay) Cooldowns() map[int64][]pool.CooldownInfo {
 func (r *Relay) Close(ctx context.Context) error {
 	r.stopQuotaRefresh(ctx)
 	r.stopPauseTimer()
+	r.quotaHeaders.close(ctx)
 	err := r.usage.Close(ctx)
 	if cerr := r.capture.close(ctx); err == nil {
 		err = cerr
@@ -817,6 +821,7 @@ func (r *Relay) callAccount(ctx context.Context, cfg *runtimeConfig, lease *pool
 		}
 		return nil, err
 	}
+	r.noteQuotaHeader(ctx, account, up.Header)
 	switch {
 	case up.Stream != nil && req.Stream:
 		up.Body = watchIdle(up.Stream, up.Stream.LastRead, cfg.policy.StreamIdleTimeout, cancel)

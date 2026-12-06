@@ -26,7 +26,23 @@ const KindUnsupported upstream.Kind = "mock_unsupported"
 // tokenMaxLen 是令牌的最大长度，防止把整段文本当成令牌。
 const tokenMaxLen = 512
 
-var _ upstream.Upstream = (*Adapter)(nil)
+var (
+	_ upstream.Upstream      = (*Adapter)(nil)
+	_ upstream.QuotaReporter = (*Adapter)(nil)
+)
+
+// QuotaFromHeader 取假上游在响应头 X-Mock-Quota 里带的额度窗口（整组换掉）。
+func (a *Adapter) QuotaFromHeader(h http.Header, _ []upstream.QuotaWindow, _ time.Time) ([]upstream.QuotaWindow, bool) {
+	raw := h.Get("X-Mock-Quota")
+	if raw == "" {
+		return nil, false
+	}
+	var windows []upstream.QuotaWindow
+	if json.Unmarshal([]byte(raw), &windows) != nil {
+		return nil, false
+	}
+	return windows, true
+}
 
 // Import 认出令牌，取模型目录和额度作为第一份快照。
 func (a *Adapter) Import(ctx context.Context, hc *http.Client, raw string) (*upstream.Imported, error) {

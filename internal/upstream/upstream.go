@@ -121,6 +121,14 @@ type Pinger interface {
 	PingURL() string
 }
 
+// QuotaReporter 是适配可以另外实现的接口：上游在生成请求的响应头里带了额度时，从里面取出额度窗口，执行层顺带更新
+// 账号的额度（号池马上换上，库里按账号限频写），不用等后台刷新。
+type QuotaReporter interface {
+	// QuotaFromHeader 从生成请求的响应头（任何状态码）取额度窗口。current 是账号现在的窗口：响应头只带了一部分时，
+	// 其余的从它里面保留。响应头里没有额度时 ok 为 false。
+	QuotaFromHeader(h http.Header, current []QuotaWindow, now time.Time) (windows []QuotaWindow, ok bool)
+}
+
 // ErrInvalidCredential 表示导入的凭据格式不对（没联网就发现了）。适配用 fmt.Errorf("%w：…", ErrInvalidCredential)
 // 带上说明，管理端原样显示。
 var ErrInvalidCredential = errors.New("凭据格式不对")
