@@ -1,5 +1,5 @@
-// 额度：Kiro 的额度按账号算（credit），不分模型。账号页的额度条、详情共用。
-import type { Account, Credits } from '@/api/client'
+// 额度：上游的额度统一成额度窗口（名称、适用的模型、剩余比例、重置时间）。账号页的额度条、详情共用。
+import type { Account, QuotaWindow } from '@/api/client'
 
 export type Severity = 'ok' | 'warning' | 'critical'
 export function severity(remaining: number): Severity {
@@ -19,31 +19,21 @@ export function fmtPercent(remaining: number): string {
   return `${Math.floor(remaining * 100)}%`
 }
 
-// creditsLeft 返回剩余 credit 的比例（0～1），没有额度数据或总量为 0 时为 null。
-export function creditsLeft(c: Credits | null | undefined): number | null {
-  if (!c || c.limit <= 0) return null
-  return Math.max(c.limit - c.used, 0) / c.limit
+// tightest 返回剩余最少的窗口（号池按适用窗口里最紧的避让），没有窗口时为 null。
+export function tightest(windows: QuotaWindow[] | null | undefined): QuotaWindow | null {
+  if (!windows?.length) return null
+  return windows.reduce((a, w) => (w.remaining < a.remaining ? w : a))
 }
 
-// fmtCredits 是 credit 的写法：最多两位小数，去掉多余的 0。
-export function fmtCredits(n: number): string {
-  return n.toLocaleString(undefined, { maximumFractionDigits: 2 })
-}
-
-// fmtCreditUsage 是用量里 credit 消耗的写法：1 以上最多两位小数；不到 1 保留三位有效数字（如 0.00025、0.187）；
-// 上游没报为 —。
-export function fmtCreditUsage(n: number | null | undefined): string {
-  if (n == null) return '—'
-  if (n === 0) return '0'
-  if (n >= 1) return n.toLocaleString(undefined, { maximumFractionDigits: 2 })
-  if (n < 0.00001) return '<0.00001'
-  return String(Number(n.toPrecision(3)))
+// isLow 判断剩余比例是否低于避让阈值（百分比，0 为不避让）。
+export function isLow(remaining: number, lowQuota: number): boolean {
+  return lowQuota > 0 && remaining * 100 < lowQuota
 }
 
 // quotaStale 判断账号的额度数据是否可能已过期：停用的账号不再刷新；启用的超过两个刷新间隔（再加 5 分钟余量）没刷新，
 // 关了后台刷新时超过一天。
 export function quotaStale(account: Account, quotaRefresh: number): boolean {
-  const at = account.subscription?.checked_at
+  const at = account.quota_refreshed_at
   if (!at) return false
   if (account.status !== 'enabled') return true
   const limit = quotaRefresh > 0 ? quotaRefresh * 2000 + 5 * 60_000 : 24 * 3600_000

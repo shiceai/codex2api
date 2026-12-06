@@ -4,7 +4,7 @@ import type { UsageLog } from '@/api/client'
 import HttpStatus from '@/components/HttpStatus.vue'
 import { Badge } from '@/components/ui/badge'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { resultLabel, sourceHints, sourceLabels, stopReasonInfo } from '@/lib/usage'
+import { resultLabel, sourceHints, sourceLabels, stopReasonInfo, stopReasonRaw } from '@/lib/usage'
 
 // 用量记录的状态码。失败的在状态码后面用标签标出来源（上游、网关、网络、客户端），悬停显示来源、失败分类、上游原因码和说明；
 // 成功但中途重试过的（换号，或代理偶发连不上时同一账号再试），悬停显示前面每次失败的账号和分类。状态码保持在列的正中，成功、失败上下对齐。
@@ -20,7 +20,7 @@ const retried = computed(() => (failure.value ? [] : attempts.value.slice(0, -1)
 const source = computed(() => props.record.source)
 // 回复不完整的结束原因（失败的记录没有结束原因）。
 const stop = computed(() => {
-  const info = stopReasonInfo(props.record.detail?.stop_reason)
+  const info = stopReasonInfo(props.record.detail?.stop_reason, props.record.detail?.upstream_stop_reason)
   return info?.short ? info : undefined
 })
 // 状态码后面的标签：失败的来源，或回复不完整的原因。
@@ -77,7 +77,7 @@ const tipTitle = computed(() => {
         <div class="font-semibold">{{ stop.label }}</div>
         <div>{{ stop.hint }}</div>
         <div class="opacity-70">
-          {{ record.detail?.stop_reason }}<template v-if="record.detail?.upstream_stop_reason"> · 上游 {{ record.detail.upstream_stop_reason }}</template>
+          {{ stopReasonRaw(record.detail?.stop_reason, record.detail?.upstream_stop_reason) }}
         </div>
       </TooltipContent>
     </Tooltip>

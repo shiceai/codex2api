@@ -2,12 +2,11 @@
 import { computed } from 'vue'
 import type { ModelStat } from '@/api/client'
 import { fmtCost } from '@/lib/cost'
-import { fmtCreditUsage } from '@/lib/quota'
 import { fmtNum, fmtTokens } from '@/lib/utils'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 
-// 概览的"今日模型用量"：按请求数排的前几个模型（客户端请求的模型名），条形是占今日请求的比例，下面是 Token、
-// credit 和按官方价算的费用，两者并列看各模型的比值。
+// 概览的"今日模型用量"：按请求数排的前几个模型（客户端请求的模型名），条形是占今日请求的比例，下面是 Token
+// 和按官方价算的费用。
 const props = defineProps<{ models: ModelStat[] }>()
 
 const LIMIT = 6
@@ -35,7 +34,6 @@ const more = computed(() => Math.max(0, props.models.length - LIMIT))
           </div>
           <div class="mt-1 flex gap-3 text-xs text-muted-foreground tabular-nums">
             <span>{{ fmtTokens(m.total_tokens) }} Token</span>
-            <span>{{ fmtCreditUsage(m.credits) }} credit</span>
             <span class="ml-auto" :class="m.cost_nanos != null && 'text-foreground'">{{ fmtCost(m.cost_nanos) }}</span>
           </div>
         </li>

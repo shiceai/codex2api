@@ -33,40 +33,14 @@ export interface GuideClient {
   id: string
   label: string
   intro: string // 一句话步骤
-  steps?: string[] // 没有代码时的分步说明（Cherry Studio）
   snippets: Snippet[]
   notes: string[] // 要点，最多三条
 }
 
-// buildClients 按接口地址、Key、模型生成各客户端的示例。base 不带结尾的 /。
+// buildClients 按接口地址、Key、模型生成各客户端的示例。base 不带结尾的 /。入站接口目前只有 OpenAI Responses。
 export function buildClients(base: string, key: string, model: string): GuideClient[] {
   const k = key || keyPlaceholder
   return [
-    {
-      id: 'claude-code',
-      label: 'Claude Code',
-      intro: '设好两个环境变量后启动 Claude Code。',
-      snippets: [
-        { label: 'bash / zsh', code: `export ANTHROPIC_BASE_URL=${base}\nexport ANTHROPIC_AUTH_TOKEN=${k}\nclaude` },
-        { label: 'PowerShell', code: `$env:ANTHROPIC_BASE_URL = "${base}"\n$env:ANTHROPIC_AUTH_TOKEN = "${k}"\nclaude` },
-      ],
-      notes: [
-        `Claude Code 发来的模型名（如 claude-sonnet-5-5）会自动对应号池里的模型，不用加别名；要用别的模型：claude --model ${model}`,
-        'Key 要放在 ANTHROPIC_AUTH_TOKEN：放在 ANTHROPIC_API_KEY 时，没登录过的 Claude Code 会提示 Not logged in。',
-      ],
-    },
-    {
-      id: 'anthropic',
-      label: 'Anthropic SDK',
-      intro: 'base_url 填接口地址（不带 /v1），api_key 填你的 Key。',
-      snippets: [
-        {
-          label: 'Python',
-          code: `from anthropic import Anthropic\n\nclient = Anthropic(base_url="${base}", api_key="${k}")\nresp = client.messages.create(\n    model="${model}",\n    max_tokens=1024,\n    messages=[{"role": "user", "content": "你好"}],\n)\nprint(resp.content[0].text)`,
-        },
-      ],
-      notes: ['要思考时传 thinking 参数；思考块带签名，多轮对话时原样带回。'],
-    },
     {
       id: 'codex',
       label: 'Codex',
@@ -78,41 +52,22 @@ export function buildClients(base: string, key: string, model: string): GuideCli
           code: `model = "${model}"\nmodel_provider = "codex2api"\n\n[model_providers.codex2api]\nname = "Codex2API"\nbase_url = "${base}/v1"\nenv_key = "CODEX2API_KEY"\nwire_api = "responses"`,
         },
       ],
-      notes: [
-        'Codex 不认识 Claude 模型名，启动时提示 "Model metadata ... not found"，不影响使用；这时没有 apply_patch，改文件走命令行。',
-        '思考强度跟 model_reasoning_effort（默认 medium），思考摘要照常显示。',
-        'Codex 的内置网页搜索（web_search）上游没有对应，会被去掉。',
-      ],
+      notes: ['思考强度跟 model_reasoning_effort，原样交给上游。'],
     },
     {
       id: 'openai',
       label: 'OpenAI SDK',
-      intro: 'Base URL 填接口地址加 /v1，API Key 填你的 Key。',
+      intro: 'Base URL 填接口地址加 /v1，API Key 填你的 Key，用 Responses 接口。',
       snippets: [
         {
           label: 'Python',
-          code: `from openai import OpenAI\n\nclient = OpenAI(base_url="${base}/v1", api_key="${k}")\nresp = client.chat.completions.create(\n    model="${model}",\n    messages=[{"role": "user", "content": "你好"}],\n)\nprint(resp.choices[0].message.content)`,
+          code: `from openai import OpenAI\n\nclient = OpenAI(base_url="${base}/v1", api_key="${k}")\nresp = client.responses.create(\n    model="${model}",\n    input="你好",\n)\nprint(resp.output_text)`,
         },
       ],
       notes: [
-        '要思考时传 reasoning_effort（如 high），思考内容在 reasoning_content 字段。',
+        '要思考时传 reasoning={"effort": "high"}。',
         '客户端用的模型名不在号池里时，在"设置 → 模型 → 模型别名"里加规则映射。',
       ],
-    },
-    {
-      id: 'cherry-studio',
-      label: 'Cherry Studio',
-      intro: '在"设置 → 模型服务"里添加一个提供商。',
-      steps: [
-        '提供商类型选 Anthropic。',
-        `API 地址填 ${base}。`,
-        'API 密钥填你的 Key，点"管理"拉取模型列表，勾选要用的模型。',
-      ],
-      snippets: [
-        { label: 'API 地址', code: base },
-        { label: 'API 密钥', code: k },
-      ],
-      notes: [],
     },
     {
       id: 'curl',
@@ -120,8 +75,8 @@ export function buildClients(base: string, key: string, model: string): GuideCli
       intro: '发一条消息，确认 Key 和模型能用。',
       snippets: [
         {
-          label: 'Anthropic',
-          code: `curl ${base}/v1/messages \\\n  -H "x-api-key: ${k}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${model}","max_tokens":1024,"messages":[{"role":"user","content":"你好"}]}'`,
+          label: 'Responses',
+          code: `curl ${base}/v1/responses \\\n  -H "Authorization: Bearer ${k}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${model}","input":"你好"}'`,
         },
       ],
       notes: [],

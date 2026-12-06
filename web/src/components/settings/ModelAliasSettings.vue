@@ -27,10 +27,12 @@ import UnsavedBar from './UnsavedBar.vue'
 import { Button } from '@/components/ui/button'
 
 // 设置页"模型"标签：模型别名（客户端用的模型名不在号池里时，按规则换成号池里的模型，所有接口都生效，"试一下"按已保存
-// 的规则解析）、对外模型列表（隐藏的模型、列出自定义别名）。别名和模型列表共用下面的保存条；思考过程（ThinkingCard）
-// 切换即保存，不走保存条。
+// 的规则解析）、对外模型列表（隐藏的模型、列出自定义别名）。别名和模型列表共用下面的保存条。
 const form = ref<ModelAliasSettings | null>(null)
 const presets = ref<ModelAliasResponse['presets']>([])
+// 输入框里的示例（多行，写成常量绑定，见 AGENTS.md 的前端约定）。
+const aliasExample = 'claude-*haiku* => gpt-5-mini\n# 旧名字统一用新模型：\ngpt-4* => gpt-5'
+const hiddenExample = 'gpt-4*\ngpt-5-nano'
 const saved = ref('')
 const loadError = ref('')
 const saving = ref(false)
@@ -42,7 +44,7 @@ const listSaved = ref('')
 const publicModels = ref<ModelListResponse['models']>([])
 const aliasModels = ref<ModelListResponse['aliases']>([])
 
-const testModel = ref('claude-haiku-5-5')
+const testModel = ref('')
 const testing = ref(false)
 const result = ref<AliasTestResult | null>(null)
 
@@ -157,10 +159,10 @@ async function test() {
     <SettingGrid>
       <SettingCard title="模型别名" description="客户端用的模型名不在号池里时，换成号池里的模型">
         <template #info>
-          <p>先看原名在不在号池目录里（Claude 的 Anthropic 写法如 claude-sonnet-4-5-20250929 按 Kiro 的模型 ID 认）；不在就去掉末尾的 [1m] 这类标记和 -20261015 这类日期再看；还不在就按规则找，第一条匹配的生效。</p>
+          <p>先看原名在不在号池目录里；不在就去掉末尾的 [1m] 这类标记和 -20261015 这类日期再看；还不在就按规则找，第一条匹配的生效。</p>
           <p>密钥的"允许的模型"按换过之后的模型判断；用量记录里的请求模型仍是客户端原来的名字。</p>
         </template>
-        <SettingRow v-if="presets.length" label="启用预置规则" description="Claude Code 等客户端用的官方模型名" input-id="alias-presets">
+        <SettingRow v-if="presets.length" label="启用预置规则" description="常见客户端用的模型名" input-id="alias-presets">
           <Popover>
             <PopoverTrigger as-child>
               <Button variant="link" size="xs" class="h-auto px-0 text-muted-foreground">看清单（{{ presets.length }}）</Button>
@@ -185,14 +187,14 @@ async function test() {
             rows="6"
             spellcheck="false"
             class="text-[13px] [font-feature-settings:'calt'_0]"
-            placeholder="claude-3*haiku* => claude-haiku-4.5&#10;# 旧版本统一用新模型：&#10;claude-3-7-sonnet => claude-sonnet-4.5"
+            :placeholder="aliasExample"
           />
           <FieldDescription class="[font-feature-settings:'calt'_0]">每行一条 别名 =&gt; 目标，别名可以用 * 通配，# 开头是注释</FieldDescription>
         </Field>
         <Field class="pt-4">
           <FieldLabel for="alias-test">试一下</FieldLabel>
           <form class="flex gap-2" @submit.prevent="test">
-            <Input id="alias-test" v-model="testModel" placeholder="如 claude-sonnet-5-5-20261015" class="min-w-0 flex-1" />
+            <Input id="alias-test" v-model="testModel" placeholder="客户端用的模型名" class="min-w-0 flex-1" />
             <Button type="submit" variant="outline" :disabled="testing || !testModel.trim()">解析</Button>
           </form>
           <FieldDescription>按已保存的规则，看一个模型名最终用哪个模型</FieldDescription>
@@ -211,9 +213,9 @@ async function test() {
       <SettingCard v-if="list" title="模型列表" description="调整下游获取到的模型列表，不影响调用">
         <template #info>
           <p>只影响 /v1/models 的列表；隐藏的模型按名字查单个模型和调用都不受影响，管理端照常显示全部模型。</p>
-          <p>写通配规则（如 claude-*）时，以后上游新加的同类模型也一起隐藏。想让某个密钥用不了某些模型，在密钥的"允许的模型"里限制。</p>
+          <p>写通配规则（如 gpt-4*）时，以后上游新加的同类模型也一起隐藏。想让某个密钥用不了某些模型，在密钥的"允许的模型"里限制。</p>
           <p>列出的别名排在号池模型后面，显示名就是别名。只列按名字调用真能用的：对应的模型在号池里；和号池模型同名的、被前面的规则抢先的不列。密钥的"允许的模型"按对应的模型判断。</p>
-          <p>号池本来就认的名字（如带日期的 claude-haiku-4-5-20251001）不走规则，照它实际对应的模型列出。</p>
+          <p>号池本来就认的名字（如目录里模型名加上 -20261015 这类日期）不走规则，照它实际对应的模型列出。</p>
         </template>
         <SettingRow label="列出自定义别名" description="不带 * 的别名也出现在模型列表里" input-id="list-aliases">
           <Switch id="list-aliases" v-model="list.list_aliases" />
@@ -226,7 +228,7 @@ async function test() {
             rows="4"
             spellcheck="false"
             class="text-[13px]"
-            placeholder="gpt-*&#10;claude-haiku-4.5"
+            :placeholder="hiddenExample"
           />
           <FieldDescription>每行一个完整模型名，或用 * 通配；# 开头是注释</FieldDescription>
         </Field>

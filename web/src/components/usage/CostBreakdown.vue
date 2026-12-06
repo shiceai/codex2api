@@ -3,12 +3,11 @@ import { computed } from 'vue'
 import type { UsageRecord } from '@/api/client'
 import { cacheRates, fmtCost, fmtRate } from '@/lib/cost'
 import { downstreamCost, fmtMultiplier, useDownstreamRate } from '@/lib/metering'
-import { fmtCreditUsage } from '@/lib/quota'
 import { fmtNum } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 
-// 一条用量的费用算法：按哪个价格（型号、官方或手动），各部分 token × 单价，合计；设了下游倍率时再加一行下游计费；
-// 最后是这条记录的 credit。费用悬浮和详情弹窗共用。
+// 一条用量的费用算法：按哪个价格（型号、官方或手动），各部分 token × 单价，合计；设了下游倍率时再加一行下游计费。
+// 费用悬浮和详情弹窗共用。
 // 没算费用时说明原因：没有 token（失败的请求），或记录时还没有这个模型的价格（有了价格后会补算）。
 const props = defineProps<{ record: UsageRecord }>()
 
@@ -29,8 +28,6 @@ const rows = computed(() => {
   // token × 百万分之一美元每百万 token ÷ 1000 = 十亿分之一美元
   return out.map((x) => ({ ...x, nanos: Math.round((x.tokens * x.rate) / 1000) }))
 })
-// credit 一行：上游计量的 credit 数。
-const credit = computed(() => (props.record.credits == null ? null : { label: `Credit ${fmtCreditUsage(props.record.credits)}`, value: '' }))
 const reason = computed(() =>
   props.record.total_tokens > 0
     ? `记录时还没有 ${props.record.resolved_model || props.record.request_model} 的价格，在设置 → 价格里设置后会补算。`
@@ -60,20 +57,10 @@ const reason = computed(() =>
         <dt class="text-muted-foreground">下游计费（{{ fmtMultiplier(rate) }}）</dt>
         <dd>{{ fmtCost(downstreamCost(cost.nanos, rate), true) }}</dd>
       </div>
-      <div v-if="credit" class="flex justify-between gap-3">
-        <dt class="text-muted-foreground">{{ credit.label }}</dt>
-        <dd>{{ credit.value }}</dd>
-      </div>
     </dl>
     <p class="text-muted-foreground">
       单价为美元每百万 token<template v-if="cost.backfilled">；记录时还没有价格，按当时有效的价格补算</template>。
     </p>
   </div>
-  <div v-else class="space-y-2 text-xs">
-    <p class="text-muted-foreground">{{ reason }}</p>
-    <dl v-if="credit" class="flex justify-between gap-3 tabular-nums">
-      <dt class="text-muted-foreground">{{ credit.label }}</dt>
-      <dd>{{ credit.value }}</dd>
-    </dl>
-  </div>
+  <p v-else class="text-xs text-muted-foreground">{{ reason }}</p>
 </template>

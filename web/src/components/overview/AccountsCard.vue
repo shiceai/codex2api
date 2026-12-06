@@ -3,8 +3,6 @@ import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import type { AccountUsage, PoolStatus } from '@/api/client'
 import { fmtAgo, fmtNum, fmtTokens } from '@/lib/utils'
-import { fmtCreditUsage } from '@/lib/quota'
-import { planShort } from '@/lib/plan'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -12,7 +10,7 @@ import InfoPopover from '@/components/InfoPopover.vue'
 
 // 概览的"账号"卡，三块：
 //   - 并发：进行中 / 能接请求的账号的并发上限之和，加默认并发、上限合计、空闲三个小格；
-//   - 今日账号用量：一行一个账号（首字母头像、名称、订阅档位、邮箱，右边请求、Token、credit、最近使用），按请求数，最多 6 个；
+//   - 今日账号用量：一行一个账号（首字母头像、名称、套餐、邮箱，右边请求、Token、最近使用），按请求数，最多 6 个；
 //   - 号池状态：可用数（含有模型在冷却的，和指标卡一致）、分布条和四个状态的列表（正常、冷却中、暂停、待处理）。
 // 够宽时三块并排；中等宽度时并发和号池状态并排、账号用量占一整行；手机上从上到下排。
 // 进行中的请求数用实时轮询（/live）的值，没取到时用概览接口的快照。
@@ -37,7 +35,7 @@ const states = computed<State[]>(() => {
   const manual = p.disabled - p.banned - p.token_invalid
   const pending = [
     p.banned ? `被封 ${p.banned}` : '',
-    p.token_invalid ? `Key 失效 ${p.token_invalid}` : '',
+    p.token_invalid ? `凭据失效 ${p.token_invalid}` : '',
     manual > 0 ? `手动停用 ${manual}` : '',
   ].filter(Boolean)
   return [
@@ -59,8 +57,6 @@ const rows = computed(() =>
 const more = computed(() => Math.max(0, props.accounts.length - LIMIT))
 const nameOf = (a: AccountUsage) => a.name || `已删除 #${a.account_id}`
 const initialOf = (a: AccountUsage) => (a.name || '#').trim().charAt(0).toUpperCase()
-// 订阅档位简写，如 KIRO PRO → Pro（见 lib/plan.ts）。
-const planOf = (a: AccountUsage) => planShort(a.plan, a.tier)
 </script>
 
 <template>
@@ -133,15 +129,13 @@ const planOf = (a: AccountUsage) => planShort(a.plan, a.tier)
             <div class="min-w-0">
               <div class="flex min-w-0 items-center gap-1.5">
                 <span :class="['truncate text-sm font-semibold', !a.name && 'text-muted-foreground']" :title="nameOf(a)">{{ nameOf(a) }}</span>
-                <Badge v-if="a.plan" variant="secondary" class="shrink-0 px-1.5 text-[11px]" :title="a.plan">
-                  {{ planOf(a) }}
-                </Badge>
+                <Badge v-if="a.plan" variant="secondary" class="shrink-0 px-1.5 text-[11px]">{{ a.plan }}</Badge>
                 <span v-if="a.live" class="shrink-0 text-xs text-muted-foreground tabular-nums">进行中 {{ a.live }}</span>
                 <span v-if="a.errors" class="shrink-0 text-xs text-destructive tabular-nums">失败 {{ fmtNum(a.errors) }}</span>
               </div>
               <div v-if="a.email && a.email !== a.name" class="truncate text-xs text-muted-foreground" :title="a.email">{{ a.email }}</div>
             </div>
-            <dl class="col-span-2 grid grid-cols-4 gap-4 text-right @xl/main:col-span-1 @xl/main:w-72">
+            <dl class="col-span-2 grid grid-cols-3 gap-4 text-right @xl/main:col-span-1 @xl/main:w-56">
               <div>
                 <dt class="text-[11px] text-muted-foreground">请求</dt>
                 <dd class="text-sm font-semibold tabular-nums">{{ fmtNum(a.requests) }}</dd>
@@ -149,10 +143,6 @@ const planOf = (a: AccountUsage) => planShort(a.plan, a.tier)
               <div>
                 <dt class="text-[11px] text-muted-foreground">Token</dt>
                 <dd class="text-sm font-semibold tabular-nums">{{ fmtTokens(a.total_tokens) }}</dd>
-              </div>
-              <div>
-                <dt class="text-[11px] text-muted-foreground">Credit</dt>
-                <dd class="text-sm font-semibold tabular-nums">{{ fmtCreditUsage(a.credits) }}</dd>
               </div>
               <div>
                 <dt class="text-[11px] text-muted-foreground">最近</dt>
@@ -174,7 +164,7 @@ const planOf = (a: AccountUsage) => planShort(a.plan, a.tier)
               <p>正常：能接请求，没有模型在冷却（含新号预热中的）。</p>
               <p>冷却中：有模型在冷却，其它模型照常可用，所以也算可用。</p>
               <p>暂停：账号绑定的代理连不上或已停用，或开了只用绑定代理的账号时没绑代理。</p>
-              <p>待处理：停用的（被封、Key 失效、手动停用），要去账号页处理。</p>
+              <p>待处理：停用的（被封、凭据失效、手动停用），要去账号页处理。</p>
             </InfoPopover>
           </h3>
           <span class="text-sm tabular-nums" title="能接请求的账号，含有模型在冷却的">

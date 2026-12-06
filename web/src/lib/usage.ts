@@ -1,14 +1,13 @@
 import type { FailureSource, UsageAffinity, UsageRecord } from '@/api/client'
 
-// 用量和冷却里的结果分类对应的中文名：后端 kiro.ErrorKind（上游错误），加上 success、transport，
-// 以及没拿到上游响应的失败（relay 的 Kind* 常量）和流式中途断开。
+// 用量和冷却里的结果分类对应的中文名：后端 upstream.Kind（上游错误的通用分类），加上 success、transport，
+// 以及没拿到上游响应的失败（relay 的 Kind* 常量）和流式中途断开。上游适配特有的分类原样显示。
 export const resultLabels: Record<string, string> = {
   success: '成功',
   transport: '连接失败',
   proxy: '代理故障',
-  unauthorized: 'Key 失效',
+  unauthorized: '凭据失效',
   tos_violation: '账号被停用',
-  version_unsupported: '版本太旧',
   forbidden: '无权访问',
   quota_exhausted: '额度耗尽',
   rate_limit: '限流',
@@ -17,7 +16,6 @@ export const resultLabels: Record<string, string> = {
   client_error: '请求错误',
   invalid_request: '请求格式不对',
   request_too_large: '请求体太大',
-  remote_image: '图片链接处理失败',
   no_account: '无可用账号',
   model_not_found: '模型不存在',
   canceled: '客户端取消',
@@ -104,29 +102,37 @@ const affinityReasons: Record<string, string> = {
   low_quota: '原账号这个模型的额度低于避让阈值',
 }
 
-// 结束原因（Messages 的 stop_reason）：label 是详情里的写法；short、hint 只有回复不完整的几种有，是列表上标出的小字和悬停说明。
-const stopReasons: Record<string, { label: string; short?: string; hint?: string }> = {
-  end_turn: { label: '正常结束' },
-  tool_use: { label: '调用工具' },
-  stop_sequence: { label: '遇到停止序列' },
-  max_tokens: { label: '达到输出上限', short: '截断', hint: '输出到了 max_tokens 上限，回复不完整' },
-  refusal: { label: '拒答', short: '拒答', hint: '上游内容过滤，拒绝回答' },
-  model_context_window_exceeded: { label: '上下文已满', short: '上下文满', hint: '对话占满了模型的上下文窗口，回复不完整' },
+// 结束原因：stop_reason 是 Responses 的结束状态（completed、incomplete），没完成时 upstream_stop_reason 是原因。
+// label 是详情里的写法；short、hint 只有回复不完整时有，是列表上标出的小字和悬停说明。
+interface StopReason {
+  label: string
+  short?: string
+  hint?: string
+}
+const incompleteReasons: Record<string, StopReason> = {
+  max_output_tokens: { label: '达到输出上限', short: '截断', hint: '输出到了 max_output_tokens 上限，回复不完整' },
+  content_filter: { label: '内容过滤', short: '过滤', hint: '上游内容过滤，回复不完整' },
 }
 
-// stopReasonInfo 返回结束原因的写法，没记（失败的请求、老记录）时为 undefined；不认识的值原样显示。
-export function stopReasonInfo(reason?: string): { label: string; short?: string; hint?: string } | undefined {
-  if (!reason) return undefined
-  return stopReasons[reason] ?? { label: reason }
+// stopReasonInfo 返回结束原因的写法，没记（失败的请求）时为 undefined；不认识的值原样显示。
+export function stopReasonInfo(status?: string, reason?: string): StopReason | undefined {
+  if (!status) return undefined
+  if (status === 'completed') return { label: '正常结束' }
+  if (status === 'incomplete') return incompleteReasons[reason ?? ''] ?? { label: '回复不完整', short: '不完整', hint: '上游没有生成完整的回复' }
+  return { label: status }
 }
 
-// 会话粘性按什么认的对话（老记录没有，当时都按首条消息）。
+// stopReasonRaw 是结束原因的原值：结束状态，没完成时带上原因。
+export function stopReasonRaw(status?: string, reason?: string): string {
+  return [status, reason].filter(Boolean).join(' · ')
+}
+
+// 会话粘性按什么认的对话。
 const affinitySources: Record<string, string> = {
   claude_code: '按 Claude Code 会话',
   claude_code_agent: '按 Claude Code 子代理',
   header: '按 X-Session-Id',
   prompt_cache_key: '按 prompt_cache_key',
-  first_message: '按首条消息',
 }
 
 // affinityText 是用量详情里"会话"一行：沿用绑定的账号、临时借号或改绑（原因）、新对话；灰色补充原账号和认对话的依据。

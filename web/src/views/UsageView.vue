@@ -5,7 +5,6 @@ import { RefreshCw, X, Database, FileText } from '@lucide/vue'
 import { api, errorMessage, type UsageLog } from '@/api/client'
 import { cn, fmtDuration, fmtNum, fmtShortTime, fmtTime, fmtTokens, todayStart } from '@/lib/utils'
 import { fmtCost } from '@/lib/cost'
-import { fmtCreditUsage } from '@/lib/quota'
 import { stickyActionCell, stickyActionHead, useColumnPrefs, type ColumnDef } from '@/lib/columns'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -52,9 +51,8 @@ const columnDefs: ColumnDef[] = [
   { key: 'protocol', label: '接口', defaultVisible: true },
   { key: 'reasoning', label: '推理强度', defaultVisible: true },
   { key: 'token', label: 'Token', defaultVisible: true },
-  // 按官方价估算，悬停看算式（设了下游倍率时算式里有下游计费）；credit 是上游计量的消耗，悬停看折合美元。
+  // 按官方价估算，悬停看算式（设了下游倍率时算式里有下游计费）。
   { key: 'cost', label: '费用', defaultVisible: true },
-  { key: 'credit', label: 'Credit', defaultVisible: true },
   // 流式显示"首字 / 总耗时"，非流式只有总耗时。
   { key: 'latency', label: '耗时', defaultVisible: true },
   { key: 'rate', label: '速率', defaultVisible: true },
@@ -66,7 +64,7 @@ const columnDefs: ColumnDef[] = [
   { key: 'ip', label: 'IP', defaultVisible: false },
   { key: 'client', label: '客户端', defaultVisible: false },
 ]
-const rightAligned = new Set(['token', 'cost', 'credit', 'latency', 'rate'])
+const rightAligned = new Set(['token', 'cost', 'latency', 'rate'])
 // 状态、推理强度是窄徽章，接口只有几种短名称，同账号页的短值列居中。
 const centered = new Set(['status', 'protocol', 'reasoning'])
 // v3：调整默认列顺序、IP 和客户端默认隐藏，换键让已保存的设置按新默认重置一次。
@@ -375,7 +373,6 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
             <span v-if="r.cache_write_tokens">写入 {{ fmtTokens(r.cache_write_tokens) }}</span>
             <span v-if="r.thoughts_tokens">推理 {{ fmtTokens(r.thoughts_tokens) }}</span>
             <span v-if="r.cost_nanos != null">{{ fmtCost(r.cost_nanos) }}</span>
-            <span v-if="r.credits != null">{{ fmtCreditUsage(r.credits) }} credit</span>
             <span>耗时 <template v-if="r.first_token_ms != null">{{ fmtDuration(r.first_token_ms) }} / </template>{{ fmtDuration(r.latency_ms) }}</span>
             <span :class="rateOf(r).tone">{{ rateOf(r).text }}</span>
             <button type="button" class="ml-auto text-foreground underline-offset-2 hover:underline" @click="detailId = r.id">详情</button>
@@ -508,10 +505,6 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
                     <CostBreakdown :record="r" />
                   </HoverCardContent>
                 </HoverCard>
-
-                <span v-else-if="key === 'credit'" :class="r.credits == null && 'text-muted-foreground'">
-                  {{ fmtCreditUsage(r.credits) }}
-                </span>
 
                 <span v-else-if="key === 'ip'" class="text-muted-foreground tabular-nums">{{ r.client_ip || '—' }}</span>
 

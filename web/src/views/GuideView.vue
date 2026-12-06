@@ -22,9 +22,9 @@ const base = ref(loadBase())
 watch(base, (v) => saveBase(v))
 const cleanBase = computed(() => base.value.trim().replace(/\/+$/, '') || defaultBase())
 
-// 模型名和下游 /v1/models 里的一致（Claude 用官方写法，隐藏的不列）。
+// 模型名和下游 /v1/models 里的一致（隐藏的不列），默认第一个；取不到模型列表时示例里是占位名。
 const models = ref<string[]>([])
-const model = ref('claude-sonnet-5-5')
+const model = ref('model-name')
 onMounted(async () => {
   try {
     const res = await api.get<ModelListResponse>('/api/admin/settings/model-list')
@@ -86,9 +86,6 @@ const client = computed({
         <Card>
           <CardContent class="space-y-4 text-sm">
             <p>{{ c.intro }}</p>
-            <ol v-if="c.steps" class="list-decimal space-y-1 pl-5">
-              <li v-for="s in c.steps" :key="s">{{ s }}</li>
-            </ol>
             <CodeBlock v-for="s in c.snippets" :key="s.label" :label="s.label" :code="s.code" />
             <ul v-if="c.notes.length" class="list-disc space-y-1 pl-5 text-muted-foreground">
               <li v-for="n in c.notes" :key="n">{{ n }}</li>

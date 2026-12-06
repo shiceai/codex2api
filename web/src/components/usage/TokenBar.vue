@@ -11,12 +11,11 @@ const props = defineProps<{ record: UsageLog }>()
 const parts = computed(() => {
   const r = props.record
   const cached = r.cached_tokens ?? 0
-  const written = r.cache_write_tokens ?? 0
-  // Kiro 不单独报推理 token（算在输出里），这里不列推理。
+  // 分类和颜色同概览的 Token 趋势；Responses 没有缓存写入一项，不列。
   return [
-    { name: '普通输入', value: Math.max(0, r.prompt_tokens - cached - written), color: 'bg-cat-1' },
+    { name: '普通输入', value: Math.max(0, r.prompt_tokens - cached), color: 'bg-cat-1' },
     { name: '缓存读取', value: cached, color: 'bg-cat-2' },
-    { name: '缓存写入', value: written, color: 'bg-cat-3' },
+    { name: '推理', value: r.thoughts_tokens ?? 0, color: 'bg-cat-3' },
     { name: '输出', value: r.output_tokens, color: 'bg-cat-4' },
   ]
 })

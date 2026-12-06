@@ -204,14 +204,14 @@ async function remove(c: NotifyChannel) {
           <p>账号在通知里写名称和打码的邮箱（如 a***@gmail.com）：通知会经过钉钉、飞书等第三方服务器，不发完整邮箱。</p>
           <p>同一件事在一段时间内只通知一次，间隔见各项说明；服务重启后重新计算。</p>
           <p>
-            额度按订阅、有效的试用和奖励 credit 合计，不含超额付费；后台刷新额度后检查（默认每 15 分钟）。每档只通知一次，重启后不重复；
+            账号的额度按它最紧的额度窗口（剩余最少的）算，号池按启用账号的平均；后台刷新额度后检查（默认每 15 分钟）。每档只通知一次，重启后不重复；
             重置后用量降回告警线以下，再用到时重新通知。
           </p>
         </template>
         <SettingRow v-for="ev in notifyEvents" :key="ev.key" :label="ev.label" :description="ev.description" :input-id="`ne-${ev.key}`">
           <Switch :id="`ne-${ev.key}`" v-model="form.events[ev.key]" />
         </SettingRow>
-        <SettingRow label="额度告警线" description="credit 用到这些比例时通知，逗号分隔" input-id="ne-quota-levels">
+        <SettingRow label="额度告警线" description="额度用到这些比例时通知，逗号分隔" input-id="ne-quota-levels">
           <InputGroup class="w-32">
             <InputGroupInput
               id="ne-quota-levels"

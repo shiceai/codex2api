@@ -26,7 +26,7 @@ import ProxyAddDialog from '@/components/proxies/ProxyAddDialog.vue'
 import ProxyEditDialog from '@/components/proxies/ProxyEditDialog.vue'
 import ProxyRenameDialog from '@/components/proxies/ProxyRenameDialog.vue'
 
-// 代理：账号绑定代理后，它的所有请求都经代理出网。这里添加、测试（服务器发起：出口、到代理和到 Kiro 的延迟）、
+// 代理：账号绑定代理后，它的所有请求都经代理出网。这里添加、测试（服务器发起：出口、到代理和到上游的延迟）、
 // 改名换地址、启停、删除（还有账号绑定的不能删）。停用的代理不参与自动分配，绑定它的账号暂停调度。
 const router = useRouter()
 const confirm = useConfirm()
@@ -39,7 +39,7 @@ const columnDefs: ColumnDef[] = [
   { key: 'egressIp', label: '出口 IP', defaultVisible: true },
   { key: 'region', label: '地区', defaultVisible: true },
   { key: 'connect', label: '到代理', defaultVisible: true },
-  { key: 'latency', label: '到 Kiro', defaultVisible: true },
+  { key: 'latency', label: '到上游', defaultVisible: true },
   { key: 'accounts', label: '账号', defaultVisible: true },
   { key: 'checkedAt', label: '测试时间', defaultVisible: false },
 ]
@@ -74,7 +74,7 @@ const { page, pageSize, pageItems } = usePaged(proxies, 'codex2api_proxies_page_
 
 const groups = computed(() => sameEgress(proxies.value))
 const issueOf = (p: Proxy) => proxyIssue(p, groups.value)
-// msOf 取延迟列的值：connect 是到代理，latency 是到 Kiro。
+// msOf 取延迟列的值：connect 是到代理，latency 是到上游。
 function msOf(p: Proxy, key: string): number {
   return key === 'connect' ? p.connect_ms : p.latency_ms
 }
@@ -235,7 +235,7 @@ async function batchDelete() {
             <span>{{ p.egress_ip || '—' }}</span>
             <span v-if="regionText(p)">{{ regionText(p) }}</span>
             <span v-if="p.connect_ms"><span class="text-muted-foreground">到代理 </span><span :class="latencyTone(p.connect_ms)">{{ p.connect_ms }} ms</span></span>
-            <span v-if="p.latency_ms"><span class="text-muted-foreground">到 Kiro </span><span :class="latencyTone(p.latency_ms)">{{ p.latency_ms }} ms</span></span>
+            <span v-if="p.latency_ms"><span class="text-muted-foreground">到上游 </span><span :class="latencyTone(p.latency_ms)">{{ p.latency_ms }} ms</span></span>
             <span class="text-muted-foreground">{{ p.checked_at ? `${fmtAgo(p.checked_at)}测试` : '未测试' }}</span>
           </div>
           <div v-if="issueOf(p)?.tip" class="text-xs text-muted-foreground">{{ issueOf(p)!.tip }}</div>
@@ -287,9 +287,9 @@ async function batchDelete() {
               <TableHead v-else-if="key === 'connect' || key === 'latency'" class="text-center whitespace-nowrap">
                 <Tooltip>
                   <TooltipTrigger as-child>
-                    <span class="cursor-help border-b border-dashed border-muted-foreground/40">{{ key === 'connect' ? '到代理' : '到 Kiro' }}</span>
+                    <span class="cursor-help border-b border-dashed border-muted-foreground/40">{{ key === 'connect' ? '到代理' : '到上游' }}</span>
                   </TooltipTrigger>
-                  <TooltipContent>{{ key === 'connect' ? '服务器和代理建立 TCP 连接的耗时' : '服务器经代理请求 Kiro 的往返，不含建连和握手' }}</TooltipContent>
+                  <TooltipContent>{{ key === 'connect' ? '服务器和代理建立 TCP 连接的耗时' : '服务器经代理请求上游的往返，不含建连和握手' }}</TooltipContent>
                 </Tooltip>
               </TableHead>
               <TableHead v-else-if="key === 'accounts'" class="text-center">账号</TableHead>

@@ -5,7 +5,7 @@ import { api, type Account, type AccountGroup, type AccountStats, type Proxy, ty
 import AccountGroupPicker from './AccountGroupPicker.vue'
 import AccountTagsPicker from './AccountTagsPicker.vue'
 import { cn, fmtAgo, fmtDuration, fmtNum, fmtShortTime, fmtSpan, fmtTime } from '@/lib/utils'
-import { creditsLeft, fmtCredits, fmtPercent, quotaStale } from '@/lib/quota'
+import { fmtPercent, isLow, quotaStale } from '@/lib/quota'
 import { accountLabel, tierLabel } from '@/lib/plan'
 import { fmtCost } from '@/lib/cost'
 import { resultLabel } from '@/lib/usage'
@@ -23,7 +23,7 @@ import ProbeDialog from './ProbeDialog.vue'
 import AccountProxyPicker from './AccountProxyPicker.vue'
 import AccountConcurrencyPicker from './AccountConcurrencyPicker.vue'
 
-// 账号详情：在账号列表点账号打开（右侧面板，手机上占满）。先是当前状态（credit 额度、冷却），再是所选时间范围内的
+// 账号详情：在账号列表点账号打开（右侧面板，手机上占满）。先是当前状态（额度窗口、冷却），再是所选时间范围内的
 // 调用情况（按每次上游尝试统计：次数、成功率、平均耗时、各模型明细、最近错误，错误可打开调用详情），最后是账号信息。
 // 能用的模型不在这里展开，额度下面的"全部模型"触发 models，由账号页打开模型弹窗。
 const account = defineModel<Account | null>('account', { required: true })
@@ -98,20 +98,8 @@ function fmtRate(success: number, attempts: number): string {
 const concurrencyText = computed(() =>
   shown.value?.max_concurrency
     ? String(shown.value.max_concurrency)
-    : `${props.defaultConcurrency}（跟随 ${tierLabel(shown.value?.subscription?.tier)} 默认）`,
+    : `${props.defaultConcurrency}（跟随 ${tierLabel(shown.value?.tier)} 默认）`,
 )
-
-// credit 额度：剩余比例、已用 / 总量和各部分。
-const credits = computed(() => shown.value?.subscription?.credits ?? null)
-const left = computed(() => creditsLeft(credits.value))
-const creditParts = computed(() => {
-  const c = credits.value
-  if (!c) return []
-  const out = [{ label: '订阅', ...c.plan }]
-  if (c.trial) out.push({ label: '试用', ...c.trial })
-  if (c.bonus) out.push({ label: '奖励', ...c.bonus })
-  return out
-})
 </script>
 
 <template>
@@ -122,7 +110,7 @@ const creditParts = computed(() => {
           <SheetTitle class="truncate pr-8">{{ accountLabel(shown) }}</SheetTitle>
           <SheetDescription as="div" class="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span v-if="shown.name && shown.name !== accountLabel(shown)">{{ shown.name }}</span>
-            <PlanBadge :subscription="shown.subscription" class="text-foreground" />
+            <PlanBadge :plan="shown.plan" :checked-at="shown.quota_refreshed_at" class="text-foreground" />
             <StatusBadge :enabled="shown.status === 'enabled'" :reason="shown.disabled_reason" />
           </SheetDescription>
           <div class="flex gap-2 pt-1">
@@ -140,26 +128,28 @@ const creditParts = computed(() => {
               <div class="mb-2 flex items-baseline justify-between gap-3">
                 <h3 class="text-sm font-semibold">额度</h3>
                 <span
-                  v-if="shown.subscription"
+                  v-if="shown.quota_refreshed_at"
                   :class="['text-xs', quotaStale(shown, quotaRefresh) ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground']"
-                  :title="fmtTime(shown.subscription.checked_at)"
+                  :title="fmtTime(shown.quota_refreshed_at)"
                 >
-                  更新于 {{ fmtAgo(shown.subscription.checked_at) }}<template v-if="quotaStale(shown, quotaRefresh)"> · 可能已过期</template>
+                  更新于 {{ fmtAgo(shown.quota_refreshed_at) }}<template v-if="quotaStale(shown, quotaRefresh)"> · 可能已过期</template>
                 </span>
               </div>
               <div class="space-y-2.5 rounded-lg border px-4 py-3 text-sm">
-                <template v-if="credits && left != null">
+                <!-- 每个额度窗口一行：名称、剩余比例的进度条和百分比（低于避让阈值标红），下面是适用的模型和重置时间 -->
+                <div v-for="w in shown.quota" :key="w.name" class="space-y-1">
                   <div class="flex items-center gap-3">
-                    <QuotaMeter :value="left" class="h-1.5 flex-1" />
-                    <span :class="['tabular-nums', lowQuota > 0 && left * 100 < lowQuota ? 'text-destructive' : '']">剩余 {{ fmtPercent(left) }}</span>
+                    <span class="w-16 shrink-0 truncate" :title="w.name">{{ w.name }}</span>
+                    <QuotaMeter :value="w.remaining" class="h-1.5 flex-1" />
+                    <span :class="['w-16 shrink-0 text-right tabular-nums', isLow(w.remaining, lowQuota) && 'text-destructive']">剩余 {{ fmtPercent(w.remaining) }}</span>
                   </div>
-                  <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums">
-                    <span>已用 {{ fmtCredits(credits.used) }} / {{ fmtCredits(credits.limit) }} credit</span>
-                    <span v-for="p in creditParts" :key="p.label">{{ p.label }} {{ fmtCredits(p.used) }} / {{ fmtCredits(p.limit) }}</span>
-                    <span v-if="credits.reset_at">{{ fmtTime(credits.reset_at) }} 重置</span>
+                  <div v-if="w.models?.length || w.reset_at" class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums">
+                    <span v-if="w.models?.length">适用 {{ w.models.join('、') }}</span>
+                    <span v-if="w.reset_at">{{ fmtTime(w.reset_at) }} 重置</span>
                   </div>
-                </template>
-                <p v-else class="text-muted-foreground">还没查到额度，同步后显示</p>
+                </div>
+                <p v-if="!shown.quota" class="text-muted-foreground">还没查到额度，同步后显示</p>
+                <p v-else-if="!shown.quota.length" class="text-muted-foreground">上游没有给出额度</p>
                 <Button variant="link" size="xs" class="h-auto px-0" @click="emit('models')">全部模型（{{ shown.models?.length ?? 0 }}）</Button>
               </div>
             </section>
@@ -257,12 +247,8 @@ const creditParts = computed(() => {
                 <dd><AccountGroupPicker :account="shown" :groups="groups" :class="shown.group_id && '-ml-1.5'" @changed="emit('changed')" /></dd>
                 <dt class="text-muted-foreground">标签</dt>
                 <dd><AccountTagsPicker :account="shown" :suggestions="tagSuggestions" @changed="emit('changed')" /></dd>
-                <dt class="text-muted-foreground">API Key</dt>
-                <dd class="font-mono text-xs leading-5 wrap-anywhere">{{ shown.key_mask }}</dd>
-                <dt class="text-muted-foreground">设备标识</dt>
-                <dd class="font-mono text-xs leading-5" title="由 Key 派生，请求头里带">{{ shown.machine_id }}…</dd>
-                <dt class="text-muted-foreground">区域</dt>
-                <dd>{{ shown.region || '默认' }}</dd>
+                <dt class="text-muted-foreground">标识</dt>
+                <dd class="font-mono text-xs leading-5 wrap-anywhere">{{ shown.hint || '—' }}</dd>
                 <dt class="text-muted-foreground">并发</dt>
                 <dd>
                   <!-- 当前进行中 / 上限（当前为 0 时灰色），点击修改上限（和账号列表一样） -->
@@ -271,7 +257,7 @@ const creditParts = computed(() => {
                     :in-flight="inFlight"
                     :limit="warmup?.limit ?? (shown.max_concurrency || defaultConcurrency)"
                     :default-concurrency="defaultConcurrency"
-                    :tier="shown.subscription?.tier"
+                    :tier="shown.tier"
                     :warmup="warmup"
                     class="-ml-1.5"
                     @changed="emit('changed')"
@@ -293,9 +279,9 @@ const creditParts = computed(() => {
                 <dd class="tabular-nums">{{ fmtTime(shown.created_at) }}</dd>
                 <dt class="text-muted-foreground">最近同步</dt>
                 <dd class="tabular-nums">{{ shown.synced_at ? fmtTime(shown.synced_at) : '未同步' }}</dd>
-                <template v-if="shown.subscription">
+                <template v-if="shown.quota_refreshed_at">
                   <dt class="text-muted-foreground">额度查询</dt>
-                  <dd class="tabular-nums">{{ fmtTime(shown.subscription.checked_at) }}</dd>
+                  <dd class="tabular-nums">{{ fmtTime(shown.quota_refreshed_at) }}</dd>
                 </template>
               </dl>
             </section>

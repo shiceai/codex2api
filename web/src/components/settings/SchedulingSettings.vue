@@ -195,9 +195,9 @@ function restoreDefaults() {
         <template #info>
           <p>先排除冷却中、并发已满的账号，额度低于避让阈值的先不选。同一对话优先用绑定的账号，没有或它接不了时按选号方式选。</p>
           <p>轮询：能用的账号按顺序轮流。</p>
-          <p>智能：按负载、账号剩余的 credit、近期失败率和流式首字延迟打分，分数接近的轮流用。失败率和延迟只在内存里统计，重启后清零。</p>
-          <p>重置优先：先用 credit 额度最快重置的账号，还没用过额度的排在后面。</p>
-          <p>会话粘性按同一密钥、同一模型、同一会话标识认对话，没有标识时按发给上游的会话 ID（Claude Code 的会话，或首条用户消息）。上游缓存按账号，换号就命中不了。</p>
+          <p>智能：按负载、账号剩余的额度、近期失败率和流式首字延迟打分，分数接近的轮流用。失败率和延迟只在内存里统计，重启后清零。</p>
+          <p>重置优先：先用额度最快重置的账号，还没用过额度的排在后面。</p>
+          <p>会话粘性按同一密钥、同一模型、同一会话标识认对话：Claude Code 的会话头、X-Session-Id 或请求里的 prompt_cache_key，都没有时不粘。上游缓存按账号，换号就命中不了。</p>
           <p>优先：原账号 5 分钟内能恢复时只临时借号，下个请求回到它；停用、额度耗尽、冷却较长或额度低时才改绑。</p>
           <p>
             严格：原账号并发满、或在新号预热的请求间隔内时先等它（最多等"并发满时最多等待"），等不到再临时借号；429、5xx
@@ -217,7 +217,7 @@ function restoreDefaults() {
 
       <SettingCard title="并发">
         <template #info>
-          <p>一个账号同时处理的请求数，流式请求读完才释放名额。按账号的套餐取默认上限：KIRO FREE 的额度小，上限低一些能少撞限流。</p>
+          <p>一个账号同时处理的请求数，流式请求读完才释放名额。按账号套餐的档次取默认上限（档次由上游的套餐归类）：免费套餐的额度小，上限低一些能少撞限流。</p>
           <p>账号列表里可以给单个账号另设上限，没设的用这里的值。还没查到套餐的账号按 Pro。</p>
         </template>
         <SettingRow label="Free 账号的并发上限" input-id="sched-conc-free">
@@ -226,7 +226,7 @@ function restoreDefaults() {
         <SettingRow label="Pro 账号的并发上限" description="还没查到套餐的也按它" input-id="sched-conc-pro">
           <UnitInput id="sched-conc-pro" v-model="form.concPro" unit="个" :min="1" :max="64" />
         </SettingRow>
-        <SettingRow label="Pro+、Power 账号的并发上限" input-id="sched-conc-ultra">
+        <SettingRow label="Ultra 账号的并发上限" input-id="sched-conc-ultra">
           <UnitInput id="sched-conc-ultra" v-model="form.concUltra" unit="个" :min="1" :max="64" />
         </SettingRow>
         <SettingRow label="并发满时最多等待" description="超时返回 429，0 表示不等" input-id="sched-wait">
@@ -246,7 +246,7 @@ function restoreDefaults() {
       <SettingCard title="流式">
         <template #info>
           <p>流式响应不限总时长，但中途上游太久没有数据就断开，释放账号的并发名额。断开时客户端会收到一个错误事件，用量里记为失败。</p>
-          <p>Kiro 把工具调用里很长的参数值生成完才一起发，模型写大文件时上游几分钟没有数据（Opus 5.5 写 1 万 token 约 5 分钟），超时太短会误断。等待期间网关每 15 秒给客户端发 ping，客户端和反代不会先断开。用量详情的耗时里有每个请求的上游最长空闲。</p>
+          <p>上游生成很长的内容时可能一段时间没有数据，超时太短会误断。等待期间网关每 15 秒给客户端发 ping，客户端和反代不会先断开。用量详情的耗时里有每个请求的上游最长空闲。</p>
         </template>
         <SettingRow label="空闲时断开" description="关闭后一直等上游" input-id="sched-idle-on">
           <Switch id="sched-idle-on" v-model="form.idleOn" />
@@ -258,8 +258,8 @@ function restoreDefaults() {
 
       <SettingCard title="额度">
         <template #info>
-          <p>后台定期查各账号的订阅和剩余 credit（账号列表里显示），每 6 小时刷新一次模型目录。各账号错开时间刷新，不会同时请求上游。</p>
-          <p>选号时先避开剩余 credit 低于阈值的账号，都低于时照常选。</p>
+          <p>后台定期查各账号的套餐和额度窗口（账号列表里显示），每 6 小时刷新一次模型目录。各账号错开时间刷新，不会同时请求上游。</p>
+          <p>选号时先避开剩余额度低于阈值的账号（按这个模型适用的窗口里最紧的），都低于时照常选。</p>
         </template>
         <SettingRow label="后台刷新额度" description="关闭后只在同步账号时更新" input-id="sched-quota-on">
           <Switch id="sched-quota-on" v-model="form.quotaOn" />

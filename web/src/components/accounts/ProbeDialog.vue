@@ -17,17 +17,10 @@ const open = defineModel<boolean>('open', { required: true })
 const props = defineProps<{ account: Account }>()
 const emit = defineEmits<{ changed: [] }>()
 
-// 可选的模型是账号模型目录里的全部模型。
-const models = computed(() =>
-  (props.account.models ?? [])
-    .map((m) => m.id)
-    .sort(),
-)
-function defaultModel(): string {
-  const list = models.value
-  // 默认用便宜的 Haiku（credit 倍率低），没有时用第一个。
-  return list.find((id) => id.startsWith('claude-haiku')) ?? list[0] ?? ''
-}
+// 可选的模型是账号模型目录里的全部模型，按目录的顺序（上游适配推荐的顺序）。
+const models = computed(() => (props.account.models ?? []).map((m) => m.id))
+// 默认用目录里的第一个（适配把便宜、快的排在最前，和后台检测封禁一致）。
+const defaultModel = () => models.value[0] ?? ''
 
 const model = ref('')
 const busy = ref(false)

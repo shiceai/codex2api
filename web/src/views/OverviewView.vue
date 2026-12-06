@@ -7,7 +7,6 @@ import { useLive } from '@/lib/live'
 import { useAutoRefresh } from '@/lib/refresh'
 import { fmtCost } from '@/lib/cost'
 import { downstreamCost, fmtMultiplier, useDownstreamRate } from '@/lib/metering'
-import { fmtCreditUsage } from '@/lib/quota'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -23,8 +22,8 @@ import MetricCard, { type MetricCramped, type MetricDelta, type MetricDetail } f
 import ModelUsageCard from '@/components/overview/ModelUsageCard.vue'
 import TrendChart, { type TrendMode } from '@/components/overview/TrendChart.vue'
 
-// 概览：四张指标卡（账号、今日请求、今日 Token、今日费用，带较昨日同一时段的涨跌和总计；费用卡另有今日 credit 和
-// 下游计费，没设下游倍率时是总费用），今日每小时趋势和
+// 概览：四张指标卡（账号、今日请求、今日 Token、今日费用，带较昨日同一时段的涨跌和总计；费用卡另有下游计费，
+// 没设下游倍率时是平均每次请求的费用），今日每小时趋势和
 // 模型用量，账号（号池状态和各账号用量），今日请求健康。都按浏览器本地的今天零点起算；"总"含已按保留期清理掉的记录。
 const data = ref<Overview | null>(null)
 const error = ref('')
@@ -71,7 +70,6 @@ const empty: UsageSummary = {
   total_tokens: 0,
   cost_nanos: 0,
   unpriced: 0,
-  credits: 0,
 }
 const downstreamRate = useDownstreamRate()
 const cards = computed(() => {
@@ -118,7 +116,7 @@ const cards = computed(() => {
       delta: delta(today.total_tokens, yday.total_tokens, fmtTokens),
       details: [
         { label: '总 Token', value: fmtTokens(totals.total_tokens), title: since },
-        { label: '缓存命中', value: pct(today.cached_tokens, today.prompt_tokens), title: '今日输入 Token 里命中缓存的比例，Claude 模型按官方规则模拟' },
+        { label: '缓存命中', value: pct(today.cached_tokens, today.prompt_tokens), title: '今日输入 Token 里命中缓存的比例' },
       ] as [MetricDetail, MetricDetail],
     },
     {
@@ -130,14 +128,14 @@ const cards = computed(() => {
       valueTitle: costNote,
       delta: delta(today.cost_nanos, yday.cost_nanos, (v) => fmtCost(v)),
       details: [
-        {
-          label: 'Credit',
-          value: fmtCreditUsage(today.credits),
-          title: '今日上游计量的 credit 消耗',
-        },
+        { label: '总费用', value: fmtCost(totals.cost_nanos), title: since },
         rate > 0
           ? { label: '下游计费', value: fmtCost(downstreamCost(today.cost_nanos, rate)), title: `今日费用 × ${fmtMultiplier(rate)}（设置 → 价格）` }
-          : { label: '总费用', value: fmtCost(totals.cost_nanos), title: since },
+          : {
+              label: '每次请求',
+              value: fmtCost(today.successes ? Math.round(today.cost_nanos / today.successes) : null),
+              title: '今日平均每次成功请求的费用',
+            },
       ] as [MetricDetail, MetricDetail],
     },
   ]

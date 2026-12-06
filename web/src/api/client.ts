@@ -13,7 +13,7 @@ export function clearAdminPassword() {
 
 export class ApiError extends Error {
   status: number
-  // 部分接口在错误里带机器可读的原因，如同步时 Kiro API Key 已失效为 invalid_key。
+  // 部分接口在错误里带机器可读的原因，如同步时凭据已失效为 invalid_key。
   code?: string
   constructor(status: number, message: string, code?: string) {
     super(message)
@@ -121,11 +121,9 @@ export interface ModelListSettings {
   hidden: string
   list_aliases: boolean
 }
-// PublicModel 是号池对外列出的一个模型：id 和 /v1/models 里的一致（Claude 用官方写法），upstream_id 是 Kiro 目录里的
-// ID（和 id 不同时才有），隐藏规则写哪种都行。
+// PublicModel 是号池对外列出的一个模型：id 和 /v1/models 里的一致。
 export interface PublicModel {
   id: string
-  upstream_id?: string
   name: string
 }
 // ModelListResponse 带上号池对外列出的模型（不管隐藏规则）和能列出的自定义别名（按已保存的别名规则，不管开关），
@@ -204,13 +202,14 @@ export interface ModelInfo {
 export type AccountState = 'ok' | 'cooling' | 'paused' | 'pending'
 export interface Account {
   id: number
-  // email 来自上游的额度查询，取不到时为空（界面改用 key_mask）。
+  // email 来自上游，取不到时为空（界面改用名称或 hint）。
   email: string
   name: string
-  // key_mask 是打码的 API Key，machine_id 是由 Key 派生的设备标识的前 12 位，region 是 Key 能用的区域。
-  key_mask: string
-  machine_id: string
-  region: string
+  // hint 是凭据的标识（打过码，不含凭据），列表里没有邮箱和名称时用它称呼账号。
+  hint: string
+  // plan 是套餐的显示名，tier 是套餐档次（决定没单独设置时的并发上限），还没查过额度时为空。
+  plan: string
+  tier: Tier
   status: string
   disabled_reason?: string
   // state 是账号此刻在号池里的状态：ok 正常（含预热中）、cooling 有模型在冷却、paused 暂停（代理问题）、pending 待处理
@@ -230,8 +229,9 @@ export interface Account {
   // proxy 是绑定的代理，直连为 null；proxy_paused_until 是代理连不上后暂停调度的截止（Unix 毫秒），0 为没暂停。
   proxy: AccountProxy | null
   proxy_paused_until: number
-  // 订阅和 credit 额度，还没查过额度的账号为 null。
-  subscription: Subscription | null
+  // quota 是额度窗口，还没查过额度的账号为 null（查过但上游没给时是空数组）；quota_refreshed_at 是上次查询的 Unix 毫秒。
+  quota: QuotaWindow[] | null
+  quota_refreshed_at: number
   synced_at: number
   created_at: number
   // group_id 是所在的分组（0 为未分组），名称从分组列表取；tags 是标签，按添加先后排，只用来筛选和备注。
@@ -247,28 +247,17 @@ export interface AccountGroup {
   created_at: number
   updated_at: number
 }
-// Tier 是账号的套餐档次（后端 pool.PlanTier）：按订阅名归档，free 是 KIRO FREE，ultra 是 Pro+、Power 等更高的档，认不出时为空。
+// Tier 是账号的套餐档次（后端 upstream.Tier*）：上游适配把套餐归到其中一档，认不出时为空（按 pro 取默认并发）。
 export type Tier = 'free' | 'pro' | 'ultra' | ''
-// Subscription 是 getUsageLimits 查到的订阅和 credit 额度：title 是订阅名（如 KIRO PRO），checked_at 是查询时间；
-// credits 上游没给全时为 null。
-export interface Subscription {
-  title: string
-  tier: Tier
-  checked_at: number
-  credits: Credits | null
-}
-// Credits 是 credit 额度：合计和订阅、试用、奖励各部分（没有试用、奖励时为 null），reset_at 是下次重置（Unix 毫秒，0 为不知道）。
-export interface Credits {
-  used: number
-  limit: number
-  plan: CreditPart
-  trial: CreditPart | null
-  bonus: CreditPart | null
-  reset_at: number
-}
-export interface CreditPart {
-  used: number
-  limit: number
+// QuotaWindow 是一个额度窗口：一段时间内能用的量，用完后到重置时间恢复。name 是显示名（如"5 小时""每周"），
+// models 是适用的模型（没有表示全部模型），remaining 是剩余比例（0～1），reset_at 是下次重置（Unix 毫秒），
+// period_ms 是窗口长度；不知道的没有。
+export interface QuotaWindow {
+  name: string
+  models?: string[]
+  remaining: number
+  reset_at?: number
+  period_ms?: number
 }
 // Cooldown 是账号某个模型生效中的冷却；until 为 Unix 毫秒，reason 是分类（rate_limit、quota_exhausted 等）。
 export interface Cooldown {
@@ -285,13 +274,13 @@ export interface TierConcurrency {
 export interface AccountList {
   accounts: Account[]
   concurrency_defaults: TierConcurrency
-  // 避让阈值（百分比）：剩余 credit 低于它的账号选号时先避开。
+  // 避让阈值（百分比）：剩余额度（适用窗口里最紧的）低于它的账号选号时先避开。
   low_quota: number
   // 后台刷新额度的间隔（秒，0 为不刷新），用来提示额度可能已过期。
   quota_refresh: number
 }
-// ImportResult 是导入一个 API Key 的结果：created 为 false 表示这个 Key 已经导入过、重新同步了；
-// reenabled 表示账号之前因 Key 无效被停用，这次查额度成功、重新启用了。
+// ImportResult 是导入一份凭据的结果：created 为 false 表示这个账号已经导入过，换上了这次的凭据并重新同步；
+// reenabled 表示账号之前因凭据无效被停用，这次核对成功、重新启用了。
 export interface ImportResult {
   account: Account
   created: boolean
@@ -384,7 +373,6 @@ export interface ModelStat {
   output_tokens: number
   total_tokens: number
   cost_nanos: number | null
-  credits: number
 }
 // UsageRecord 是一次请求的用量记录；null 表示没有这项数据（老记录，或非流式没有首字延迟）。
 export interface UsageRecord {
@@ -417,8 +405,6 @@ export interface UsageRecord {
   detail?: UsageDetail
   // cost_nanos 是费用（十亿分之一美元）；null 表示没有算：没有 token，或还没有这个模型的价格。
   cost_nanos: number | null
-  // credits 是上游计量的 credit 消耗，上游没报时为 null。
-  credits: number | null
 }
 // UsageTimings 是最终那次尝试的耗时明细（毫秒）：cooldown_wait_ms（整个请求累计等冷却）、acquire_ms、token_ms、upstream_ms、
 // max_gap_ms 是时长，其余是从收到请求起算的时间点。
@@ -449,7 +435,7 @@ export interface UsageDetail {
   attempts?: UsageAttempt[]
   // raw 是上游错误响应的原文（截到 4 KB）。
   error?: { kind: string; reason?: string; message?: string; raw?: string }
-  // response_id 是上游的请求 ID（x-amzn-requestid）。
+  // response_id 是上游给的请求 ID。
   response_id?: string
   cost?: UsageCost
   affinity?: UsageAffinity
@@ -457,8 +443,8 @@ export interface UsageDetail {
   // saved 已保存（可在详情里下载，可能已被清理），skipped 因限速没存。
   request?: UsageRequestSummary
   request_body?: 'saved' | 'skipped'
-  // stop_reason 是回给客户端的结束原因（end_turn、tool_use、max_tokens、refusal、model_context_window_exceeded），只在
-  // 上游完整返回时有；upstream_stop_reason 是 Kiro 给的原始值，没给时没有。
+  // stop_reason 是上游响应的结束状态（completed、incomplete），只在上游返回了结果时有；upstream_stop_reason 是没完成的
+  // 原因（如 max_output_tokens、content_filter），没有时没有。
   stop_reason?: string
   upstream_stop_reason?: string
 }
@@ -479,14 +465,14 @@ export interface UsageRequestSummary {
   generation?: Record<string, unknown>
 }
 // UsageAffinity 是会话粘性的结果：hit 沿用绑定的账号，diverted 原账号暂时接不了、临时借了别的账号（绑定不变），
-// switched 原账号恢复不了、换号并改绑（reason 是原账号这次不能接的原因，from_account 是原账号），new 新对话。source 是按什么认的对话（Claude Code 会话头、X-Session-Id、prompt_cache_key、
-// 首条消息），老记录没有。
+// switched 原账号恢复不了、换号并改绑（reason 是原账号这次不能接的原因，from_account 是原账号），new 新对话。
+// source 是按什么认的对话（Claude Code 会话头、X-Session-Id、prompt_cache_key）。
 export interface UsageAffinity {
   result: 'hit' | 'diverted' | 'switched' | 'new'
   reason?: string
   from_account_id?: number
   from_account?: string
-  source?: 'claude_code' | 'claude_code_agent' | 'header' | 'prompt_cache_key' | 'first_message'
+  source?: 'claude_code' | 'claude_code_agent' | 'header' | 'prompt_cache_key'
 }
 // UsageCost 是一条用量的费用和算法：nanos 是费用（十亿分之一美元）；input、cache_read、output 是用的单价
 // （百万分之一美元每百万 token），model、source 是价格对应的型号和来源；tier、promo 表示用了长提示分档价、限时价；
@@ -537,7 +523,7 @@ export interface HourlyUsage {
   latency_p50?: number
 }
 // UsageSummary 是一段时间的用量合计：successes 是 2xx 的请求数，cached_tokens 含在 prompt_tokens 里，
-// unpriced 是有 Token 却没算出费用的请求数（费用因此偏低），credits 是上游计量的 credit 消耗合计。
+// unpriced 是有 Token 却没算出费用的请求数（费用因此偏低）。
 export interface UsageSummary {
   requests: number
   successes: number
@@ -547,7 +533,6 @@ export interface UsageSummary {
   total_tokens: number
   cost_nanos: number
   unpriced: number
-  credits: number
 }
 // HealthBucket 是请求健康的一格（15 分钟）：可用率 = success /（success + upstream + local），caller 是调用方
 // 自己造成的失败（请求本身有错、客户端断开、被 Key 或过滤规则拦下等），不算进可用率。
@@ -558,8 +543,8 @@ export interface HealthBucket {
   local: number
   caller: number
 }
-// AccountUsage 是一个账号今日的用量；name 是名称（没有时是邮箱），账号已删除时 name、email 为空；plan 是订阅名
-// （如 KIRO PRO，还没查过额度为空），tier 是套餐档次，credits 是上游计量的 credit 消耗合计。
+// AccountUsage 是一个账号今日的用量；name 是名称（没有时是邮箱或凭据标识），账号已删除时 name、email 为空；plan 是
+// 套餐的显示名（还没查过额度为空），tier 是套餐档次。
 export interface AccountUsage {
   account_id: number
   name: string
@@ -569,7 +554,6 @@ export interface AccountUsage {
   requests: number
   errors: number
   total_tokens: number
-  credits: number
   last_at: number
   in_flight: number
 }
@@ -746,7 +730,7 @@ export interface AccountProxy {
 }
 // Proxy 是管理端看到的代理，不含密码。egress_* 是最近一次测试拿到的出口（国家为两位代码，地区、城市、运营商
 // 来自 ipinfo，退回 Cloudflare 时为空）；connect_ms 是服务器和代理建立 TCP 连接的耗时（到代理），
-// latency_ms 是经代理连上 Kiro 后复用连接的往返（到 Kiro，不含建连和握手），0 表示没测出来；
+// latency_ms 是经代理连上上游后复用连接的往返（到上游，不含建连和握手），0 表示没测出来（上游适配没给测延迟的地址时不测）；
 // check_error 是最近一次测试的失败原因；prev_egress_ip、egress_changed_at 是出口变化前的 IP 和变化时间。
 // 停用（status 为 disabled）的代理不参与自动分配，绑定它的账号暂停调度。
 export interface Proxy {
@@ -835,7 +819,7 @@ export interface NotifySettings {
   events: Partial<Record<NotifyEvent, boolean>>
   instance: string
   timezone: string
-  // quota_levels 是额度告警线：credit 用掉的百分比（1～100，从小到大，最多 5 个）。
+  // quota_levels 是额度告警线：额度用掉的百分比（按账号最紧的额度窗口，1～100，从小到大，最多 5 个）。
   quota_levels: number[]
 }
 export interface NotifySettingsResponse {

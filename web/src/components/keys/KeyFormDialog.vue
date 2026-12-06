@@ -158,7 +158,7 @@ async function copy() {
     v-model:open="open"
     :title="secret ? '密钥已创建' : editing ? '编辑密钥' : '新建密钥'"
     :description="
-      secret ? '请立即复制，密钥只显示这一次。在客户端里填到 API Key 处（请求头 x-goog-api-key）。' : '限制都可以留空：不过期、不限 Token、不限模型。修改后立即生效。'
+      secret ? '请立即复制，密钥只显示这一次。在客户端里填到 API Key 处（请求头 Authorization: Bearer）。' : '限制都可以留空：不过期、不限 Token、不限模型。修改后立即生效。'
     "
     size="lg"
   >

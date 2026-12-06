@@ -3,13 +3,13 @@ import { computed } from 'vue'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import DotBadge from './DotBadge.vue'
 
-// 启用/停用状态：启用为绿点，手动停用为灰点。系统自动停用的（带原因）是红点，按原因写成短名称（已封禁、Key 失效），
-// 表示要人处理；悬停显示完整原因。原因是后端 relay 记下的原文（relay.ReasonSuspended、ReasonInvalidKey），这里按其中的关键字认。
+// 启用/停用状态：启用为绿点，手动停用为灰点。系统自动停用的（带原因）是红点，按原因写成短名称（已封禁、凭据失效），
+// 表示要人处理；悬停显示完整原因。原因是后端 relay 记下的原文（relay.ReasonSuspended、ReasonUnauthorized），这里按其中的关键字认。
 const props = defineProps<{ enabled: boolean; reason?: string }>()
 
 const autoLabels: [string, string][] = [
   ['suspended', '已封禁'],
-  ['API Key 无效', 'Key 失效'],
+  ['凭据无效', '凭据失效'],
 ]
 
 const autoLabel = computed(() => {

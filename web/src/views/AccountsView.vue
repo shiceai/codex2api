@@ -42,7 +42,7 @@ import StatusBadge from '@/components/StatusBadge.vue'
 import WarmupBadge from '@/components/WarmupBadge.vue'
 import IconAction from '@/components/IconAction.vue'
 import PlanBadge from '@/components/PlanBadge.vue'
-import CreditSummary from '@/components/CreditSummary.vue'
+import QuotaSummary from '@/components/QuotaSummary.vue'
 import AddAccountDialog from '@/components/accounts/AddAccountDialog.vue'
 import AccountSheet from '@/components/accounts/AccountSheet.vue'
 import AccountModelsDialog from '@/components/accounts/AccountModelsDialog.vue'
@@ -64,12 +64,13 @@ const confirm = useConfirm()
 
 const accounts = ref<Account[]>([])
 // 宽屏表格的可选列：显示哪些、什么顺序在"显示列"里设置，存在浏览器本地。勾选框、账号和操作列固定。
-// 账号列：邮箱（没有时是打码的 Key）后面是套餐胶囊，下面是标签（标签多少、长短不定，放在会伸缩的账号列里）。
-// 名称（详情顶部有）默认隐藏，常见宽度下表格放得下。
+// 账号列：邮箱（没有时是名称或凭据标识）后面是套餐胶囊，下面是标签（标签多少、长短不定，放在会伸缩的账号列里）。
+// 名称、标识（详情里有）默认隐藏，常见宽度下表格放得下。
 // 短值的列（分组、状态、额度、并发、代理、最近同步、模型数）居中；名称这类长文字靠左。
 // 本地存储的键带版本：改默认的列和顺序时升级，让新默认生效（自己调过的要重新调一次）。
 const columnDefs: ColumnDef[] = [
   { key: 'name', label: '名称', defaultVisible: false },
+  { key: 'hint', label: '标识', defaultVisible: false },
   { key: 'group', label: '分组', defaultVisible: true },
   { key: 'status', label: '状态', defaultVisible: true },
   { key: 'quota', label: '额度', defaultVisible: true },
@@ -87,7 +88,7 @@ function inFlightOf(a: Account): number {
 }
 // 按套餐档次的默认并发上限（设置页 → 账号调度），账号没单独设置时按它的档次取（defaultFor）。
 const concurrencyDefaults = ref<TierConcurrency>({ free: 0, pro: 0, ultra: 0 })
-const defaultFor = (a: Account) => tierDefault(concurrencyDefaults.value, a.subscription?.tier)
+const defaultFor = (a: Account) => tierDefault(concurrencyDefaults.value, a.tier)
 // 账号此刻的新号预热情况：/live 取到后以它为准（不在表里就是没在预热），还没取到时用列表里带的快照。
 function warmupOf(a: Account): WarmupState | undefined {
   return live.loaded.value ? live.warmup.value[String(a.id)] : a.warmup
@@ -201,7 +202,7 @@ function onTagChanged(from: string, to: string) {
   if (tagFilter.value.toLowerCase() === from.toLowerCase()) setFilter('tag', to)
   load()
 }
-// 同步时 Key 已失效或账号被上游停用（账号已被停用），提示多停留一会儿。
+// 同步时凭据已失效或账号被上游停用（账号已被停用），提示多停留一会儿。
 function revokedToast(e: unknown): ExternalToast {
   if (!(e instanceof ApiError) || (e.code !== 'invalid_key' && e.code !== 'suspended')) return {}
   return { duration: 15000 }
@@ -252,7 +253,7 @@ async function load() {
 onMounted(load)
 
 // act 执行单个账号的操作：失败时 Toast 提示（标题带上账号），成功的启停、删除看列表变化即可。
-// 失败后也刷新列表：同步遇到 Key 失效、账号被上游停用时后端已停用账号。
+// 失败后也刷新列表：同步遇到凭据失效、账号被上游停用时后端已停用账号。
 async function act(a: Account, what: string, fn: () => Promise<unknown>) {
   busy.value = a.id
   try {
@@ -291,7 +292,7 @@ async function remove(a: Account) {
   if (ok) act(a, '删除', () => api.del(`/api/admin/accounts/${a.id}`))
 }
 
-// --- 检测被上游停用的账号是否恢复（Kiro 的停用是 TEMPORARILY_SUSPENDED，可能恢复） ---
+// --- 检测被上游停用的账号是否恢复（上游的停用可能是临时的） ---
 
 // 被上游停用的账号（原因带 suspended，和状态徽章的"已封禁"一致）；有这样的账号时顶栏才出"检测封禁"。
 const banned = computed(() => accounts.value.filter((a) => a.status !== 'enabled' && a.disabled_reason?.includes('suspended')))
@@ -300,7 +301,7 @@ async function recheckBanned() {
   const n = banned.value.length
   const ok = await confirm({
     title: `检测 ${n} 个被封禁的账号是否恢复？`,
-    description: '每个账号用 Haiku 发一条 "Hi"，会记进用量、消耗少量 credit；能正常调用的自动启用。',
+    description: '每个账号用模型目录里的第一个模型发一条 "Hi"，会记进用量、消耗少量额度；能正常调用的自动启用。',
     confirmText: '检测',
   })
   if (!ok) return
@@ -410,7 +411,7 @@ async function batchSync() {
   await load()
   toastBatchSync(list.length, failed)
 }
-// 汇总提示：全部成功只报数量；有失败的逐个列出原因（最多 5 个），有 Key 失效或账号停用的提示多停留一会儿。
+// 汇总提示：全部成功只报数量；有失败的逐个列出原因（最多 5 个），有凭据失效或账号停用的提示多停留一会儿。
 function toastBatchSync(total: number, failed: { email: string; error: unknown }[]) {
   if (!failed.length) {
     toast.success(`已同步 ${total} 个账号`)
@@ -514,7 +515,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
         <div class="min-w-0 flex-1 space-y-1.5">
           <div :class="['flex min-w-0 items-center gap-2', dimmed(a)]">
             <button type="button" :class="['min-w-0 truncate text-left text-sm', emailLink]" @click="detail = a">{{ accountLabel(a) }}</button>
-            <PlanBadge :subscription="a.subscription" compact />
+            <PlanBadge :plan="a.plan" :checked-at="a.quota_refreshed_at" compact />
           </div>
           <!-- 停用的账号：状态徽章提到标签前面（邮箱那行放不下），其余内容变淡 -->
           <div class="flex min-w-0 flex-wrap items-center gap-2">
@@ -535,7 +536,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
                 :in-flight="inFlightOf(a)"
                 :limit="limitOf(a)"
                 :default-concurrency="defaultFor(a)"
-                :tier="a.subscription?.tier"
+                :tier="a.tier"
                 :warmup="warmupOf(a)"
                 @changed="load"
               >
@@ -547,7 +548,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
             <span class="inline-flex min-w-0 items-center gap-0.5"><span class="shrink-0">代理</span><AccountProxyPicker :account="a" :proxies="proxies" @changed="load" /></span>
           </div>
           <div :class="dimmed(a)">
-            <CreditSummary :account="a" :low-quota="lowQuota" :quota-refresh="quotaRefresh" row />
+            <QuotaSummary :account="a" :low-quota="lowQuota" :quota-refresh="quotaRefresh" row />
           </div>
           <!-- 手机上没有悬停，停用原因直接显示（不变淡） -->
           <div v-if="a.status !== 'enabled' && a.disabled_reason" class="text-xs text-muted-foreground">停用原因：{{ a.disabled_reason }}</div>
@@ -589,6 +590,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
             <TableHead class="w-full">账号</TableHead>
             <template v-for="key in columns.visible" :key="key">
               <TableHead v-if="key === 'name'">名称</TableHead>
+              <TableHead v-else-if="key === 'hint'">标识</TableHead>
               <TableHead v-else-if="key === 'group'" class="text-center">分组</TableHead>
               <TableHead v-else-if="key === 'quota'" class="text-center">额度</TableHead>
               <TableHead v-else-if="key === 'models'" class="text-center">模型</TableHead>
@@ -609,18 +611,19 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
             <TableCell class="py-1.5" :class="dimmed(a)">
               <div class="flex items-center gap-2">
                 <button type="button" :class="['text-left', emailLink]" @click="detail = a">{{ accountLabel(a) }}</button>
-                <PlanBadge :subscription="a.subscription" compact />
+                <PlanBadge :plan="a.plan" :checked-at="a.quota_refreshed_at" compact />
               </div>
               <AccountTagsPicker :account="a" :suggestions="tags" class="mt-1" @changed="load" />
             </TableCell>
             <template v-for="key in columns.visible" :key="key">
               <TableCell v-if="key === 'name'" class="text-muted-foreground" :class="dimmed(a)">{{ a.name || '—' }}</TableCell>
+              <TableCell v-else-if="key === 'hint'" class="font-mono text-xs whitespace-nowrap text-muted-foreground" :class="dimmed(a)">{{ a.hint || '—' }}</TableCell>
               <!-- 分组：点击修改 -->
               <TableCell v-else-if="key === 'group'" class="max-w-40 text-center" :class="dimmed(a)">
                 <AccountGroupPicker :account="a" :groups="groups" @changed="load" />
               </TableCell>
               <TableCell v-else-if="key === 'quota'" class="py-1.5" :class="dimmed(a)">
-                <div class="flex justify-center"><CreditSummary :account="a" :low-quota="lowQuota" :quota-refresh="quotaRefresh" /></div>
+                <div class="flex justify-center"><QuotaSummary :account="a" :low-quota="lowQuota" :quota-refresh="quotaRefresh" /></div>
               </TableCell>
               <!-- 模型：点数字打开模型弹窗；没有模型目录（没同步过）时不能点 -->
               <TableCell v-else-if="key === 'models'" class="text-center tabular-nums" :class="dimmed(a)">
@@ -635,7 +638,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
                   :in-flight="inFlightOf(a)"
                   :limit="limitOf(a)"
                   :default-concurrency="defaultFor(a)"
-                  :tier="a.subscription?.tier"
+                  :tier="a.tier"
                   :warmup="warmupOf(a)"
                   @changed="load"
                 />
