@@ -23,7 +23,8 @@ type UsageRecord struct {
 	Protocol string `json:"protocol"`
 	// Reasoning 是推理强度：客户端要的 effort（low/medium/high/xhigh/max）或 "adaptive"、"budget:<N>"。
 	Reasoning string `json:"reasoning"`
-	// PromptTokens 是输入 token 总数，含读缓存的 CachedTokens 和写缓存的 CacheWriteTokens。
+	// PromptTokens 是输入 token 总数，含读缓存的 CachedTokens 和写缓存的 CacheWriteTokens；OutputTokens 不含思考的
+	// ThoughtsTokens，TotalTokens 是三者之和。
 	PromptTokens     int64  `json:"prompt_tokens"`
 	OutputTokens     int64  `json:"output_tokens"`
 	CachedTokens     *int64 `json:"cached_tokens"`

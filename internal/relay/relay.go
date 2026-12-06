@@ -875,12 +875,14 @@ func (r *Relay) recordUsage(resp *Response) {
 	r.enqueueUsage(rec)
 }
 
-// fillUsage 把上游用量写进用量记录：输入含读缓存，输出含思考。Responses 没有写缓存一项，留空。
+// fillUsage 把上游用量写进用量记录：输入含读缓存；Responses 的输出含思考，记录里的输出按库里的口径去掉思考
+// （思考另记，见 store.UsageRecord），合计不变。Responses 没有写缓存一项，留空。
 func fillUsage(rec *store.UsageRecord, u *upstream.Usage) {
+	thoughts := min(u.ReasoningTokens, u.OutputTokens)
 	rec.PromptTokens = u.InputTokens
-	rec.OutputTokens = u.OutputTokens
-	rec.TotalTokens = rec.PromptTokens + rec.OutputTokens
-	cached, thoughts := u.CachedTokens, u.ReasoningTokens
+	rec.OutputTokens = u.OutputTokens - thoughts
+	rec.TotalTokens = u.InputTokens + u.OutputTokens
+	cached := u.CachedTokens
 	rec.CachedTokens, rec.ThoughtsTokens = &cached, &thoughts
 }
 
