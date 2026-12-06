@@ -7,9 +7,10 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptrace"
 	"sync/atomic"
 	"time"
+
+	"github.com/shiceai/codex2api/internal/outbound"
 )
 
 // Response 是一次生成调用的结果。
@@ -80,26 +81,11 @@ func (r *Response) StreamUsage() *Usage {
 	return r.stream.usage
 }
 
-// NotSentError 表示请求没发到上游就失败了：连不上代理或上游、TLS 握手失败或超时、发送中途断开。上游没收到完整的请求，
-// 不会生成也不会扣 credit，重发是安全的。Error 和原错误相同，errors.As 能取到里面的原错误（如 ProxyError）。
-type NotSentError struct {
-	Err error
-}
-
-func (e *NotSentError) Error() string { return e.Err.Error() }
-func (e *NotSentError) Unwrap() error { return e.Err }
-
-// IsNotSent 报告错误是不是请求没发到上游就失败了（见 NotSentError）。
-func IsNotSent(err error) bool {
-	var ne *NotSentError
-	return errors.As(err, &ne)
-}
-
 // Generate 向 Kiro 发送生成请求（上游总是返回 event-stream），按 stream 转成流式或非流式的 Messages 响应。
 // proxy 是账号绑定的代理（空为直连）。拿到上游响应（含非 2xx）就返回，交给调用方分类；连不上时返回 error，
-// 请求没完整发出去时包成 NotSentError。
+// 请求没完整发出去时包成 outbound.NotSentError。
 func (c *Client) Generate(ctx context.Context, proxy string, cred Credential, req *Request, stream bool) (*Response, error) {
-	rt, err := c.route(proxy)
+	rt, err := c.routes.Get(proxy)
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +93,7 @@ func (c *Client) Generate(ctx context.Context, proxy string, cred Credential, re
 	if err != nil {
 		return nil, err
 	}
-	resp, err := sendData(ctx, rt.data, c.runtimeURL(cred.region())+"/", body, func(h http.Header) { c.setDataHeaders(h, cred) })
+	resp, err := outbound.Post(ctx, rt.Data, c.runtimeURL(cred.region())+"/", body, func(h http.Header) { c.setDataHeaders(h, cred) })
 	if err != nil {
 		return nil, err
 	}
@@ -150,30 +136,6 @@ func (c *Client) Generate(ctx context.Context, proxy string, cred Credential, re
 	out.Header = resp.Header.Clone()
 	out.Header.Set("Content-Type", "application/json")
 	return out, nil
-}
-
-// sendData 向数据面 POST 一个请求，请求头由 setHeaders 设置。拿到响应（含非 2xx）就返回；连不上时返回 error，
-// 请求没完整发出去时包成 NotSentError：请求整个写完（HTTP/1 写完请求体、HTTP/2 发出结束标记）才算发到了上游，
-// 之前失败的（包括写到一半）上游不会处理。
-func sendData(ctx context.Context, hc *http.Client, url string, body []byte, setHeaders func(http.Header)) (*http.Response, error) {
-	var sent atomic.Bool
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		WroteRequest: func(info httptrace.WroteRequestInfo) {
-			if info.Err == nil {
-				sent.Store(true)
-			}
-		},
-	})
-	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	setHeaders(hreq.Header)
-	resp, err := hc.Do(hreq)
-	if err != nil && !sent.Load() {
-		return nil, &NotSentError{Err: err}
-	}
-	return resp, err
 }
 
 // eventReader 把上游的 event-stream 逐帧转成 Messages 的 SSE 事件。遇到错误帧时先交出已经转好的内容，

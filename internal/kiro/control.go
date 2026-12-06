@@ -244,7 +244,7 @@ func managementRegions(region string) []string {
 // management 发一个控制面 GET，2xx 时把正文解到 out 并返回成功的区域；403 换下一个区域（版本太旧除外），
 // 都不行时返回最后一个错误（*UpstreamError 或网络错误）。
 func (c *Client) management(ctx context.Context, proxy string, cred Credential, path, version string, out any) (string, error) {
-	rt, err := c.route(proxy)
+	rt, err := c.routes.Get(proxy)
 	if err != nil {
 		return "", err
 	}
@@ -256,7 +256,7 @@ func (c *Client) management(ctx context.Context, proxy string, cred Credential, 
 		}
 		setManagementHeaders(req.Header, cred, version)
 		req.Close = true // Connection: close（未实抓核对）
-		resp, err := rt.control.Do(req)
+		resp, err := rt.Control.Do(req)
 		if err != nil {
 			return "", err
 		}

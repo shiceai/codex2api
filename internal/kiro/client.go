@@ -12,9 +12,9 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"sync"
 	"sync/atomic"
-	"time"
+
+	"github.com/shiceai/codex2api/internal/outbound"
 )
 
 const (
@@ -81,8 +81,7 @@ type Options struct {
 
 // Client 是无状态的上游客户端，控制面和数据面共用，可并发使用。
 type Client struct {
-	direct         route    // 直连（或进程的 HTTPS_PROXY 环境变量）
-	routes         sync.Map // 代理地址 → *route，见 proxy.go
+	routes         *outbound.Routes
 	runtimeBase    string
 	managementBase string
 	version        atomic.Pointer[string]
@@ -91,10 +90,7 @@ type Client struct {
 // NewClient 构造一个上游客户端。
 func NewClient(o Options) *Client {
 	c := &Client{
-		direct: route{
-			control: &http.Client{Timeout: 30 * time.Second},
-			data:    &http.Client{Transport: newDataTransport(http.ProxyFromEnvironment)},
-		},
+		routes:         outbound.NewRoutes(),
 		runtimeBase:    strings.TrimRight(o.RuntimeBase, "/"),
 		managementBase: strings.TrimRight(o.ManagementBase, "/"),
 	}
@@ -110,6 +106,9 @@ func (c *Client) SetVersion(v string) {
 	}
 	c.version.Store(&v)
 }
+
+// ForgetProxy 丢掉经 proxy 出网的客户端，见 outbound.Routes.Forget。
+func (c *Client) ForgetProxy(proxy string) { c.routes.Forget(proxy) }
 
 // Version 返回控制面当前声明的 Kiro IDE 版本号。
 func (c *Client) Version() string { return *c.version.Load() }

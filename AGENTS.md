@@ -54,7 +54,8 @@ Anthropic Messages 接口，自带管理端。上游是官方 Codex CLI 使用�
 | `internal/cryptox` | 凭据加解密（AES-256-GCM） |
 | `internal/logx` | slog 初始化，按 ctx 自动附加请求 ID |
 | `internal/store` | SQLite 打开、迁移执行、DAO；数据库访问只在这里 |
-| `internal/kiro` | Kiro 上游：API Key 凭据和机器标识、数据面（CLI 端点）和控制面（getUsageLimits、ListAvailableModels，按区域选端点）的请求头、按账号绑定的代理出网；Messages 请求结构和转换（系统提示、消息合并、工具、图片、思考强度、会话 ID）、事件流解码并转回 Messages（流式 SSE、非流式 JSON）、用量（按上下文占用折算）、上游错误分类、本地 token 估算 |
+| `internal/outbound` | 对上游的出网：代理地址校验、按出口（直连或代理）复用连接的控制面和数据面客户端、代理故障和"请求没发出"的错误类型（没发出的可以安全换号重发） |
+| `internal/kiro` | Kiro 上游：API Key 凭据和机器标识、数据面（CLI 端点）和控制面（getUsageLimits、ListAvailableModels，按区域选端点）的请求头；Messages 请求结构和转换（系统提示、消息合并、工具、图片、思考强度、会话 ID）、事件流解码并转回 Messages（流式 SSE、非流式 JSON）、用量（按上下文占用折算）、上游错误分类、本地 token 估算 |
 | `internal/relay` | 与入站协议无关的执行层：选号、会话粘性、上游错误处理决定（冷却、换号、停用）、调度设置、类型化错误、用量记录、后台额度和模型目录刷新、账号检测、告警事件（账号被停用、Key 失效、没号可用）、封禁后全池暂停 |
 | `internal/pricing` | 模型价格：同步并解析 Anthropic 官方价格页（含缓存写入价）、手动价、内存价格表、算用量费用、补算 |
 | `internal/notify` | 告警通知：通知设置（事件开关、实例名称、时区）、消息渲染（邮箱打码）、各渠道发送（通用 Webhook、钉钉加签、飞书签名、企业微信、Telegram）、后台队列（限频、重试、记录结果） |

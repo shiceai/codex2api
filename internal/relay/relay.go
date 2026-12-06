@@ -18,6 +18,7 @@ import (
 
 	"github.com/shiceai/codex2api/internal/kiro"
 	"github.com/shiceai/codex2api/internal/logx"
+	"github.com/shiceai/codex2api/internal/outbound"
 	"github.com/shiceai/codex2api/internal/pool"
 	"github.com/shiceai/codex2api/internal/pricing"
 	"github.com/shiceai/codex2api/internal/store"
@@ -467,14 +468,14 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 			id := lease.Account.ID
 			r.pool.NoteFailure(id)
 			last = &failure{err: err}
-			if kiro.IsNotSent(err) && !unsent[id] {
+			if outbound.IsNotSent(err) && !unsent[id] {
 				// 请求没发到上游（代理或上游偶发连不上、TLS 握手超时）：上游没收到，不扣 credit。不暂停账号，稍等再选一次，
 				// 这个账号仍可选中（号池只有一个账号时也能重试）。
 				unsent[id] = true
 				delete(tried, id)
 				delayNext = unsentRetryDelay
 				kind := KindTransport
-				if kiro.IsProxyError(err) {
+				if outbound.IsProxyError(err) {
 					kind = KindProxy
 				}
 				log.WarnContext(ctx, "请求没发到上游，稍后重试", "kind", kind, "delay", unsentRetryDelay, "err", err)
@@ -731,7 +732,7 @@ func (r *Relay) noteNoAccount(model string, groups []int64, err error, readyAt t
 // （换号也许能走别的代理），记 KindProxy；其余记 KindTransport。生成请求里账号第一次没把请求发到上游时不走这里
 // （见 unsentRetryDelay）。
 func (r *Relay) transportFailure(ctx context.Context, accountID int64, err error) string {
-	if !kiro.IsProxyError(err) {
+	if !outbound.IsProxyError(err) {
 		return KindTransport
 	}
 	r.pool.Pause(accountID, time.Now().Add(proxyPause))

@@ -1,4 +1,4 @@
-package kiro
+package outbound
 
 import (
 	"context"
@@ -43,25 +43,29 @@ func dropConns(t *testing.T) string {
 
 // 请求没发到上游（连不上上游或代理、TLS 握手失败）时报 NotSentError，原错误（如代理故障）还认得出；
 // 请求已经发出去之后断开的不算。
-func TestGenerateNotSent(t *testing.T) {
-	req := toolRequest(t, false)
-	generate := func(base, proxy string) error {
+func TestPostNotSent(t *testing.T) {
+	routes := NewRoutes()
+	post := func(target, proxy string) error {
 		t.Helper()
-		resp, err := NewClient(Options{RuntimeBase: base}).Generate(context.Background(), proxy, Credential{APIKey: "k"}, req, false)
+		rt, err := routes.Get(proxy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := Post(context.Background(), rt.Data, target, []byte("{}"), func(http.Header) {})
 		if err == nil {
 			resp.Body.Close()
-			t.Fatalf("经 %q 请求 %s 应失败", proxy, base)
+			t.Fatalf("经 %q 请求 %s 应失败", proxy, target)
 		}
 		return err
 	}
 
-	if err := generate("http://"+closedAddr(t), ""); !IsNotSent(err) || IsProxyError(err) {
+	if err := post("http://"+closedAddr(t), ""); !IsNotSent(err) || IsProxyError(err) {
 		t.Fatalf("连不上上游应算没发出去、不是代理故障：%v", err)
 	}
-	if err := generate("https://"+dropConns(t), ""); !IsNotSent(err) || IsProxyError(err) {
+	if err := post("https://"+dropConns(t), ""); !IsNotSent(err) || IsProxyError(err) {
 		t.Fatalf("TLS 握手失败应算没发出去、不是代理故障：%v", err)
 	}
-	if err := generate("https://example.invalid", "http://"+closedAddr(t)); !IsNotSent(err) || !IsProxyError(err) {
+	if err := post("https://example.invalid", "http://"+closedAddr(t)); !IsNotSent(err) || !IsProxyError(err) {
 		t.Fatalf("连不上代理应算没发出去，也认得出是代理故障：%v", err)
 	}
 
@@ -73,7 +77,26 @@ func TestGenerateNotSent(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	if err := generate(srv.URL, ""); IsNotSent(err) {
+	if err := post(srv.URL, ""); IsNotSent(err) {
 		t.Fatalf("请求发出去之后断开不应算没发出去：%v", err)
+	}
+}
+
+// 代理地址不合法时 Get 报代理故障；Forget 之后同一地址重新创建客户端。
+func TestRoutes(t *testing.T) {
+	routes := NewRoutes()
+	if _, err := routes.Get("ftp://h:1"); !IsProxyError(err) {
+		t.Fatalf("不支持的协议应报代理故障：%v", err)
+	}
+	a, err := routes.Get("http://127.0.0.1:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := routes.Get("http://127.0.0.1:1"); b != a {
+		t.Fatal("同一代理应复用客户端")
+	}
+	routes.Forget("http://127.0.0.1:1")
+	if b, _ := routes.Get("http://127.0.0.1:1"); b == a {
+		t.Fatal("Forget 之后应重新创建")
 	}
 }

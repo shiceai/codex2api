@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/outbound"
 	"github.com/shiceai/codex2api/internal/pool"
 	"github.com/shiceai/codex2api/internal/relay"
 	"github.com/shiceai/codex2api/internal/store"
@@ -385,7 +386,7 @@ func syncError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": relay.ReasonSuspended + "，账号已停用", "code": "suspended"})
 	case errors.Is(err, context.DeadlineExceeded):
 		adminError(w, http.StatusGatewayTimeout, "上游 "+strconv.Itoa(int(syncTimeout.Seconds()))+" 秒内没有完成同步，稍后再试")
-	case kiro.IsProxyError(err):
+	case outbound.IsProxyError(err):
 		adminError(w, http.StatusBadGateway, proxyFailure(err))
 	case errors.As(err, &ue):
 		msg := ue.Message

@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/outbound"
 	"github.com/shiceai/codex2api/internal/store"
 )
 
@@ -44,19 +44,14 @@ const (
 
 // proxyClient 返回经代理出网的一次性客户端（自己的连接池，用完 CloseIdleConnections）。
 func proxyClient(proxyURL string) (*http.Client, error) {
-	u, err := kiro.ParseProxy(proxyURL)
+	u, err := outbound.ParseProxy(proxyURL)
 	if err != nil {
 		return nil, err
 	}
 	return &http.Client{Timeout: egressTimeout, Transport: &http.Transport{
-		Proxy: http.ProxyURL(u),
-		OnProxyConnectResponse: func(_ context.Context, _ *url.URL, _ *http.Request, res *http.Response) error {
-			if res.StatusCode != http.StatusOK {
-				return &kiro.ProxyError{Err: fmt.Errorf("代理拒绝连接：%s", res.Status)}
-			}
-			return nil
-		},
-		TLSHandshakeTimeout: 10 * time.Second,
+		Proxy:                  http.ProxyURL(u),
+		OnProxyConnectResponse: outbound.RejectProxyConnect,
+		TLSHandshakeTimeout:    10 * time.Second,
 	}}, nil
 }
 
@@ -69,12 +64,12 @@ func testProxy(ctx context.Context, proxyURL string) store.ProxyCheck {
 	defer client.CloseIdleConnections()
 	c, err := egressGeo(ctx, client)
 	if err != nil {
-		if kiro.IsProxyError(err) {
+		if outbound.IsProxyError(err) {
 			return store.ProxyCheck{Error: "连不上代理：" + proxyCause(err)}
 		}
 		var traceErr error
 		if c, traceErr = egressTrace(ctx, client); traceErr != nil {
-			if kiro.IsProxyError(traceErr) {
+			if outbound.IsProxyError(traceErr) {
 				return store.ProxyCheck{Error: "连不上代理：" + proxyCause(traceErr)}
 			}
 			return store.ProxyCheck{Error: "经代理取不到出口 IP：" + unwrapURLErr(traceErr)}
@@ -222,7 +217,7 @@ func (t *requestTiming) get(ctx context.Context, client *http.Client, target str
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		if kiro.IsProxyError(err) {
+		if outbound.IsProxyError(err) {
 			return 0, errors.New(proxyCause(err))
 		}
 		return 0, errors.New(unwrapURLErr(err))

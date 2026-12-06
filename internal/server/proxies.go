@@ -15,7 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/outbound"
 	"github.com/shiceai/codex2api/internal/store"
 )
 
@@ -128,7 +128,7 @@ var errProxyFormat = errors.New("格式不认识，可用 scheme://user:pass@hos
 	"host:port:user:pass、user:pass:host:port、host:port")
 
 // normalizeProxy 把一行输入整理成代理地址。完整地址写作 scheme://[user:pass@]host:port（协议见
-// kiro.ProxySchemes）；不带协议的按 scheme，认代理商常见的几种写法：
+// outbound.ProxySchemes）；不带协议的按 scheme，认代理商常见的几种写法：
 //   - user:pass@host:port，以及反过来的 host:port@user:pass（按最后一个 @ 切开，密码里可以有 @）
 //   - host:port:user:pass，以及 user:pass:host:port（看第 2 段还是第 4 段是端口）
 //   - host:port
@@ -141,7 +141,7 @@ func normalizeProxy(line, scheme string) (string, error) {
 		}
 		line = u.String()
 	}
-	u, err := kiro.ParseProxy(line)
+	u, err := outbound.ParseProxy(line)
 	if err != nil {
 		return "", err
 	}
@@ -230,7 +230,7 @@ func (s *Service) adminAddProxies(w http.ResponseWriter, r *http.Request) {
 	if scheme == "" {
 		scheme = "http"
 	}
-	if _, err := kiro.ParseProxy(scheme + "://h:1"); err != nil {
+	if _, err := outbound.ParseProxy(scheme + "://h:1"); err != nil {
 		adminError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -510,7 +510,7 @@ func proxyFailure(err error) string {
 
 // proxyCause 取代理故障最里面的原因（如 "dial tcp …: connection refused"），不含请求地址和代理密码。
 func proxyCause(err error) string {
-	var pe *kiro.ProxyError
+	var pe *outbound.ProxyError
 	if errors.As(err, &pe) {
 		return pe.Err.Error()
 	}

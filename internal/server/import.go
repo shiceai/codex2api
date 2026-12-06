@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/outbound"
 	"github.com/shiceai/codex2api/internal/relay"
 	"github.com/shiceai/codex2api/internal/store"
 )
@@ -84,7 +85,7 @@ func importError(w http.ResponseWriter, err error) {
 		adminError(w, http.StatusBadRequest, "账号已被上游停用")
 	case errors.Is(err, store.ErrConflict):
 		adminError(w, http.StatusConflict, "同一个 Key 正在导入，请稍后再试")
-	case kiro.IsProxyError(err):
+	case outbound.IsProxyError(err):
 		adminError(w, http.StatusBadGateway, proxyFailure(err))
 	case errors.Is(err, context.DeadlineExceeded):
 		adminError(w, http.StatusGatewayTimeout, "上游没有及时响应，稍后再试")
