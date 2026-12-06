@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/config"
-	"github.com/shiceai/kiro2api/internal/cryptox"
-	"github.com/shiceai/kiro2api/internal/mockupstream"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/config"
+	"github.com/shiceai/codex2api/internal/cryptox"
+	"github.com/shiceai/codex2api/internal/mockupstream"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // newTestService 用模拟上游和临时数据库构造一个服务。
@@ -96,7 +96,7 @@ func TestEndToEndMessages(t *testing.T) {
 
 	importTestAccount(t, srv, "ksk_e2e")
 	secret := createTestKey(t, srv, `{"name":"test"}`)
-	if !strings.HasPrefix(secret, "kiro-") {
+	if !strings.HasPrefix(secret, "codex-") {
 		t.Fatalf("unexpected key secret: %q", secret)
 	}
 	auth := map[string]string{"x-api-key": secret, "anthropic-version": "2023-06-01"}

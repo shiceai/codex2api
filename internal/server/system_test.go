@@ -7,9 +7,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/shiceai/kiro2api/internal/config"
-	"github.com/shiceai/kiro2api/internal/mockupstream"
-	"github.com/shiceai/kiro2api/internal/upgrade"
+	"github.com/shiceai/codex2api/internal/config"
+	"github.com/shiceai/codex2api/internal/mockupstream"
+	"github.com/shiceai/codex2api/internal/upgrade"
 )
 
 // 开发构建（测试里的 dev）不能查新版本、不能升级，接口给出原因。
@@ -43,7 +43,7 @@ func TestSystemCheckUpdate(t *testing.T) {
 			return
 		}
 		fetches.Add(1)
-		_, _ = w.Write([]byte(`{"tag_name":"v0.2.0","body":"- **新功能。**","html_url":"https://github.com/shiceai/kiro2api/releases/tag/v0.2.0","assets":[]}`))
+		_, _ = w.Write([]byte(`{"tag_name":"v0.2.0","body":"- **新功能。**","html_url":"https://github.com/shiceai/codex2api/releases/tag/v0.2.0","assets":[]}`))
 	}))
 	defer gh.Close()
 	svc, _ := newTestServiceWith(t, mockupstream.Handler(), func(c *config.Config) {

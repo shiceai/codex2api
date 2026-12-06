@@ -36,7 +36,7 @@ type kiroVersionState struct {
 func (s *Service) startKiroVersionCheck() {
 	task := s.tasks.Get(taskKiroVersion)
 	if !s.cfg.VersionCheck {
-		task.SetDisabled("已关闭（KIRO2API_VERSION_CHECK=off），用内置版本号")
+		task.SetDisabled("已关闭（CODEX2API_VERSION_CHECK=off），用内置版本号")
 		return
 	}
 	task.SetInterval(kiroVersionCheckInterval)

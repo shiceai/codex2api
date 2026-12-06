@@ -10,9 +10,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/openai"
-	"github.com/shiceai/kiro2api/internal/relay"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/openai"
+	"github.com/shiceai/codex2api/internal/relay"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // OpenAI 入站：Chat Completions（/v1/chat/completions，见本文件）和 Responses（/v1/responses，见 openai_responses.go），

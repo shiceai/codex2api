@@ -7,11 +7,11 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/shiceai/kiro2api/internal/anthropic"
-	"github.com/shiceai/kiro2api/internal/gemini"
-	"github.com/shiceai/kiro2api/internal/kiro"
-	"github.com/shiceai/kiro2api/internal/openai"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/anthropic"
+	"github.com/shiceai/codex2api/internal/gemini"
+	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/openai"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // 模型列表：GET /v1/models、/v1/models/{id}，Anthropic、OpenAI 和 Gemini 客户端共用这两个路径，按请求头分辨格式

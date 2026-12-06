@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"path/filepath"
 
-	"github.com/shiceai/kiro2api/internal/relay"
+	"github.com/shiceai/codex2api/internal/relay"
 )
 
 // 用量口径（设置 → 价格）：扣除 Kiro 系统提示（默认开，见 relay/overhead.go）、模拟提示缓存（默认开，见

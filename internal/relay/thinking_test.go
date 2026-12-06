@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/kiro"
 )
 
 // 省掉的思考文字：按 API Key 和签名存取，别的 Key 查不到；1 小时没用过期，用一次续期；超过总量先丢最久没用的。

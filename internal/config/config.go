@@ -1,4 +1,4 @@
-// Package config 从环境变量读取运行配置（前缀 KIRO2API_），不引入配置文件。
+// Package config 从环境变量读取运行配置（前缀 CODEX2API_），不引入配置文件。
 //
 // 只负责读环境变量和进程级默认值；来源相关的默认值（上游基址、版本元数据地址等）
 // 在来源包里，这里留空表示使用来源默认值。
@@ -13,9 +13,9 @@ import (
 
 // Config 是进程级运行配置。
 type Config struct {
-	// Addrs 是 HTTP 监听地址，KIRO2API_ADDR 里逗号分隔可写多个（如本机加 WireGuard 内网地址），去重，
-	// 至少一个。默认 :8250：避开 8080 这类常用端口和同类工具的端口（8045、8317、7861），
-	// 249 是 AGY 在电话键盘上的位置，好记。
+	// Addrs 是 HTTP 监听地址，CODEX2API_ADDR 里逗号分隔可写多个（如本机加 WireGuard 内网地址），去重，
+	// 至少一个。默认 :8251：避开 8080 这类常用端口和同类工具的端口（8045、8317、7861），
+	// 接着同系列的 AGY2API（8249）、Kiro2API（8250），能装在同一台机器上。
 	Addrs []string
 	// DataDir 存放 SQLite 数据库与自动生成的加密密钥。
 	DataDir string
@@ -23,7 +23,7 @@ type Config struct {
 	AdminPassword string
 	// AllowNoAdminAuth 仅用于本机开发，跳过管理端鉴权。
 	AllowNoAdminAuth bool
-	// EncryptionKey 为空时在 DataDir 下生成并复用 kiro2api.key。
+	// EncryptionKey 为空时在 DataDir 下生成并复用 codex2api.key。
 	EncryptionKey string
 	// LogLevel 是日志级别：debug、info、warn、error。
 	LogLevel string
@@ -67,27 +67,27 @@ type Config struct {
 // Load 读取环境变量构造 Config。
 func Load() Config {
 	return Config{
-		Addrs:            listenAddrs(os.Getenv("KIRO2API_ADDR")),
-		DataDir:          env("KIRO2API_DATA_DIR", "./data"),
-		AdminPassword:    os.Getenv("KIRO2API_ADMIN_PASSWORD"),
-		AllowNoAdminAuth: boolEnv("KIRO2API_ALLOW_NO_ADMIN_AUTH"),
-		EncryptionKey:    os.Getenv("KIRO2API_ENCRYPTION_KEY"),
-		LogLevel:         env("KIRO2API_LOG_LEVEL", "info"),
-		TrustedProxies:   listEnv("KIRO2API_TRUSTED_PROXIES", DefaultTrustedProxies),
-		AdminAllow:       listEnv("KIRO2API_ADMIN_ALLOW", ""),
-		RuntimeBase:      env("KIRO2API_RUNTIME_BASE", ""),
-		ManagementBase:   env("KIRO2API_MANAGEMENT_BASE", ""),
-		VersionURL:       env("KIRO2API_VERSION_URL", ""),
-		VersionCheck:     !offEnv("KIRO2API_VERSION_CHECK"),
-		PriceSync:        !offEnv("KIRO2API_PRICE_SYNC"),
-		Update:           !offEnv("KIRO2API_UPDATE"),
-		UpdateAPI:        env("KIRO2API_UPDATE_API", ""),
-		EmbedMock:        boolEnv("KIRO2API_EMBED_MOCK"),
-		MockAddr:         env("KIRO2API_MOCK_ADDR", "127.0.0.1:8099"),
+		Addrs:            listenAddrs(os.Getenv("CODEX2API_ADDR")),
+		DataDir:          env("CODEX2API_DATA_DIR", "./data"),
+		AdminPassword:    os.Getenv("CODEX2API_ADMIN_PASSWORD"),
+		AllowNoAdminAuth: boolEnv("CODEX2API_ALLOW_NO_ADMIN_AUTH"),
+		EncryptionKey:    os.Getenv("CODEX2API_ENCRYPTION_KEY"),
+		LogLevel:         env("CODEX2API_LOG_LEVEL", "info"),
+		TrustedProxies:   listEnv("CODEX2API_TRUSTED_PROXIES", DefaultTrustedProxies),
+		AdminAllow:       listEnv("CODEX2API_ADMIN_ALLOW", ""),
+		RuntimeBase:      env("CODEX2API_RUNTIME_BASE", ""),
+		ManagementBase:   env("CODEX2API_MANAGEMENT_BASE", ""),
+		VersionURL:       env("CODEX2API_VERSION_URL", ""),
+		VersionCheck:     !offEnv("CODEX2API_VERSION_CHECK"),
+		PriceSync:        !offEnv("CODEX2API_PRICE_SYNC"),
+		Update:           !offEnv("CODEX2API_UPDATE"),
+		UpdateAPI:        env("CODEX2API_UPDATE_API", ""),
+		EmbedMock:        boolEnv("CODEX2API_EMBED_MOCK"),
+		MockAddr:         env("CODEX2API_MOCK_ADDR", "127.0.0.1:8099"),
 	}
 }
 
-// DefaultTrustedProxies 是 KIRO2API_TRUSTED_PROXIES 的默认值：回环和内网地址。
+// DefaultTrustedProxies 是 CODEX2API_TRUSTED_PROXIES 的默认值：回环和内网地址。
 const DefaultTrustedProxies = "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
 
 // AdminPasswordWeakness 返回管理口令弱在哪里（少于 12 个字符、只有一类字符），够强时为空串。
@@ -121,10 +121,10 @@ func AdminPasswordWeakness(pw string) string {
 	return ""
 }
 
-// DefaultAddr 是没设置 KIRO2API_ADDR（或只有空项）时的监听地址。
-const DefaultAddr = ":8250"
+// DefaultAddr 是没设置 CODEX2API_ADDR（或只有空项）时的监听地址。
+const DefaultAddr = ":8251"
 
-// listenAddrs 解析 KIRO2API_ADDR：逗号分隔，去掉空项和重复项，一个都没有时用 DefaultAddr。
+// listenAddrs 解析 CODEX2API_ADDR：逗号分隔，去掉空项和重复项，一个都没有时用 DefaultAddr。
 func listenAddrs(raw string) []string {
 	var out []string
 	seen := map[string]bool{}

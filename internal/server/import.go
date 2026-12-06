@@ -9,9 +9,9 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
-	"github.com/shiceai/kiro2api/internal/relay"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/relay"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // importTimeout 是一次导入（查额度、取模型目录）的上限。

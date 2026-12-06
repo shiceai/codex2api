@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
-	"github.com/shiceai/kiro2api/internal/pricing"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/pricing"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // 按 credit 对齐：模拟的缓存读写按 credit 调整，记录的官方价费用 × 对齐倍率 = credit × 单价；回给客户端的用量三项

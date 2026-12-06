@@ -5,9 +5,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
-	"github.com/shiceai/kiro2api/internal/pool"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/pool"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // trace 记录一次生成请求的过程：每次换号尝试的结果，最终写进用量记录的详情（store.UsageDetail）。

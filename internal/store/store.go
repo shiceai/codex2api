@@ -14,7 +14,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/shiceai/kiro2api/ddl"
+	"github.com/shiceai/codex2api/ddl"
 )
 
 // 账号和 API Key 的状态。
@@ -47,7 +47,7 @@ func open(dataDir string, migrations fs.FS) (*Store, error) {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create data dir: %w", err)
 	}
-	dbPath := filepath.Join(dataDir, "kiro2api.db")
+	dbPath := filepath.Join(dataDir, "codex2api.db")
 	dsn := "file:" + dbPath + "?_txlock=immediate" +
 		"&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)" +
 		"&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)"

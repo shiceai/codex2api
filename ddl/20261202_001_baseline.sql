@@ -1,4 +1,4 @@
--- 基线表结构（kiro2api 第一版：账号是 Kiro API Key）。时间统一为 Unix 毫秒整数；JSON 以文本存储，在 Go 里解析。
+-- 基线表结构（codex2api 第一版：账号是 Kiro API Key）。时间统一为 Unix 毫秒整数；JSON 以文本存储，在 Go 里解析。
 -- 使用 STRICT 表让类型检查更接近 PostgreSQL，便于以后迁移。
 
 -- 管理端可调的运行设置，键值存储。值统一存文本，含义和校验在 Go 里定义。

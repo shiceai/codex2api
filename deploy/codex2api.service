@@ -1,23 +1,23 @@
-# kiro2api 的 systemd 服务，安装步骤见 docs/deploy.md：
-#   install -m 755 bin/kiro2api-linux-amd64 /usr/local/bin/kiro2api
-#   install -D -m 600 deploy/env.example /etc/kiro2api/env   # 再填上口令
-#   install -m 644 deploy/kiro2api.service /etc/systemd/system/
-#   systemctl daemon-reload && systemctl enable --now kiro2api
+# codex2api 的 systemd 服务，安装步骤见 docs/deploy.md：
+#   install -m 755 bin/codex2api-linux-amd64 /usr/local/bin/codex2api
+#   install -D -m 600 deploy/env.example /etc/codex2api/env   # 再填上口令
+#   install -m 644 deploy/codex2api.service /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now codex2api
 #
-# 用 DynamicUser 跑在临时的非 root 用户下，数据（库和加密密钥）在 /var/lib/kiro2api，要一起备份。
+# 用 DynamicUser 跑在临时的非 root 用户下，数据（库和加密密钥）在 /var/lib/codex2api，要一起备份。
 [Unit]
-Description=kiro2api
+Description=codex2api
 Wants=network-online.target
 After=network-online.target
 
 [Service]
-ExecStart=/usr/local/bin/kiro2api
-# 默认只在本机监听，由反向代理对外提供 HTTPS；/etc/kiro2api/env 里的同名变量优先。
-Environment=KIRO2API_ADDR=127.0.0.1:8250
-Environment=KIRO2API_DATA_DIR=/var/lib/kiro2api
-EnvironmentFile=/etc/kiro2api/env
+ExecStart=/usr/local/bin/codex2api
+# 默认只在本机监听，由反向代理对外提供 HTTPS；/etc/codex2api/env 里的同名变量优先。
+Environment=CODEX2API_ADDR=127.0.0.1:8251
+Environment=CODEX2API_DATA_DIR=/var/lib/codex2api
+EnvironmentFile=/etc/codex2api/env
 DynamicUser=yes
-StateDirectory=kiro2api
+StateDirectory=codex2api
 StateDirectoryMode=0700
 Restart=on-failure
 RestartSec=5

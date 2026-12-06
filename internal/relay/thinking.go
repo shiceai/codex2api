@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/kiro"
 )
 
 // 思考文字的显示：照官方，新模型（Opus 4.7 及以后、Sonnet 5 及以后等）不写 thinking.display 时不把思考文字回给客户端，

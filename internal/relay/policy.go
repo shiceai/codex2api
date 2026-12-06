@@ -3,7 +3,7 @@ package relay
 import (
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/pool"
+	"github.com/shiceai/codex2api/internal/pool"
 )
 
 // Policy 是管理端可调的调度与容错设置，整体替换、立即生效（见 Relay.SetPolicy）。

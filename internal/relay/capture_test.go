@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
-	"github.com/shiceai/kiro2api/internal/logx"
-	"github.com/shiceai/kiro2api/internal/mockupstream"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/logx"
+	"github.com/shiceai/codex2api/internal/mockupstream"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // captureBody 是带各种内容块的请求：两轮对话（含一张 base64 图片、一个 URL 文档、工具调用和结果）、系统提示、

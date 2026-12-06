@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/mockupstream"
+	"github.com/shiceai/codex2api/internal/mockupstream"
 )
 
 // hookServer 是记录收到的通知的假 Webhook。

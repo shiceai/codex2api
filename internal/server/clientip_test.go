@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shiceai/kiro2api/internal/config"
-	"github.com/shiceai/kiro2api/internal/mockupstream"
+	"github.com/shiceai/codex2api/internal/config"
+	"github.com/shiceai/codex2api/internal/mockupstream"
 )
 
 // 客户端 IP 只认可信反代的转发头：X-Forwarded-For 从右往左跳过可信反代，第一个不可信的就是客户端。

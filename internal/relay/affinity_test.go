@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
-	"github.com/shiceai/kiro2api/internal/logx"
-	"github.com/shiceai/kiro2api/internal/pool"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/logx"
+	"github.com/shiceai/codex2api/internal/pool"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 func withRequestID(id string) context.Context {

@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/openai"
+	"github.com/shiceai/codex2api/internal/openai"
 )
 
 // OpenAI Responses 入站：POST /v1/responses（Codex 等）。只做无状态的部分，不存响应（见 internal/openai 的

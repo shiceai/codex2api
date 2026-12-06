@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/shiceai/kiro2api/internal/pool"
+	"github.com/shiceai/codex2api/internal/pool"
 )
 
 // 新号预热的情况随账号列表和 /live 返回：预热关闭时没有；开启后刚导入的账号给出进度、压低后的上限和间隔。

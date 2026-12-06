@@ -9,7 +9,7 @@ import (
 
 	"github.com/tidwall/gjson"
 
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 func geminiHeaders(t *testing.T, srv *httptest.Server) (map[string]string, string) {

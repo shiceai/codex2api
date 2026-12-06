@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
-	"github.com/shiceai/kiro2api/internal/logx"
-	"github.com/shiceai/kiro2api/internal/mockupstream"
+	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/logx"
+	"github.com/shiceai/codex2api/internal/mockupstream"
 )
 
 // 没拿到上游响应的失败也记一条用量：状态码是返回给客户端的，账号是最后尝试的那个，详情里有原因。

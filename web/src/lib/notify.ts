@@ -6,7 +6,7 @@ export const channelTypes: Record<NotifyChannelType, { label: string; hint: stri
   webhook: { label: '通用 Webhook', hint: '收到 POST JSON，字段见 ⓘ', urlExample: 'https://example.com/hook' },
   dingtalk: {
     label: '钉钉',
-    hint: '群设置 → 机器人 → 自定义；关键词填 Kiro2API',
+    hint: '群设置 → 机器人 → 自定义；关键词填 Codex2API',
     urlExample: 'https://oapi.dingtalk.com/robot/send?access_token=…',
     secretLabel: '加签密钥',
   },

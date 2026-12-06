@@ -11,9 +11,9 @@ import (
 
 	"github.com/tidwall/gjson"
 
-	"github.com/shiceai/kiro2api/internal/mockupstream"
-	"github.com/shiceai/kiro2api/internal/pricing"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/mockupstream"
+	"github.com/shiceai/codex2api/internal/pricing"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // 端到端：Claude Code 的搜索请求不调用模型，直接搜（允许的网站拼成 site:），回 server_tool_use、搜索结果和正文；

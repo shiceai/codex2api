@@ -16,12 +16,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
-	"github.com/shiceai/kiro2api/internal/logx"
-	"github.com/shiceai/kiro2api/internal/pool"
-	"github.com/shiceai/kiro2api/internal/pricing"
-	"github.com/shiceai/kiro2api/internal/promptcache"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/logx"
+	"github.com/shiceai/codex2api/internal/pool"
+	"github.com/shiceai/codex2api/internal/pricing"
+	"github.com/shiceai/codex2api/internal/promptcache"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 const (

@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/cryptox"
-	"github.com/shiceai/kiro2api/internal/kiro"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/cryptox"
+	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 type fixture struct {

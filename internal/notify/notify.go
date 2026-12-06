@@ -15,7 +15,7 @@ import (
 	"time"
 	_ "time/tzdata" // 精简镜像里可能没有时区数据库，通知里的时间要按管理员的时区显示
 
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // 事件类型，也是设置里各事件开关的键。
@@ -139,7 +139,7 @@ type rendered struct {
 }
 
 // productName 写在每条通知的标题前，也方便钉钉机器人用关键词校验。
-const productName = "Kiro2API"
+const productName = "Codex2API"
 
 // render 把消息渲染成纯文本：标题、实例、各字段、时间各占一行。
 func render(m Message, s Settings, loc *time.Location) rendered {

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // 多于一批的记录都能落库；Close 写完队列后返回，可重复调用；关闭后再写入不 panic、直接丢弃。

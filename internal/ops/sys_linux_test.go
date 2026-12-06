@@ -29,13 +29,13 @@ const testMeminfo = "MemTotal:        4194304 kB\nMemAvailable:    1048576 kB\nS
 func TestLimitsV2Service(t *testing.T) {
 	// systemd 服务：限额在服务自己的 cgroup 上。
 	fakeRoots(t, map[string]string{
-		"proc/self/cgroup":          "0::/system.slice/kiro2api.service\n",
+		"proc/self/cgroup":          "0::/system.slice/codex2api.service\n",
 		"proc/meminfo":              testMeminfo,
 		"cgroup/cgroup.controllers": "cpu memory",
-		"cgroup/system.slice/kiro2api.service/memory.max":     "536870912\n",
-		"cgroup/system.slice/kiro2api.service/memory.current": "300000000\n",
-		"cgroup/system.slice/kiro2api.service/memory.stat":    "anon 1\ninactive_file 100000000\n",
-		"cgroup/system.slice/kiro2api.service/cpu.max":        "max 100000\n",
+		"cgroup/system.slice/codex2api.service/memory.max":     "536870912\n",
+		"cgroup/system.slice/codex2api.service/memory.current": "300000000\n",
+		"cgroup/system.slice/codex2api.service/memory.stat":    "anon 1\ninactive_file 100000000\n",
+		"cgroup/system.slice/codex2api.service/cpu.max":        "max 100000\n",
 	})
 	l := readLimits()
 	if l == nil || l.MemLimit == nil || *l.MemLimit != 512<<20 || l.MemUsed == nil || *l.MemUsed != 200000000 || l.CPULimit != nil {
@@ -86,7 +86,7 @@ func TestReadHostAndProcess(t *testing.T) {
 		"proc/stat":        "cpu  100 0 50 800 50 0 0 0 0 0\n",
 		"proc/meminfo":     testMeminfo,
 		"proc/loadavg":     "0.50 0.25 0.10 1/200 999\n",
-		"proc/self/stat":   "1 (kiro2api) S 1 1 1 0 -1 0 0 0 0 0 250 50 0 0 20 0 1 0 1 0 0",
+		"proc/self/stat":   "1 (codex2api) S 1 1 1 0 -1 0 0 0 0 0 250 50 0 0 20 0 1 0 1 0 0",
 		"proc/self/statm":  "100 10 0 0 0 0 0\n",
 		"proc/self/limits": "Max open files            1024                 4096                 files\n",
 		"proc/self/fd/0":   "",

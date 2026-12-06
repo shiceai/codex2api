@@ -17,7 +17,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/kiro"
 )
 
 // redactedPrefix 标出 encrypted_content 里放的是 redacted 思考的内容，不是签名。

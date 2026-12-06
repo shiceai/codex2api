@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shiceai/kiro2api/internal/notify"
-	"github.com/shiceai/kiro2api/internal/relay"
+	"github.com/shiceai/codex2api/internal/notify"
+	"github.com/shiceai/codex2api/internal/relay"
 )
 
 // 账号分组：Key 限定了分组时只列、只用这些分组的账号；还有 Key 限定着的分组不能删（说明是哪个 Key），

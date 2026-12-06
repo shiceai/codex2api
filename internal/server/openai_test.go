@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/openai"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/openai"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // openaiHeaders 导入一个账号、建一个 Key，返回 OpenAI SDK 写法的请求头（Authorization: Bearer）。

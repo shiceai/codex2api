@@ -15,8 +15,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // 代理管理：添加（每行一个）、改名或换地址、启停、删除、测试（出口和延迟），账号绑定代理。代理地址含密码，

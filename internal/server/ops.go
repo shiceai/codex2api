@@ -15,11 +15,11 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/shiceai/kiro2api/internal/config"
-	"github.com/shiceai/kiro2api/internal/notify"
-	"github.com/shiceai/kiro2api/internal/ops"
-	"github.com/shiceai/kiro2api/internal/store"
-	"github.com/shiceai/kiro2api/internal/upgrade"
+	"github.com/shiceai/codex2api/internal/config"
+	"github.com/shiceai/codex2api/internal/notify"
+	"github.com/shiceai/codex2api/internal/ops"
+	"github.com/shiceai/codex2api/internal/store"
+	"github.com/shiceai/codex2api/internal/upgrade"
 )
 
 // 运维页：体检（逐项检查给结论）、服务和存储、进程和主机指标、后台任务。只在管理端打开运维页时读，
@@ -93,7 +93,7 @@ func (s *Service) startOps(ctx context.Context) {
 	s.startedAt = time.Now()
 	s.prices.SetTask(ctx, s.tasks.Get(taskPriceSync))
 	if !s.cfg.PriceSync {
-		s.tasks.Get(taskPriceSync).SetDisabled("已关闭价格同步（KIRO2API_PRICE_SYNC=off）")
+		s.tasks.Get(taskPriceSync).SetDisabled("已关闭价格同步（CODEX2API_PRICE_SYNC=off）")
 	}
 	s.tasks.Get(taskPriceSync).SetRun(func(ctx context.Context) error {
 		_, err := s.prices.Sync(ctx)
@@ -354,7 +354,7 @@ func (s *Service) checkOpsAdminAuth() opsCheck {
 	c := opsCheck{ID: "admin_auth", Level: checkOK}
 	switch {
 	case s.cfg.AllowNoAdminAuth:
-		c.Level, c.Detail = checkWarn, "管理端没有口令（KIRO2API_ALLOW_NO_ADMIN_AUTH），只适合本机开发"
+		c.Level, c.Detail = checkWarn, "管理端没有口令（CODEX2API_ALLOW_NO_ADMIN_AUTH），只适合本机开发"
 	case config.AdminPasswordWeakness(s.cfg.AdminPassword) != "":
 		c.Level, c.Detail = checkWarn, "管理口令太弱："+config.AdminPasswordWeakness(s.cfg.AdminPassword)
 	case len(s.adminAllow) > 0:
@@ -397,7 +397,7 @@ type opsStorageView struct {
 	Retention    retentionSettings `json:"retention"`
 	// BackupBytes 是升级前数据库备份的合计大小，没有备份时为 0。
 	BackupBytes int64 `json:"backup_bytes"`
-	// KeyFile 为真表示加密密钥是数据目录里的 kiro2api.key（没配 KIRO2API_ENCRYPTION_KEY），备份时要一起保管。
+	// KeyFile 为真表示加密密钥是数据目录里的 codex2api.key（没配 CODEX2API_ENCRYPTION_KEY），备份时要一起保管。
 	KeyFile bool `json:"key_file"`
 }
 

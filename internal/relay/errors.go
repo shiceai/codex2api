@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
-	"github.com/shiceai/kiro2api/internal/pool"
+	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/pool"
 )
 
 // Error 是生成失败时交给入站协议层的类型化错误。

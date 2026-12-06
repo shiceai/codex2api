@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/logx"
+	"github.com/shiceai/codex2api/internal/logx"
 )
 
 // withCooldownWait 打开等冷却，5xx 休息时间设成 serverErr。

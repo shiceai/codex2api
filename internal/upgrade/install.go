@@ -32,7 +32,7 @@ func (m *Manager) install(ctx context.Context, rel *Release) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	name := fmt.Sprintf("kiro2api_%s_%s_%s", strings.TrimPrefix(rel.Version, "v"), runtime.GOOS, runtime.GOARCH)
+	name := fmt.Sprintf("codex2api_%s_%s_%s", strings.TrimPrefix(rel.Version, "v"), runtime.GOOS, runtime.GOARCH)
 	pkg, ok := rel.assets[name+".tar.gz"]
 	if !ok {
 		return fmt.Errorf("%s 没有 %s/%s 的发布包", rel.Version, runtime.GOOS, runtime.GOARCH)
@@ -203,7 +203,7 @@ func runVersion(ctx context.Context, path string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// backup 把数据库备份到 backups/kiro2api-before-<版本>.db，成功后删掉更早的备份，只留这一份。
+// backup 把数据库备份到 backups/codex2api-before-<版本>.db，成功后删掉更早的备份，只留这一份。
 func (m *Manager) backup(ctx context.Context, version string) error {
 	if m.opts.Backup == nil {
 		return nil

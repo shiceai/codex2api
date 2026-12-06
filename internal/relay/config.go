@@ -1,7 +1,7 @@
 package relay
 
 import (
-	"github.com/shiceai/kiro2api/internal/pool"
+	"github.com/shiceai/codex2api/internal/pool"
 )
 
 // runtimeConfig 是执行层的运行时配置：管理端可调的调度与容错策略。快照不可变，修改时复制一份、整体替换

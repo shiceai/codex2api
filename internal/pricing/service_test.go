@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // newTestService 用临时库和假价格页构造服务：Anthropic 价格页返回 page 的内容（为空时返回 500）。

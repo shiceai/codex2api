@@ -1,25 +1,25 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
-    <img src="docs/assets/logo.svg" width="96" height="96" alt="Kiro2API">
+    <img src="docs/assets/logo.svg" width="96" height="96" alt="Codex2API">
   </picture>
 </p>
 
-<h1 align="center">Kiro2API</h1>
+<h1 align="center">Codex2API</h1>
 
 <p align="center"><strong>把 Kiro 账号池变成可调度、可观测的 Anthropic、OpenAI、Gemini 兼容 API 网关</strong></p>
 
 <p align="center">
-  <a href="https://github.com/shiceai/kiro2api/releases/latest"><img src="https://img.shields.io/github/v/release/shiceai/kiro2api?style=flat-square" alt="Latest release"></a>
-  <a href="https://github.com/shiceai/kiro2api/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/shiceai/kiro2api/ci.yml?branch=main&style=flat-square&label=CI" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/shiceai/kiro2api?style=flat-square" alt="License"></a>
-  <img src="https://img.shields.io/github/go-mod/go-version/shiceai/kiro2api?style=flat-square&logo=go&logoColor=white" alt="Go version">
-  <img src="https://img.shields.io/github/package-json/dependency-version/shiceai/kiro2api/vue?filename=web%2Fpackage.json&style=flat-square&logo=vuedotjs&logoColor=white&label=Vue" alt="Vue version">
-  <a href="https://github.com/shiceai/kiro2api/pkgs/container/kiro2api"><img src="https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker image"></a>
+  <a href="https://github.com/shiceai/codex2api/releases/latest"><img src="https://img.shields.io/github/v/release/shiceai/codex2api?style=flat-square" alt="Latest release"></a>
+  <a href="https://github.com/shiceai/codex2api/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/shiceai/codex2api/ci.yml?branch=main&style=flat-square&label=CI" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/shiceai/codex2api?style=flat-square" alt="License"></a>
+  <img src="https://img.shields.io/github/go-mod/go-version/shiceai/codex2api?style=flat-square&logo=go&logoColor=white" alt="Go version">
+  <img src="https://img.shields.io/github/package-json/dependency-version/shiceai/codex2api/vue?filename=web%2Fpackage.json&style=flat-square&logo=vuedotjs&logoColor=white&label=Vue" alt="Vue version">
+  <a href="https://github.com/shiceai/codex2api/pkgs/container/codex2api"><img src="https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker image"></a>
   <img src="https://img.shields.io/badge/API-Anthropic%20%7C%20OpenAI%20%7C%20Gemini-D97757?style=flat-square" alt="API: Anthropic Messages, OpenAI Chat Completions, OpenAI Responses, Gemini">
 </p>
 
-<p align="center"><a href="https://kiro2api.pages.dev"><strong>在线演示</strong></a>（口令 <code>demo</code>，数据是模拟的）</p>
+<p align="center"><a href="https://codex2api.pages.dev"><strong>在线演示</strong></a>（口令 <code>demo</code>，数据是模拟的）</p>
 
 <p align="center">简体中文 | <a href="README_EN.md">English</a></p>
 
@@ -64,7 +64,7 @@ flowchart LR
     claude["Claude Code 等<br/>Anthropic 客户端"] -->|Anthropic Messages| auth
     openai["Codex、OpenAI SDK 等<br/>OpenAI 客户端"] -->|Chat Completions · Responses| auth
     gemini["Gemini SDK 等<br/>Gemini 客户端"] -->|generateContent| auth
-    subgraph gw["Kiro2API"]
+    subgraph gw["Codex2API"]
         auth["API Key 鉴权与限额"] --> pool["号池调度<br/>冷却 · 换号 · 额度避让"]
         pool -.-> usage["用量与费用<br/>系统提示扣除 · 缓存模拟"]
         admin["管理端"] -.->|账号 · Key · 代理| pool
@@ -75,26 +75,26 @@ flowchart LR
 ## 快速开始
 
 一键安装（Linux，装成 systemd 服务，自动生成管理口令；再运行一次就是升级）。程序、配置和数据都放在当前目录下新建的
-`kiro2api` 目录里，`--dir` 可以指定别处：
+`codex2api` 目录里，`--dir` 可以指定别处：
 
 ```bash
-curl -fsSL https://github.com/shiceai/kiro2api/releases/latest/download/install.sh | sudo bash
+curl -fsSL https://github.com/shiceai/codex2api/releases/latest/download/install.sh | sudo bash
 ```
 
-用 Docker（镜像支持 linux/amd64、linux/arm64），同样放在当前目录下的 `kiro2api` 目录里：
+用 Docker（镜像支持 linux/amd64、linux/arm64），同样放在当前目录下的 `codex2api` 目录里：
 
 ```bash
-curl -fsSL https://github.com/shiceai/kiro2api/releases/latest/download/install.sh | bash -s -- --docker
+curl -fsSL https://github.com/shiceai/codex2api/releases/latest/download/install.sh | bash -s -- --docker
 ```
 
 脚本会下载并校验 SHA256，`--help` 查看全部选项（指定版本、监听地址、卸载等）。
 
-打开 `http://127.0.0.1:8250`，用管理口令登录，在"账号"页添加 Kiro API Key，在"密钥"页新建 API Key，然后调用
+打开 `http://127.0.0.1:8251`，用管理口令登录，在"账号"页添加 Kiro API Key，在"密钥"页新建 API Key，然后调用
 （管理端"接入"页给出填好地址的配置，可直接复制）：
 
 ```bash
-curl http://127.0.0.1:8250/v1/messages \
-  -H "x-api-key: kiro-xxxxx" \
+curl http://127.0.0.1:8251/v1/messages \
+  -H "x-api-key: codex-xxxxx" \
   -H "Content-Type: application/json" \
   -d '{"model":"claude-sonnet-5-5","max_tokens":1024,"messages":[{"role":"user","content":"你好"}]}'
 ```
@@ -107,8 +107,8 @@ curl http://127.0.0.1:8250/v1/messages \
 在管理端"密钥"页新建一个 API Key，然后：
 
 ```bash
-export ANTHROPIC_BASE_URL=http://127.0.0.1:8250
-export ANTHROPIC_AUTH_TOKEN=kiro-xxxxx
+export ANTHROPIC_BASE_URL=http://127.0.0.1:8251
+export ANTHROPIC_AUTH_TOKEN=codex-xxxxx
 claude
 ```
 
@@ -120,16 +120,16 @@ claude
 
 ## 在 Codex 中使用
 
-把管理端新建的 Key 放进环境变量 `KIRO2API_KEY`，再在 `~/.codex/config.toml` 里加一个服务商：
+把管理端新建的 Key 放进环境变量 `CODEX2API_KEY`，再在 `~/.codex/config.toml` 里加一个服务商：
 
 ```toml
 model = "claude-sonnet-5-5"
-model_provider = "kiro2api"
+model_provider = "codex2api"
 
-[model_providers.kiro2api]
-name = "Kiro2API"
-base_url = "http://127.0.0.1:8250/v1"
-env_key = "KIRO2API_KEY"
+[model_providers.codex2api]
+name = "Codex2API"
+base_url = "http://127.0.0.1:8251/v1"
+env_key = "CODEX2API_KEY"
 wire_api = "responses"
 ```
 
@@ -145,7 +145,7 @@ Base URL 填接口地址加 `/v1`，API Key 填管理端新建的 Key：
 ```python
 from openai import OpenAI
 
-client = OpenAI(base_url="http://127.0.0.1:8250/v1", api_key="kiro-xxxxx")
+client = OpenAI(base_url="http://127.0.0.1:8251/v1", api_key="codex-xxxxx")
 resp = client.chat.completions.create(
     model="claude-sonnet-5-5",
     messages=[{"role": "user", "content": "你好"}],
@@ -166,7 +166,7 @@ Base URL 填接口地址（不加路径），API Key 填管理端新建的 Key�
 ```python
 from google import genai
 
-client = genai.Client(api_key="kiro-xxxxx", http_options={"base_url": "http://127.0.0.1:8250"})
+client = genai.Client(api_key="codex-xxxxx", http_options={"base_url": "http://127.0.0.1:8251"})
 resp = client.models.generate_content(model="claude-sonnet-5-5", contents="你好")
 print(resp.text)
 ```
@@ -180,7 +180,7 @@ print(resp.text)
 
 - **在线升级**：有新的正式版时，管理端侧边栏的版本号变绿并带向上箭头，点开可以看更新内容并一键升级。服务先校验发布包、
   备份数据库，再原地重启，中断几秒。新程序放在数据目录里，Docker 容器重建、systemd 重启之后都还是新版本；新版本起不来
-  会自动退回原来的版本，也可以手动撤销。`KIRO2API_UPDATE=off` 关闭。
+  会自动退回原来的版本，也可以手动撤销。`CODEX2API_UPDATE=off` 关闭。
 - **手动升级**：再运行一次上面的安装脚本（Docker 加 `--docker`）；自己写 compose 的执行 `docker compose pull && docker compose up -d`。
 
 详见[部署说明](docs/deploy.md#在线升级)。
@@ -191,19 +191,19 @@ print(resp.text)
 
 | 变量 | 说明 | 默认 |
 | --- | --- | --- |
-| `KIRO2API_ADMIN_PASSWORD` | 管理口令，必填 | — |
-| `KIRO2API_ADDR` | 监听地址，多个用逗号分隔（如本机加 WireGuard 内网地址） | `:8250` |
-| `KIRO2API_DATA_DIR` | 数据目录（数据库和加密密钥） | `./data` |
-| `KIRO2API_ADMIN_ALLOW` | 只允许这些 IP 访问管理端（IP 或 CIDR，逗号分隔） | 不限 |
-| `KIRO2API_TRUSTED_PROXIES` | 可信的反向代理，只认它们转发来的客户端 IP | 回环和内网地址 |
-| `KIRO2API_LOG_LEVEL` | 日志级别：`debug`、`info`、`warn`、`error` | `info` |
-| `KIRO2API_UPDATE` | 在线升级：每天和打开管理端时查新版本；`off` 关闭（不连 GitHub） | 开启 |
+| `CODEX2API_ADMIN_PASSWORD` | 管理口令，必填 | — |
+| `CODEX2API_ADDR` | 监听地址，多个用逗号分隔（如本机加 WireGuard 内网地址） | `:8251` |
+| `CODEX2API_DATA_DIR` | 数据目录（数据库和加密密钥） | `./data` |
+| `CODEX2API_ADMIN_ALLOW` | 只允许这些 IP 访问管理端（IP 或 CIDR，逗号分隔） | 不限 |
+| `CODEX2API_TRUSTED_PROXIES` | 可信的反向代理，只认它们转发来的客户端 IP | 回环和内网地址 |
+| `CODEX2API_LOG_LEVEL` | 日志级别：`debug`、`info`、`warn`、`error` | `info` |
+| `CODEX2API_UPDATE` | 在线升级：每天和打开管理端时查新版本；`off` 关闭（不连 GitHub） | 开启 |
 
 ## 从源码构建
 
 ```bash
 cd web && pnpm install && pnpm build && cd ..
-CGO_ENABLED=0 go build -o bin/kiro2api .
+CGO_ENABLED=0 go build -o bin/codex2api .
 ```
 
 也可以用 `./scripts/build.sh`，它会一起构建前端、注入版本号，并支持交叉编译（如 `./scripts/build.sh linux/amd64`）。
@@ -212,9 +212,9 @@ CGO_ENABLED=0 go build -o bin/kiro2api .
 
 ```bash
 # 用内置的模拟上游，不需要真实账号；跳过管理端鉴权
-KIRO2API_EMBED_MOCK=true KIRO2API_ALLOW_NO_ADMIN_AUTH=true KIRO2API_DATA_DIR=./data_dev go run .
+CODEX2API_EMBED_MOCK=true CODEX2API_ALLOW_NO_ADMIN_AUTH=true CODEX2API_DATA_DIR=./data_dev go run .
 
-cd web && pnpm dev       # 前端热更新，/api 和 /v1 转到 :8250
+cd web && pnpm dev       # 前端热更新，/api 和 /v1 转到 :8251
 bash scripts/check.sh    # 提交前检查
 ```
 

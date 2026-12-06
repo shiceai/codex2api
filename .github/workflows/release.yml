@@ -119,11 +119,11 @@ jobs:
           for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
             os="${target%/*}"; arch="${target#*/}"; ext=""
             [ "$os" = windows ] && ext=".exe"
-            name="kiro2api_${version}_${os}_${arch}"
+            name="codex2api_${version}_${os}_${arch}"
             dir="package/$name"
             mkdir -p "$dir"
-            cp "bin/kiro2api-$os-$arch$ext" "$dir/kiro2api$ext"
-            cp README.md README_EN.md LICENSE CHANGELOG.md docs/deploy.md docs/api.md deploy/env.example deploy/kiro2api.service "$dir/"
+            cp "bin/codex2api-$os-$arch$ext" "$dir/codex2api$ext"
+            cp README.md README_EN.md LICENSE CHANGELOG.md docs/deploy.md docs/api.md deploy/env.example deploy/codex2api.service "$dir/"
             if [ "$os" = windows ]; then
               (cd package && zip -qr "../dist/$name.zip" "$name")
             else
@@ -139,7 +139,7 @@ jobs:
         if: ${{ !github.event.repository.private }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/kiro2api_*
+          subject-path: dist/codex2api_*
 
       - name: 创建 Release
         env:

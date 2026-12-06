@@ -10,15 +10,15 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/config"
-	"github.com/shiceai/kiro2api/internal/cryptox"
-	"github.com/shiceai/kiro2api/internal/kiro"
-	"github.com/shiceai/kiro2api/internal/notify"
-	"github.com/shiceai/kiro2api/internal/ops"
-	"github.com/shiceai/kiro2api/internal/pricing"
-	"github.com/shiceai/kiro2api/internal/relay"
-	"github.com/shiceai/kiro2api/internal/store"
-	"github.com/shiceai/kiro2api/internal/upgrade"
+	"github.com/shiceai/codex2api/internal/config"
+	"github.com/shiceai/codex2api/internal/cryptox"
+	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/notify"
+	"github.com/shiceai/codex2api/internal/ops"
+	"github.com/shiceai/codex2api/internal/pricing"
+	"github.com/shiceai/codex2api/internal/relay"
+	"github.com/shiceai/codex2api/internal/store"
+	"github.com/shiceai/codex2api/internal/upgrade"
 )
 
 // Service 持有各依赖，供 handler 使用。
@@ -70,11 +70,11 @@ type Service struct {
 func NewService(ctx context.Context, cfg config.Config, st *store.Store, enc *cryptox.Cipher) (*Service, error) {
 	trusted, err := parsePrefixes(cfg.TrustedProxies)
 	if err != nil {
-		return nil, fmt.Errorf("KIRO2API_TRUSTED_PROXIES: %w", err)
+		return nil, fmt.Errorf("CODEX2API_TRUSTED_PROXIES: %w", err)
 	}
 	adminAllow, err := parsePrefixes(cfg.AdminAllow)
 	if err != nil {
-		return nil, fmt.Errorf("KIRO2API_ADMIN_ALLOW: %w", err)
+		return nil, fmt.Errorf("CODEX2API_ADMIN_ALLOW: %w", err)
 	}
 	if len(adminAllow) > 0 {
 		slog.Info("管理端只允许这些地址访问", "allow", adminAllow)

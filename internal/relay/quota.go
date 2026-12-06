@@ -6,9 +6,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
-	"github.com/shiceai/kiro2api/internal/ops"
-	"github.com/shiceai/kiro2api/internal/pool"
+	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/ops"
+	"github.com/shiceai/codex2api/internal/pool"
 )
 
 // 后台额度刷新：按 Policy.QuotaRefresh 的间隔给每个启用账号查一次额度（getUsageLimits：订阅、credit 用量），

@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // clientSession 从请求头取客户端给的会话标识，会话粘性优先按它认对话（见 relay.Request.Session）。只认有依据的写法：

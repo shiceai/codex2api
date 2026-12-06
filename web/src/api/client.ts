@@ -1,5 +1,5 @@
 // 极简 API 客户端：带管理口令，统一错误处理。
-const PW_KEY = 'kiro2api_admin_pw'
+const PW_KEY = 'codex2api_admin_pw'
 
 export function getAdminPassword(): string {
   return localStorage.getItem(PW_KEY) ?? ''
@@ -986,7 +986,7 @@ export interface OpsService {
   gomaxprocs: number
 }
 // OpsStorage 是状态页"存储"卡片的数据：数据库文件（含预写日志）、用量记录条数和保留设置、升级前备份的合计（没有为 0）、
-// 加密密钥是不是数据目录里的 kiro2api.key（否则来自环境变量）。磁盘容量在 metrics.disk。
+// 加密密钥是不是数据目录里的 codex2api.key（否则来自环境变量）。磁盘容量在 metrics.disk。
 export interface OpsStorage {
   db_bytes: number
   usage_records: number

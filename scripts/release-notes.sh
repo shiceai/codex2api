@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 tag="${1:?用法：scripts/release-notes.sh <标签>}"
-repo="${GITHUB_REPOSITORY:-shiceai/kiro2api}"
+repo="${GITHUB_REPOSITORY:-shiceai/codex2api}"
 
 # section 输出标题第二个字段等于 $1 的那一节（不含标题），到下一个 "## " 为止。
 section() {

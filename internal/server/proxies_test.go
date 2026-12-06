@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // testForwardProxy 是测试用的 HTTP 正向代理：转发明文 HTTP 请求（mock 上游是 http）并计数。

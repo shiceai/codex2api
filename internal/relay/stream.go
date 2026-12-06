@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/kiro"
 )
 
 // 上游调用的时间限制：

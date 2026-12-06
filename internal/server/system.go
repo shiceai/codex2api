@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/upgrade"
+	"github.com/shiceai/codex2api/internal/upgrade"
 )
 
 // systemView 是版本弹窗的数据：版本、新版本、升级进度，加上数据库结构的情况。

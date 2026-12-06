@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
-	"github.com/shiceai/kiro2api/internal/mockupstream"
-	"github.com/shiceai/kiro2api/internal/pool"
-	"github.com/shiceai/kiro2api/internal/relay"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/mockupstream"
+	"github.com/shiceai/codex2api/internal/pool"
+	"github.com/shiceai/codex2api/internal/relay"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // scriptedUpstream 让生成接口返回给定的状态和错误体（headers 是成对的响应头），其它接口（导入用的控制面）交给模拟上游。

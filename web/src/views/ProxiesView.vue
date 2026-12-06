@@ -43,7 +43,7 @@ const columnDefs: ColumnDef[] = [
   { key: 'accounts', label: '账号', defaultVisible: true },
   { key: 'checkedAt', label: '测试时间', defaultVisible: false },
 ]
-const columns = useColumnPrefs('kiro2api_proxies_columns_v1', columnDefs)
+const columns = useColumnPrefs('codex2api_proxies_columns_v1', columnDefs)
 const loadError = ref('')
 // testing 是正在测试的代理 ID。
 const testing = ref(new Set<number>())
@@ -70,7 +70,7 @@ async function load() {
 onMounted(load)
 const showList = computed(() => !loadError.value || proxies.value.length > 0)
 // 分页（浏览器里分，每页条数记在本地）。
-const { page, pageSize, pageItems } = usePaged(proxies, 'kiro2api_proxies_page_size')
+const { page, pageSize, pageItems } = usePaged(proxies, 'codex2api_proxies_page_size')
 
 const groups = computed(() => sameEgress(proxies.value))
 const issueOf = (p: Proxy) => proxyIssue(p, groups.value)

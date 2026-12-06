@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // 远程图片内联：默认关，图片地址换成说明文字照常生成；打开后下载，地址不是公网时两种接口都按各自格式返回 400，

@@ -9,9 +9,9 @@ import (
 )
 
 // 客户端 IP：前面有反向代理时，直连的对端是反代，真实客户端在转发头里。转发头客户端自己也能写，所以只有对端是
-// 可信反代（KIRO2API_TRUSTED_PROXIES）时才看：X-Forwarded-For 从右往左跳过可信反代，第一个不可信的地址就是客户端
+// 可信反代（CODEX2API_TRUSTED_PROXIES）时才看：X-Forwarded-For 从右往左跳过可信反代，第一个不可信的地址就是客户端
 // （反代把它看到的对端追加在最右边，客户端伪造的值只会在更左边）；没有 X-Forwarded-For 时看 X-Real-IP。
-// 解析出的 IP 用于访问日志、用量记录和管理端白名单（KIRO2API_ADMIN_ALLOW）。
+// 解析出的 IP 用于访问日志、用量记录和管理端白名单（CODEX2API_ADMIN_ALLOW）。
 
 // parsePrefixes 解析 IP 或 CIDR 列表（单个 IP 当成 /32 或 /128），none 表示空列表。
 func parsePrefixes(list []string) ([]netip.Prefix, error) {
@@ -98,7 +98,7 @@ func isGatewayPath(p string) bool {
 	return strings.HasPrefix(p, "/v1beta/") || strings.HasPrefix(p, "/v1/")
 }
 
-// adminAllowlist 按 KIRO2API_ADMIN_ALLOW 限制管理端的接口和页面（网关接口不受限），放在口令校验之前：
+// adminAllowlist 按 CODEX2API_ADMIN_ALLOW 限制管理端的接口和页面（网关接口不受限），放在口令校验之前：
 // 白名单外的地址连口令都试不了。没设置白名单时不限。
 func (s *Service) adminAllowlist(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -110,7 +110,7 @@ func (s *Service) adminAllowlist(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		slog.InfoContext(r.Context(), "管理端访问被拒：地址不在 KIRO2API_ADMIN_ALLOW 里", "remote", r.RemoteAddr, "path", r.URL.Path)
+		slog.InfoContext(r.Context(), "管理端访问被拒：地址不在 CODEX2API_ADMIN_ALLOW 里", "remote", r.RemoteAddr, "path", r.URL.Path)
 		const msg = "admin access is not allowed from this address"
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			adminError(w, http.StatusForbidden, msg)

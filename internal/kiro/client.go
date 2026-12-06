@@ -181,7 +181,7 @@ func formatUUID(b [16]byte) string {
 
 // derivedUUID 由种子稳定派生一个 UUID v4 格式的字符串，同一种子每次相同。
 func derivedUUID(kind, seed string) string {
-	sum := sha256.Sum256([]byte("kiro2api:" + kind + "\x00" + seed))
+	sum := sha256.Sum256([]byte("codex2api:" + kind + "\x00" + seed))
 	var b [16]byte
 	copy(b[:], sum[:16])
 	return formatUUID(b)

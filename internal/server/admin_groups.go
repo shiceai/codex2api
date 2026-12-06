@@ -11,7 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // 账号分组：API Key 可以限定只用某些分组的账号（见 pool.Scope），一个账号最多属于一个分组。

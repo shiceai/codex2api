@@ -1,4 +1,4 @@
-module github.com/shiceai/kiro2api
+module github.com/shiceai/codex2api
 
 go 1.27.4
 

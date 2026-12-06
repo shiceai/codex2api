@@ -8,9 +8,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
-	"github.com/shiceai/kiro2api/internal/relay"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/relay"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // recheckConcurrency 是检测被停用账号是否恢复时同时检测的账号数。

@@ -10,12 +10,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/anthropic"
-	"github.com/shiceai/kiro2api/internal/gemini"
-	"github.com/shiceai/kiro2api/internal/logx"
-	"github.com/shiceai/kiro2api/internal/openai"
-	"github.com/shiceai/kiro2api/internal/relay"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/anthropic"
+	"github.com/shiceai/codex2api/internal/gemini"
+	"github.com/shiceai/codex2api/internal/logx"
+	"github.com/shiceai/codex2api/internal/openai"
+	"github.com/shiceai/codex2api/internal/relay"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // 入站请求的公共部分：请求体上限、按入站接口判断错误格式、Key 的额度和模型限制、构造执行层请求、写执行层的错误。

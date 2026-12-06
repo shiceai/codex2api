@@ -1,25 +1,25 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
-    <img src="docs/assets/logo.svg" width="96" height="96" alt="Kiro2API">
+    <img src="docs/assets/logo.svg" width="96" height="96" alt="Codex2API">
   </picture>
 </p>
 
-<h1 align="center">Kiro2API</h1>
+<h1 align="center">Codex2API</h1>
 
 <p align="center"><strong>Turn a pool of Kiro accounts into a schedulable, observable Anthropic-, OpenAI- and Gemini-compatible API gateway</strong></p>
 
 <p align="center">
-  <a href="https://github.com/shiceai/kiro2api/releases/latest"><img src="https://img.shields.io/github/v/release/shiceai/kiro2api?style=flat-square" alt="Latest release"></a>
-  <a href="https://github.com/shiceai/kiro2api/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/shiceai/kiro2api/ci.yml?branch=main&style=flat-square&label=CI" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/shiceai/kiro2api?style=flat-square" alt="License"></a>
-  <img src="https://img.shields.io/github/go-mod/go-version/shiceai/kiro2api?style=flat-square&logo=go&logoColor=white" alt="Go version">
-  <img src="https://img.shields.io/github/package-json/dependency-version/shiceai/kiro2api/vue?filename=web%2Fpackage.json&style=flat-square&logo=vuedotjs&logoColor=white&label=Vue" alt="Vue version">
-  <a href="https://github.com/shiceai/kiro2api/pkgs/container/kiro2api"><img src="https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker image"></a>
+  <a href="https://github.com/shiceai/codex2api/releases/latest"><img src="https://img.shields.io/github/v/release/shiceai/codex2api?style=flat-square" alt="Latest release"></a>
+  <a href="https://github.com/shiceai/codex2api/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/shiceai/codex2api/ci.yml?branch=main&style=flat-square&label=CI" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/shiceai/codex2api?style=flat-square" alt="License"></a>
+  <img src="https://img.shields.io/github/go-mod/go-version/shiceai/codex2api?style=flat-square&logo=go&logoColor=white" alt="Go version">
+  <img src="https://img.shields.io/github/package-json/dependency-version/shiceai/codex2api/vue?filename=web%2Fpackage.json&style=flat-square&logo=vuedotjs&logoColor=white&label=Vue" alt="Vue version">
+  <a href="https://github.com/shiceai/codex2api/pkgs/container/codex2api"><img src="https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker image"></a>
   <img src="https://img.shields.io/badge/API-Anthropic%20%7C%20OpenAI%20%7C%20Gemini-D97757?style=flat-square" alt="API: Anthropic Messages, OpenAI Chat Completions, OpenAI Responses, Gemini">
 </p>
 
-<p align="center"><a href="https://kiro2api.pages.dev"><strong>Live demo</strong></a> (password <code>demo</code>, simulated data)</p>
+<p align="center"><a href="https://codex2api.pages.dev"><strong>Live demo</strong></a> (password <code>demo</code>, simulated data)</p>
 
 <p align="center"><a href="README.md">简体中文</a> | English</p>
 
@@ -74,7 +74,7 @@ flowchart LR
     claude["Claude Code and other<br/>Anthropic clients"] -->|Anthropic Messages| auth
     openai["Codex, OpenAI SDK and other<br/>OpenAI clients"] -->|Chat Completions · Responses| auth
     gemini["Gemini SDK and other<br/>Gemini clients"] -->|generateContent| auth
-    subgraph gw["Kiro2API"]
+    subgraph gw["Codex2API"]
         auth["API key auth and limits"] --> pool["Scheduling<br/>cooldown · failover · quota avoidance"]
         pool -.-> usage["Usage and cost<br/>system prompt deduction · cache simulation"]
         admin["Admin console"] -.->|accounts · keys · proxies| pool
@@ -85,26 +85,26 @@ flowchart LR
 ## Quick start
 
 One-line install (Linux, installed as a systemd service with a generated admin password; run it again to upgrade). The program,
-configuration and data go into a new `kiro2api` directory under the current directory; `--dir` picks another location:
+configuration and data go into a new `codex2api` directory under the current directory; `--dir` picks another location:
 
 ```bash
-curl -fsSL https://github.com/shiceai/kiro2api/releases/latest/download/install.sh | sudo bash
+curl -fsSL https://github.com/shiceai/codex2api/releases/latest/download/install.sh | sudo bash
 ```
 
-With Docker (images for linux/amd64 and linux/arm64), also in a `kiro2api` directory under the current directory:
+With Docker (images for linux/amd64 and linux/arm64), also in a `codex2api` directory under the current directory:
 
 ```bash
-curl -fsSL https://github.com/shiceai/kiro2api/releases/latest/download/install.sh | bash -s -- --docker
+curl -fsSL https://github.com/shiceai/codex2api/releases/latest/download/install.sh | bash -s -- --docker
 ```
 
 The script downloads and verifies SHA256 checksums; `--help` lists all options (version, listen address, uninstall and more).
 
-Open `http://127.0.0.1:8250`, sign in with the admin password, add Kiro API keys on the Accounts page, create an API key on the
+Open `http://127.0.0.1:8251`, sign in with the admin password, add Kiro API keys on the Accounts page, create an API key on the
 Keys page, and call the gateway (the admin console's Connect page gives ready-to-copy configurations):
 
 ```bash
-curl http://127.0.0.1:8250/v1/messages \
-  -H "x-api-key: kiro-xxxxx" \
+curl http://127.0.0.1:8251/v1/messages \
+  -H "x-api-key: codex-xxxxx" \
   -H "Content-Type: application/json" \
   -d '{"model":"claude-sonnet-5-5","max_tokens":1024,"messages":[{"role":"user","content":"Hello"}]}'
 ```
@@ -117,8 +117,8 @@ backups and upgrades, uninstalling, and manual deployment. API details and usage
 Create an API key on the Keys page, then:
 
 ```bash
-export ANTHROPIC_BASE_URL=http://127.0.0.1:8250
-export ANTHROPIC_AUTH_TOKEN=kiro-xxxxx
+export ANTHROPIC_BASE_URL=http://127.0.0.1:8251
+export ANTHROPIC_AUTH_TOKEN=codex-xxxxx
 claude
 ```
 
@@ -134,16 +134,16 @@ claude
 
 ## Using with Codex
 
-Put a key created in the admin console in the `KIRO2API_KEY` environment variable, then add a provider to `~/.codex/config.toml`:
+Put a key created in the admin console in the `CODEX2API_KEY` environment variable, then add a provider to `~/.codex/config.toml`:
 
 ```toml
 model = "claude-sonnet-5-5"
-model_provider = "kiro2api"
+model_provider = "codex2api"
 
-[model_providers.kiro2api]
-name = "Kiro2API"
-base_url = "http://127.0.0.1:8250/v1"
-env_key = "KIRO2API_KEY"
+[model_providers.codex2api]
+name = "Codex2API"
+base_url = "http://127.0.0.1:8251/v1"
+env_key = "CODEX2API_KEY"
 wire_api = "responses"
 ```
 
@@ -162,7 +162,7 @@ Set the base URL to the gateway address plus `/v1` and the API key to a key crea
 ```python
 from openai import OpenAI
 
-client = OpenAI(base_url="http://127.0.0.1:8250/v1", api_key="kiro-xxxxx")
+client = OpenAI(base_url="http://127.0.0.1:8251/v1", api_key="codex-xxxxx")
 resp = client.chat.completions.create(
     model="claude-sonnet-5-5",
     messages=[{"role": "user", "content": "Hello"}],
@@ -186,7 +186,7 @@ Set the base URL to the gateway address (no path) and the API key to a key creat
 ```python
 from google import genai
 
-client = genai.Client(api_key="kiro-xxxxx", http_options={"base_url": "http://127.0.0.1:8250"})
+client = genai.Client(api_key="codex-xxxxx", http_options={"base_url": "http://127.0.0.1:8251"})
 resp = client.models.generate_content(model="claude-sonnet-5-5", contents="Hello")
 print(resp.text)
 ```
@@ -203,7 +203,7 @@ print(resp.text)
 - **Online upgrade**: when a new release is out, the version number in the admin sidebar turns green with an up arrow; open it to read
   the release notes and upgrade in one click. The service verifies the release package, backs up the database and restarts in place
   within seconds. The new program lives in the data directory, so it survives Docker container recreation and systemd restarts; a new
-  version that fails to start rolls back automatically, and you can also undo it manually. `KIRO2API_UPDATE=off` disables it.
+  version that fails to start rolls back automatically, and you can also undo it manually. `CODEX2API_UPDATE=off` disables it.
 - **Manual upgrade**: run the install script again (add `--docker` for Docker); with your own compose file, run
   `docker compose pull && docker compose up -d`.
 
@@ -215,19 +215,19 @@ Common environment variables, set in `.env`; the full list is in the [deployment
 
 | Variable | Description | Default |
 | --- | --- | --- |
-| `KIRO2API_ADMIN_PASSWORD` | Admin password, required | — |
-| `KIRO2API_ADDR` | Listen addresses, comma-separated (such as localhost plus a WireGuard address) | `:8250` |
-| `KIRO2API_DATA_DIR` | Data directory (database and encryption key) | `./data` |
-| `KIRO2API_ADMIN_ALLOW` | Only these IPs may reach the admin console (IPs or CIDRs, comma-separated) | Unrestricted |
-| `KIRO2API_TRUSTED_PROXIES` | Trusted reverse proxies; client IPs are taken only from what they forward | Loopback and private addresses |
-| `KIRO2API_LOG_LEVEL` | Log level: `debug`, `info`, `warn`, `error` | `info` |
-| `KIRO2API_UPDATE` | Online upgrade: check for new versions daily and when the admin console opens; `off` disables it (no GitHub access) | On |
+| `CODEX2API_ADMIN_PASSWORD` | Admin password, required | — |
+| `CODEX2API_ADDR` | Listen addresses, comma-separated (such as localhost plus a WireGuard address) | `:8251` |
+| `CODEX2API_DATA_DIR` | Data directory (database and encryption key) | `./data` |
+| `CODEX2API_ADMIN_ALLOW` | Only these IPs may reach the admin console (IPs or CIDRs, comma-separated) | Unrestricted |
+| `CODEX2API_TRUSTED_PROXIES` | Trusted reverse proxies; client IPs are taken only from what they forward | Loopback and private addresses |
+| `CODEX2API_LOG_LEVEL` | Log level: `debug`, `info`, `warn`, `error` | `info` |
+| `CODEX2API_UPDATE` | Online upgrade: check for new versions daily and when the admin console opens; `off` disables it (no GitHub access) | On |
 
 ## Building from source
 
 ```bash
 cd web && pnpm install && pnpm build && cd ..
-CGO_ENABLED=0 go build -o bin/kiro2api .
+CGO_ENABLED=0 go build -o bin/codex2api .
 ```
 
 Or use `./scripts/build.sh`, which also builds the frontend, injects the version and supports cross-compiling
@@ -237,9 +237,9 @@ Or use `./scripts/build.sh`, which also builds the frontend, injects the version
 
 ```bash
 # Use the built-in mock upstream, no real account needed; skip admin authentication
-KIRO2API_EMBED_MOCK=true KIRO2API_ALLOW_NO_ADMIN_AUTH=true KIRO2API_DATA_DIR=./data_dev go run .
+CODEX2API_EMBED_MOCK=true CODEX2API_ALLOW_NO_ADMIN_AUTH=true CODEX2API_DATA_DIR=./data_dev go run .
 
-cd web && pnpm dev       # frontend hot reload, /api and /v1 proxied to :8250
+cd web && pnpm dev       # frontend hot reload, /api and /v1 proxied to :8251
 bash scripts/check.sh    # pre-commit checks
 ```
 

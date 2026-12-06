@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // 用量保留：默认开、90 天；天数要在 32～3650；手动清理只删超过保留期的记录，记下结果，Key 的总量用量不变。

@@ -39,9 +39,9 @@ func New(keyMaterial []byte) (*Cipher, error) {
 }
 
 // keyFile 是自动生成的密钥在数据目录里的文件名。
-const keyFile = "kiro2api.key"
+const keyFile = "codex2api.key"
 
-// LoadOrCreateKey 返回配置里的密钥；为空则读取 dir/kiro2api.key，文件不存在时生成 32 字节随机密钥并写入。
+// LoadOrCreateKey 返回配置里的密钥；为空则读取 dir/codex2api.key，文件不存在时生成 32 字节随机密钥并写入。
 //
 // 只有文件不存在才生成：读不出来、文件为空都报错，不覆盖原文件。库里的凭据只能用原来的密钥解开，
 // 覆盖了就永久丢失。

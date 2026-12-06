@@ -33,14 +33,14 @@ const columnDefs: ColumnDef[] = [
   { key: 'expires', label: '到期', defaultVisible: true },
   { key: 'lastUsed', label: '最近使用', defaultVisible: true },
 ]
-const columns = useColumnPrefs('kiro2api_keys_columns_v1', columnDefs)
+const columns = useColumnPrefs('codex2api_keys_columns_v1', columnDefs)
 // 列表加载失败的原因，显示在内容区顶部；操作失败用 Toast。
 const loadError = ref('')
 const busy = ref<number | null>(null)
 // 加载失败又没有数据时只显示失败提示，不显示"还没有 Key"。
 const showList = computed(() => !loadError.value || keys.value.length > 0)
 // 分页（浏览器里分，每页条数记在本地）。
-const { page, pageSize, pageItems } = usePaged(keys, 'kiro2api_keys_page_size')
+const { page, pageSize, pageItems } = usePaged(keys, 'codex2api_keys_page_size')
 
 // 新建、编辑弹窗（editing 为 null 是新建）和详情面板里的 Key；列表刷新后详情换成新数据，Key 被删除时关闭。
 const formOpen = ref(false)

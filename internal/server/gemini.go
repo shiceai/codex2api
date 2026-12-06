@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/gemini"
-	"github.com/shiceai/kiro2api/internal/kiro"
-	"github.com/shiceai/kiro2api/internal/relay"
+	"github.com/shiceai/codex2api/internal/gemini"
+	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/relay"
 )
 
 // Gemini 入站：POST /v1beta/models/{模型}:{方法}（/v1 同样可用），方法有 generateContent、streamGenerateContent（SSE）、

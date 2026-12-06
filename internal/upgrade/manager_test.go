@@ -29,13 +29,13 @@ type fakeGitHub struct {
 	version string
 }
 
-const fakeBinary = "#!/bin/sh\necho fake kiro2api\n"
+const fakeBinary = "#!/bin/sh\necho fake codex2api\n"
 
 func pkgName(version string) string {
-	return fmt.Sprintf("kiro2api_%s_%s_%s", strings.TrimPrefix(version, "v"), runtime.GOOS, runtime.GOARCH)
+	return fmt.Sprintf("codex2api_%s_%s_%s", strings.TrimPrefix(version, "v"), runtime.GOOS, runtime.GOARCH)
 }
 
-// makePackage 按发布流程的格式打包：<包名>/kiro2api 加上说明文件。
+// makePackage 按发布流程的格式打包：<包名>/codex2api 加上说明文件。
 func makePackage(t *testing.T, version string, entries map[string]string) []byte {
 	t.Helper()
 	var buf bytes.Buffer
@@ -67,7 +67,7 @@ func makePackage(t *testing.T, version string, entries map[string]string) []byte
 func newFakeGitHub(t *testing.T) *fakeGitHub {
 	t.Helper()
 	f := &fakeGitHub{version: "v0.2.0"}
-	f.pkg = makePackage(t, f.version, map[string]string{"kiro2api": fakeBinary, "README.md": "readme"})
+	f.pkg = makePackage(t, f.version, map[string]string{"codex2api": fakeBinary, "README.md": "readme"})
 	sum := sha256.Sum256(f.pkg)
 	f.sums = hex.EncodeToString(sum[:]) + " *" + pkgName(f.version) + ".tar.gz\n" + strings.Repeat("0", 64) + "  install.sh\n"
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -245,10 +245,10 @@ func TestInstallRejects(t *testing.T) {
 			m.runVersion = func(context.Context, string) (string, error) { return "v0.1.9", nil }
 		},
 		"包里的程序是符号链接": func(f *fakeGitHub, _ *Manager) {
-			f.pkg = makePackage(t, f.version, map[string]string{"kiro2api": "->/bin/sh"})
+			f.pkg = makePackage(t, f.version, map[string]string{"codex2api": "->/bin/sh"})
 		},
 		"包里没有程序": func(f *fakeGitHub, _ *Manager) {
-			f.pkg = makePackage(t, f.version, map[string]string{"README.md": "x", "../kiro2api": fakeBinary})
+			f.pkg = makePackage(t, f.version, map[string]string{"README.md": "x", "../codex2api": fakeBinary})
 		},
 		"备份失败": func(_ *fakeGitHub, m *Manager) {
 			m.opts.Backup = func(context.Context, string) error { return fmt.Errorf("disk full") }
@@ -358,15 +358,15 @@ func TestAllowedHosts(t *testing.T) {
 	}
 	defer m.Close()
 	for raw, want := range map[string]bool{
-		"https://api.github.com/repos/x":                        true,
-		"https://github.com/shiceai/kiro2api/releases/download": true,
-		"https://release-assets.githubusercontent.com/x":        true,
-		"https://objects.githubusercontent.com/x":               true,
-		"http://github.com/x":                                   false,
-		"https://github.com:8443/x":                             false,
-		"https://evil.example.com/x":                            false,
-		"https://github.com.evil.example.com/x":                 false,
-		"https://raw.githubusercontent.com/x":                   false,
+		"https://api.github.com/repos/x":                         true,
+		"https://github.com/shiceai/codex2api/releases/download": true,
+		"https://release-assets.githubusercontent.com/x":         true,
+		"https://objects.githubusercontent.com/x":                true,
+		"http://github.com/x":                                    false,
+		"https://github.com:8443/x":                              false,
+		"https://evil.example.com/x":                             false,
+		"https://github.com.evil.example.com/x":                  false,
+		"https://raw.githubusercontent.com/x":                    false,
 	} {
 		u, _ := url.Parse(raw)
 		if got := m.allowed(u); got != want {

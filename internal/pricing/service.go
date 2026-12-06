@@ -14,8 +14,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/ops"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/ops"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 const (
@@ -294,7 +294,7 @@ func (s *Service) fetch(ctx context.Context, src source) ([]Entry, []Skip, error
 	}
 	// Anthropic 的地址本身就是 .md，这个请求头只是声明想要 Markdown。
 	req.Header.Set("Accept", "text/markdown")
-	req.Header.Set("User-Agent", "kiro2api")
+	req.Header.Set("User-Agent", "codex2api")
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return nil, nil, fmt.Errorf("读取价格页失败：%w", err)

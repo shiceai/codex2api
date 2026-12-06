@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
-	"github.com/shiceai/kiro2api/internal/logx"
+	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/logx"
 )
 
 // useRuntime 换一个数据面地址重建 relay（控制面仍是模拟上游，调度设置照旧），模拟连不上上游或上游中途断开。

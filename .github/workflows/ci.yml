@@ -62,11 +62,11 @@ jobs:
           context: .
           platforms: linux/amd64
           build-args: VERSION=ci
-          tags: kiro2api:ci
+          tags: codex2api:ci
           load: true
           push: false
       - name: 冒烟：镜像能运行，版本号是构建时传入的
         run: |
-          got=$(docker run --rm kiro2api:ci -version)
+          got=$(docker run --rm codex2api:ci -version)
           echo "镜像版本：$got"
           [ "$got" = ci ]

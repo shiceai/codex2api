@@ -10,7 +10,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
     <AlertDescription>
       <span>
         演示站：数据是模拟的，刷新后恢复。
-        <a href="https://github.com/shiceai/kiro2api" target="_blank" rel="noopener" class="underline underline-offset-4">GitHub</a>
+        <a href="https://github.com/shiceai/codex2api" target="_blank" rel="noopener" class="underline underline-offset-4">GitHub</a>
       </span>
     </AlertDescription>
   </Alert>

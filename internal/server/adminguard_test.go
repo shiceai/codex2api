@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/config"
-	"github.com/shiceai/kiro2api/internal/mockupstream"
+	"github.com/shiceai/codex2api/internal/config"
+	"github.com/shiceai/codex2api/internal/mockupstream"
 )
 
 var guardT0 = time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)

@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/logx"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/logx"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // flakySocks 是测试用的最小 SOCKS5 代理（无认证，只支持 CONNECT 到 IPv4 地址），前 drop 个连接一接上就断开，

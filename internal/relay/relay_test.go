@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/cryptox"
-	"github.com/shiceai/kiro2api/internal/kiro"
-	"github.com/shiceai/kiro2api/internal/logx"
-	"github.com/shiceai/kiro2api/internal/mockupstream"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/cryptox"
+	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/logx"
+	"github.com/shiceai/codex2api/internal/mockupstream"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // 测试用的模型：模拟上游的默认目录里都有。

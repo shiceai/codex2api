@@ -15,8 +15,8 @@ import (
 // 自带的程序换成新程序时设的环境变量：自带程序的版本和路径。新程序靠它们知道自己是在线升级来的，
 // 重启时换回自带的程序，由它重新选择。
 const (
-	envBase    = "KIRO2API_UPGRADE_BASE"
-	envBaseExe = "KIRO2API_UPGRADE_BASE_EXE"
+	envBase    = "CODEX2API_UPGRADE_BASE"
+	envBaseExe = "CODEX2API_UPGRADE_BASE_EXE"
 )
 
 // maxAttempts 是新程序确认能正常启动之前最多尝试的次数，再起不来就停用它，退回自带的程序。
@@ -51,7 +51,7 @@ func decide(st *State, own, goos, goarch string) bootAction {
 }
 
 // Boot 在进程启动的最前面调用（日志已设置、还没打开数据库）：数据目录里有比自己新、可用的新程序时，
-// 把当前进程换成它，成功不返回；自己已经不比它旧时删掉它。enabled 为假（KIRO2API_UPDATE=off）时什么都不做。
+// 把当前进程换成它，成功不返回；自己已经不比它旧时删掉它。enabled 为假（CODEX2API_UPDATE=off）时什么都不做。
 func Boot(dataDir, version string, enabled bool) {
 	if !enabled || !execSupported || os.Getenv(envBaseExe) != "" {
 		return

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
-	"github.com/shiceai/kiro2api/internal/pool"
+	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/pool"
 )
 
 // 对外模型列表里隐藏的模型：下游获取模型列表（/v1/models，见 listModels）时不列出匹配的模型，

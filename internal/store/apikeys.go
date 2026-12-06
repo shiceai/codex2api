@@ -47,13 +47,13 @@ func HashAPIKey(key string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// GenerateAPIKey 生成一个随机下游密钥，形如 kiro-<43字符>。
+// GenerateAPIKey 生成一个随机下游密钥，形如 codex-<43字符>。
 func GenerateAPIKey() (string, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return "", err
 	}
-	return "kiro-" + base64.RawURLEncoding.EncodeToString(raw), nil
+	return "codex-" + base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
 func marshalModels(models []string) string {
@@ -79,7 +79,7 @@ func (s *Store) CreateAPIKey(ctx context.Context, settings APIKeySettings) (stri
 		return "", nil, err
 	}
 	k := &APIKey{
-		Prefix:         plain[:12], // kiro-xxxxxxx，用于界面展示
+		Prefix:         plain[:12], // codex-xxxxxx，用于界面展示
 		Status:         StatusEnabled,
 		CreatedAt:      nowMs(),
 		APIKeySettings: settings,

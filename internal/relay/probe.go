@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
-	"github.com/shiceai/kiro2api/internal/logx"
-	"github.com/shiceai/kiro2api/internal/pool"
+	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/logx"
+	"github.com/shiceai/codex2api/internal/pool"
 )
 
 // 账号检测：用指定账号发一条测试消息，看它现在能不能正常生成。

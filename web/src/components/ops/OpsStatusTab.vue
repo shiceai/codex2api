@@ -236,7 +236,7 @@ const mbTick = (v: number) => (v === 0 ? '0' : v >= 1024 ? `${+(v / 1024).toFixe
               </template>
               <dt class="text-muted-foreground">加密密钥</dt>
               <dd>
-                <template v-if="data.storage.key_file">kiro2api.key<span class="text-muted-foreground">，备份时一起保管</span></template>
+                <template v-if="data.storage.key_file">codex2api.key<span class="text-muted-foreground">，备份时一起保管</span></template>
                 <template v-else>来自环境变量</template>
               </dd>
             </dl>

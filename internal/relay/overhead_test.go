@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // waitOverhead 等后台测量出 model 的系统提示，返回测出的值。

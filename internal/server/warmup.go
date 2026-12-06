@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/pool"
+	"github.com/shiceai/codex2api/internal/pool"
 )
 
 // warmupView 是新号预热与请求节奏设置的读写形态。间隔用毫秒、号龄用分钟，和号池里的 time.Duration 换算。

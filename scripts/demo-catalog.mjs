@@ -1,16 +1,16 @@
-// 更新演示站用的目录快照 web/src/demo/catalog.json：从运行中的 kiro2api 取 Kiro 的模型目录（含上下文窗口）、
+// 更新演示站用的目录快照 web/src/demo/catalog.json：从运行中的 codex2api 取 Kiro 的模型目录（含上下文窗口）、
 // 价格表和可选模型名。这些都是公开信息；不取账号、Key、代理、用量，写入前还会自检。
 //
 // 用法（服务里要有已同步的启用账号）：
-//   KIRO2API_ADMIN_PASSWORD=<口令> node scripts/demo-catalog.mjs [http://127.0.0.1:8250]
+//   CODEX2API_ADMIN_PASSWORD=<口令> node scripts/demo-catalog.mjs [http://127.0.0.1:8251]
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const base = (process.argv[2] ?? 'http://127.0.0.1:8250').replace(/\/$/, '') + '/api/admin'
-const password = process.env.KIRO2API_ADMIN_PASSWORD
+const base = (process.argv[2] ?? 'http://127.0.0.1:8251').replace(/\/$/, '') + '/api/admin'
+const password = process.env.CODEX2API_ADMIN_PASSWORD
 if (!password) {
-  console.error('先设置 KIRO2API_ADMIN_PASSWORD')
+  console.error('先设置 CODEX2API_ADMIN_PASSWORD')
   process.exit(1)
 }
 const get = async (p) => {

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/logx"
+	"github.com/shiceai/codex2api/internal/logx"
 )
 
 // syncBuffer 是并发安全的日志缓冲：服务端 goroutine 写，测试读。

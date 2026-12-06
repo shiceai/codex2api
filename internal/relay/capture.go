@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // 失败请求正文的保存（"设置 → 数据 → 保存失败请求的正文"，默认关）：上游返回了错误的请求，把实际发给上游的

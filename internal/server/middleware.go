@@ -11,9 +11,9 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 
-	"github.com/shiceai/kiro2api/internal/logx"
-	"github.com/shiceai/kiro2api/internal/pool"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/logx"
+	"github.com/shiceai/codex2api/internal/pool"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 type ctxKey int

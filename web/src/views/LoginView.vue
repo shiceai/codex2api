@@ -102,7 +102,7 @@ async function submit() {
                   :type="show ? 'text' : 'password'"
                   name="password"
                   autocomplete="current-password"
-                  placeholder="KIRO2API_ADMIN_PASSWORD"
+                  placeholder="CODEX2API_ADMIN_PASSWORD"
                   :aria-invalid="!!error || undefined"
                   aria-describedby="admin-password-error"
                   @input="error = ''"

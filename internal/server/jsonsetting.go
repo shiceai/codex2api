@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // jsonSetting 是 settings 表里一个键下的一组设置，存成 JSON、整体替换（调度、客户端名称过滤、系统提示词、

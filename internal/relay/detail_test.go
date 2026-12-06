@@ -7,9 +7,9 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/shiceai/kiro2api/internal/logx"
-	"github.com/shiceai/kiro2api/internal/mockupstream"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/logx"
+	"github.com/shiceai/codex2api/internal/mockupstream"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // usageByRequest 关闭执行层（写完排队的用量）后按请求 ID 取记录和解析好的详情。

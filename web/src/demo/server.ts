@@ -223,9 +223,9 @@ interface DemoKey extends ApiKeySettings {
   last_used_at: number
 }
 let keys: DemoKey[] = [
-  { id: 1, name: '自用', prefix: 'kiro-8fK2', status: 'enabled', created_at: start - 8 * DAY, last_used_at: 0, expires_at: 0, token_limit: 0, token_period: '', allowed_models: [], group_ids: [] },
-  { id: 2, name: '团队共享', prefix: 'kiro-Qw71', status: 'enabled', created_at: start - 7 * DAY, last_used_at: 0, expires_at: 0, token_limit: 2_000_000, token_period: 'day', allowed_models: ['claude-*'], group_ids: [2] },
-  { id: 3, name: '临时测试', prefix: 'kiro-Zp03', status: 'enabled', created_at: start - 6 * DAY, last_used_at: 0, expires_at: start - 2 * DAY, token_limit: 0, token_period: '', allowed_models: [], group_ids: [] },
+  { id: 1, name: '自用', prefix: 'codex-8fK2', status: 'enabled', created_at: start - 8 * DAY, last_used_at: 0, expires_at: 0, token_limit: 0, token_period: '', allowed_models: [], group_ids: [] },
+  { id: 2, name: '团队共享', prefix: 'codex-Qw71', status: 'enabled', created_at: start - 7 * DAY, last_used_at: 0, expires_at: 0, token_limit: 2_000_000, token_period: 'day', allowed_models: ['claude-*'], group_ids: [2] },
+  { id: 3, name: '临时测试', prefix: 'codex-Zp03', status: 'enabled', created_at: start - 6 * DAY, last_used_at: 0, expires_at: start - 2 * DAY, token_limit: 0, token_period: '', allowed_models: [], group_ids: [] },
 ]
 let nextKeyId = 4
 
@@ -864,7 +864,7 @@ const systemView = (): SystemView => ({
   deployment: 'docker',
   can_check: true,
   can_upgrade: true,
-  latest: { version: demoVersion, notes: '', url: 'https://github.com/shiceai/kiro2api/releases', published_at: start - DAY },
+  latest: { version: demoVersion, notes: '', url: 'https://github.com/shiceai/codex2api/releases', published_at: start - DAY },
   update_available: false,
   checked_at: start,
   progress: {},
@@ -1170,7 +1170,7 @@ function keySettings(b: Body): ApiKeySettings {
   }
 }
 on('POST', '/keys', (_m, _q, b) => {
-  const secret = `kiro-demo${hex(24)}`
+  const secret = `codex-demo${hex(24)}`
   keys.push({ id: nextKeyId++, ...keySettings(b), prefix: secret.slice(0, 8), status: 'enabled', created_at: Date.now(), last_used_at: 0 })
   return { secret }
 })
@@ -1508,7 +1508,7 @@ on('GET', '/ops/status', (): OpsStatus => {
     checks: demoChecks(),
     service: {
       version: demoVersion, deployment: 'docker', started_at: start - 3 * DAY - 5 * HOUR, go_version: 'go1.27.4', os: 'linux', arch: 'amd64', pid: 1,
-      data_dir: '/data', addrs: [':8250'], gomaxprocs: 2,
+      data_dir: '/data', addrs: [':8251'], gomaxprocs: 2,
     },
     metrics: {
       at: p.at,

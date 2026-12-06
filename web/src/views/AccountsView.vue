@@ -78,7 +78,7 @@ const columnDefs: ColumnDef[] = [
   { key: 'proxy', label: '代理', defaultVisible: true },
   { key: 'synced', label: '最近同步', defaultVisible: true },
 ]
-const columns = useColumnPrefs('kiro2api_accounts_columns_v5', columnDefs)
+const columns = useColumnPrefs('codex2api_accounts_columns_v5', columnDefs)
 // 实时并发：轮询 /api/admin/live，账号列显示"当前 / 上限"。离开页面自动停。
 const live = useLive()
 // 账号此刻进行中的生成请求数：/live 取到后以它为准（没有的账号就是 0），还没取到时用列表里带的快照。
@@ -173,7 +173,7 @@ const groupSelect = computed({ get: () => activeGroup.value || 'all', set: (v: s
 const tagSelect = computed({ get: () => activeTag.value || 'all', set: (v: string) => setFilter('tag', v === 'all' ? '' : v) })
 const modelSelect = computed({ get: () => activeModel.value?.id || 'all', set: (v: string) => setFilter('model', v === 'all' ? '' : v) })
 // 分页（浏览器里分，每页条数记在本地）：筛选变化时回到第 1 页。
-const { page, pageSize, pageItems } = usePaged(visible, 'kiro2api_accounts_page_size')
+const { page, pageSize, pageItems } = usePaged(visible, 'codex2api_accounts_page_size')
 watch([stateFilter, activeGroup, activeTag, () => activeModel.value?.id], () => (page.value = 1))
 const emptyText = computed(() => {
   if (activeGroup.value || activeTag.value || activeModel.value) return '没有符合筛选条件的账号'

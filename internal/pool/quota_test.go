@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/kiro"
 )
 
 func TestLowQuotaAvoidance(t *testing.T) {

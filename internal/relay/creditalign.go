@@ -4,8 +4,8 @@ import (
 	"math"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
-	"github.com/shiceai/kiro2api/internal/pricing"
+	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/pricing"
 )
 
 // 缓存读写按 credit 对齐（设置 → 价格 → 用量口径，默认关）：开着时，上游没报 token 用量的请求在拿到 credit 后，

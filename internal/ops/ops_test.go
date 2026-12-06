@@ -45,8 +45,8 @@ func TestParseProcFiles(t *testing.T) {
 }
 
 func TestParseCgroup(t *testing.T) {
-	v2, v1 := parseCgroupPaths("0::/system.slice/kiro2api.service\n")
-	if v2 != "/system.slice/kiro2api.service" || len(v1) != 0 {
+	v2, v1 := parseCgroupPaths("0::/system.slice/codex2api.service\n")
+	if v2 != "/system.slice/codex2api.service" || len(v1) != 0 {
 		t.Fatalf("v2: %q %v", v2, v1)
 	}
 	v2, v1 = parseCgroupPaths("12:memory:/docker/abc\n11:cpu,cpuacct:/docker/abc\n")

@@ -222,7 +222,7 @@ const emptyText = computed(() => (allRows.value.length ? '还没有模型有价�
         <p v-if="view && !sources.length" class="text-muted-foreground">
           还没有同步过{{ view.auto_sync ? '，服务启动后会自动同步' : '' }}。
         </p>
-        <p v-if="view && !view.auto_sync" class="text-xs text-muted-foreground">自动同步已关闭（KIRO2API_PRICE_SYNC=off），需要时点"立即同步"。</p>
+        <p v-if="view && !view.auto_sync" class="text-xs text-muted-foreground">自动同步已关闭（CODEX2API_PRICE_SYNC=off），需要时点"立即同步"。</p>
       </SettingCard>
 
       <!-- 用量口径和成本折算是同一个设置（用量口径），拆成两张卡片：前者决定 token 怎么算，后者是 credit 和倍率；共用保存栏 -->

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // 用量汇总和日志接口：经网关产生记录后按条件查询，非法参数返回 400。

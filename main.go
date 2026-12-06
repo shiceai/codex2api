@@ -1,4 +1,4 @@
-// Command kiro2api 启动网关。
+// Command codex2api 启动网关。
 package main
 
 import (
@@ -15,13 +15,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/config"
-	"github.com/shiceai/kiro2api/internal/cryptox"
-	"github.com/shiceai/kiro2api/internal/logx"
-	"github.com/shiceai/kiro2api/internal/mockupstream"
-	"github.com/shiceai/kiro2api/internal/server"
-	"github.com/shiceai/kiro2api/internal/store"
-	"github.com/shiceai/kiro2api/internal/upgrade"
+	"github.com/shiceai/codex2api/internal/config"
+	"github.com/shiceai/codex2api/internal/cryptox"
+	"github.com/shiceai/codex2api/internal/logx"
+	"github.com/shiceai/codex2api/internal/mockupstream"
+	"github.com/shiceai/codex2api/internal/server"
+	"github.com/shiceai/codex2api/internal/store"
+	"github.com/shiceai/codex2api/internal/upgrade"
 )
 
 // version 由构建脚本通过 -ldflags "-X main.version=..." 注入。
@@ -41,7 +41,7 @@ func main() {
 	level, levelErr := logx.ParseLevel(cfg.LogLevel)
 	slog.SetDefault(logx.New(os.Stderr, level))
 	if levelErr != nil {
-		slog.Warn("KIRO2API_LOG_LEVEL 无法识别，使用 info", "value", cfg.LogLevel)
+		slog.Warn("CODEX2API_LOG_LEVEL 无法识别，使用 info", "value", cfg.LogLevel)
 	}
 
 	// 数据目录里有在线升级的更新的程序时，把进程换成它（不返回）。
@@ -70,7 +70,7 @@ func run(cfg config.Config) (restart bool) {
 	}
 
 	if cfg.AdminPassword == "" && !cfg.AllowNoAdminAuth {
-		fatal("KIRO2API_ADMIN_PASSWORD 未设置；本机开发可设 KIRO2API_ALLOW_NO_ADMIN_AUTH=true 跳过管理端鉴权")
+		fatal("CODEX2API_ADMIN_PASSWORD 未设置；本机开发可设 CODEX2API_ALLOW_NO_ADMIN_AUTH=true 跳过管理端鉴权")
 	}
 	if cfg.AdminPassword != "" && !cfg.AllowNoAdminAuth {
 		if weak := config.AdminPasswordWeakness(cfg.AdminPassword); weak != "" {
@@ -122,7 +122,7 @@ func run(cfg config.Config) (restart bool) {
 		}
 		listeners = append(listeners, ln)
 	}
-	slog.Info("kiro2api 监听", "version", version, "addr", strings.Join(cfg.Addrs, ", "), "data_dir", cfg.DataDir)
+	slog.Info("codex2api 监听", "version", version, "addr", strings.Join(cfg.Addrs, ", "), "data_dir", cfg.DataDir)
 	// 能监听了才算在线升级的程序正常启动；之前退出的都计入启动失败次数。
 	upgrade.Confirm(cfg.DataDir)
 	for _, ln := range listeners {

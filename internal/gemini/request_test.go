@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/kiro"
 )
 
 // asJSON 序列化成紧凑 JSON（不转义 HTML 字符），比较用。

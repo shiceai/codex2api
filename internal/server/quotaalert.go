@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
-	"github.com/shiceai/kiro2api/internal/notify"
+	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/notify"
 )
 
 // 额度告警（"设置 → 通知"的"账号额度快用完""号池额度快用完"和"额度告警线"）：单个启用账号或启用账号合计的

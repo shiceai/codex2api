@@ -21,7 +21,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/kiro"
 )
 
 // redactedPrefix 标出 thoughtSignature 里放的是 Kiro 的 redacted_thinking 数据，带回时还原成 redacted_thinking 块。

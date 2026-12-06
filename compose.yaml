@@ -1,24 +1,24 @@
 # 用发布的镜像：docker compose up -d
 # 从源码构建（在仓库根目录）：docker compose up -d --build
 #
-# 先把 deploy/env.example 复制成和本文件同目录的 .env，至少填上 KIRO2API_ADMIN_PASSWORD（.env 不入库）；
+# 先把 deploy/env.example 复制成和本文件同目录的 .env，至少填上 CODEX2API_ADMIN_PASSWORD（.env 不入库）；
 # 数据在同目录的 data/，要归容器里的用户 UID 10001：mkdir -p data && sudo chown 10001:10001 data。
-# 默认只在本机 8250 监听，由同机的反向代理（Caddy、nginx）对外提供 HTTPS，见 docs/deploy.md。
+# 默认只在本机 8251 监听，由同机的反向代理（Caddy、nginx）对外提供 HTTPS，见 docs/deploy.md。
 services:
-  kiro2api:
-    # 默认用 ghcr.io 上最新的正式版；固定版本在 .env 里写 KIRO2API_IMAGE=ghcr.io/shiceai/kiro2api:1.0.0。
+  codex2api:
+    # 默认用 ghcr.io 上最新的正式版；固定版本在 .env 里写 CODEX2API_IMAGE=ghcr.io/shiceai/codex2api:1.0.0。
     # 从源码构建时，构建出的镜像也用这个名字，之后要换回发布的镜像执行 docker compose pull。
-    image: ${KIRO2API_IMAGE:-ghcr.io/shiceai/kiro2api:latest}
+    image: ${CODEX2API_IMAGE:-ghcr.io/shiceai/codex2api:latest}
     build:
       context: .
       args:
         VERSION: ${VERSION:-dev}
     restart: unless-stopped
     env_file: .env
-    # 默认只在本机 8250 监听；要直接对外（不经反代），在 .env 里写 KIRO2API_BIND=0.0.0.0:8250。
+    # 默认只在本机 8251 监听；要直接对外（不经反代），在 .env 里写 CODEX2API_BIND=0.0.0.0:8251。
     # 还要在内网地址（如 WireGuard）上监听时，在同目录的 compose.override.yaml 里加端口映射，见 docs/deploy.md 的"内网访问"。
     ports:
-      - "${KIRO2API_BIND:-127.0.0.1:8250}:8250"
+      - "${CODEX2API_BIND:-127.0.0.1:8251}:8251"
     # 库和加密密钥都在 data/ 里，要连 .env 一起备份。
     volumes:
       - ./data:/data

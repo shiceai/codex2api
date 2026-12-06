@@ -3,9 +3,9 @@ package relay
 import (
 	"context"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
-	"github.com/shiceai/kiro2api/internal/pool"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/pool"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // 联网搜索（见 kiro.Request.WebSearch）：转换时识别出单独的搜索请求后，Generate 照常选号、换号重试、冷却或停用账号，

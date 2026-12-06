@@ -39,8 +39,8 @@ func TestDecide(t *testing.T) {
 }
 
 func TestWithoutUpgradeEnv(t *testing.T) {
-	got := withoutUpgradeEnv([]string{"PATH=/bin", envBase + "=v0.1.0", envBaseExe + "=/usr/local/bin/kiro2api", "KIRO2API_UPGRADE_BASE_EXTRA=x"})
-	if len(got) != 2 || got[0] != "PATH=/bin" || got[1] != "KIRO2API_UPGRADE_BASE_EXTRA=x" {
+	got := withoutUpgradeEnv([]string{"PATH=/bin", envBase + "=v0.1.0", envBaseExe + "=/usr/local/bin/codex2api", "CODEX2API_UPGRADE_BASE_EXTRA=x"})
+	if len(got) != 2 || got[0] != "PATH=/bin" || got[1] != "CODEX2API_UPGRADE_BASE_EXTRA=x" {
 		t.Fatalf("withoutUpgradeEnv = %v", got)
 	}
 }

@@ -8,9 +8,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
-	"github.com/shiceai/kiro2api/internal/logx"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/logx"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // 没拿到上游响应就失败的请求也记一条用量，用量页能看到客户端为什么失败。拿到了上游响应的失败由 recordFailure 记。

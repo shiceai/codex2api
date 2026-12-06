@@ -11,9 +11,9 @@ import (
 
 	"github.com/tidwall/gjson"
 
-	"github.com/shiceai/kiro2api/internal/anthropic"
-	"github.com/shiceai/kiro2api/internal/kiro"
-	"github.com/shiceai/kiro2api/internal/relay"
+	"github.com/shiceai/codex2api/internal/anthropic"
+	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/relay"
 )
 
 // Anthropic Messages 入站：/v1/messages、/v1/messages/count_tokens（模型列表见 models.go）。请求交给执行层（选号、换号、

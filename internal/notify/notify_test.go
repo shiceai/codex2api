@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/cryptox"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/cryptox"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 func TestRender(t *testing.T) {
@@ -29,7 +29,7 @@ func TestRender(t *testing.T) {
 		{Label: "申诉", Value: ""}, // 空值不写
 	}}
 	r := render(m, Settings{Instance: "生产"}, loc)
-	want := "【Kiro2API】没有可用账号\n实例：生产\n模型：claude-sonnet-5.5\n最早恢复：2026-11-27 18:53:33（UTC+08:00）\n时间：2026-11-27 18:52:03（UTC+08:00）"
+	want := "【Codex2API】没有可用账号\n实例：生产\n模型：claude-sonnet-5.5\n最早恢复：2026-11-27 18:53:33（UTC+08:00）\n时间：2026-11-27 18:52:03（UTC+08:00）"
 	if r.text != want {
 		t.Fatalf("渲染结果不对：\n%s\n期望：\n%s", r.text, want)
 	}
@@ -165,7 +165,7 @@ func TestSendFormats(t *testing.T) {
 			t.Fatal(err)
 		}
 		b := c.bodies[0]
-		if b["event"] != EventAccountBanned || b["title"] != "账号被条款封禁" || !strings.HasPrefix(b["text"].(string), "【Kiro2API】") ||
+		if b["event"] != EventAccountBanned || b["title"] != "账号被条款封禁" || !strings.HasPrefix(b["text"].(string), "【Codex2API】") ||
 			b["time"].(float64) != 1764240723000 || len(b["fields"].([]any)) != 1 {
 			t.Fatalf("通用 Webhook 的 JSON 不对：%v", b)
 		}

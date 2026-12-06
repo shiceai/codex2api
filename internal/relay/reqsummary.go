@@ -4,8 +4,8 @@ import (
 	"sort"
 	"unicode/utf8"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // 失败请求的结构摘要（store.UsageRequestSummary）：从客户端的 Messages 请求里数出轮数、文字长度、图片、工具和

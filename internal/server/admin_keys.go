@@ -14,7 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // API Key 管理：新建、修改名称和限制、启停、删除，列表带上过期状态、本周期已用 Token 和近 30 天用量。

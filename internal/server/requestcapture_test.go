@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/mockupstream"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/mockupstream"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // 保存失败请求的正文：默认关；开启后上游返回错误的请求在用量详情里有摘要和"已保存"，能下载发给上游的请求体；

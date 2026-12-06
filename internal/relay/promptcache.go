@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/promptcache"
+	"github.com/shiceai/codex2api/internal/promptcache"
 )
 
 // 提示缓存的模拟（见 internal/promptcache）：开着时（设置 → 价格 → 用量口径，默认开），Claude 模型的请求按官方规则

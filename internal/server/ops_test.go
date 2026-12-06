@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/shiceai/kiro2api/internal/ops"
-	"github.com/shiceai/kiro2api/internal/upgrade"
+	"github.com/shiceai/codex2api/internal/ops"
+	"github.com/shiceai/codex2api/internal/upgrade"
 )
 
 func TestDiskLevel(t *testing.T) {
@@ -111,7 +111,7 @@ func TestOpsAdmin(t *testing.T) {
 	if err := os.MkdirAll(backups, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(backups, "kiro2api-before-v1.0.0.db"), make([]byte, 1234), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(backups, "codex2api-before-v1.0.0.db"), make([]byte, 1234), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/ops/status", nil, ""), &st)

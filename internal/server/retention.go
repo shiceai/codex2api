@@ -136,7 +136,7 @@ func cutoffFor(days int, now time.Time) int64 {
 // dbBytes 是数据库文件（含 WAL）的大小。
 func (s *Service) dbBytes() int64 {
 	var n int64
-	for _, name := range []string{"kiro2api.db", "kiro2api.db-wal", "kiro2api.db-shm"} {
+	for _, name := range []string{"codex2api.db", "codex2api.db-wal", "codex2api.db-shm"} {
 		if fi, err := os.Stat(filepath.Join(s.cfg.DataDir, name)); err == nil {
 			n += fi.Size()
 		}

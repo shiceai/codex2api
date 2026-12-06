@@ -164,7 +164,7 @@ const base = computed(() => {
       return {
         short: '镜像',
         noun: '镜像',
-        hint: '想让镜像也是新版本：把 .env 里的 KIRO2API_IMAGE 改成新版本，再执行 docker compose pull 和 docker compose up -d；或重新运行安装脚本加 --docker。',
+        hint: '想让镜像也是新版本：把 .env 里的 CODEX2API_IMAGE 改成新版本，再执行 docker compose pull 和 docker compose up -d；或重新运行安装脚本加 --docker。',
       }
     case 'systemd':
       return { short: '原程序', noun: '安装的程序', hint: '想让安装的程序也是新版本：重新运行一次安装脚本。' }

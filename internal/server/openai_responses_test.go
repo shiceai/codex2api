@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // 非流式：回 Responses 的响应对象；用量记 openai_responses 接口，会话按 prompt_cache_key 认。

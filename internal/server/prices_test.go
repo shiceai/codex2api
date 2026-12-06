@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // waitUsage 等用量记录异步落库，返回按 id 倒序的前 n 条。

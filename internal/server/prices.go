@@ -11,8 +11,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/shiceai/kiro2api/internal/pricing"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/pricing"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // priceRow 是管理端价格列表的一行：号池里的一个模型家族（没有档位的模型就是它自己），或号池里已经没有、
@@ -82,7 +82,7 @@ func (s *Service) adminGetPrices(w http.ResponseWriter, r *http.Request) {
 	s.writePrices(w, r)
 }
 
-// adminSyncPrices 立即从官方价格页同步一次（不受 KIRO2API_PRICE_SYNC 影响），各来源的结果在返回的 status 里。
+// adminSyncPrices 立即从官方价格页同步一次（不受 CODEX2API_PRICE_SYNC 影响），各来源的结果在返回的 status 里。
 func (s *Service) adminSyncPrices(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()

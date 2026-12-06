@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/relay"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/relay"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // usageRange 解析 since、until（Unix 毫秒）；since 缺省为 24 小时前，until 缺省不设上限。

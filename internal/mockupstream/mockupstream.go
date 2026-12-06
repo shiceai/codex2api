@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/kiro"
+	"github.com/shiceai/codex2api/internal/kiro"
 )
 
 // Upstream.Script 里的特殊响应：普通 HTTP 状态码按真实上游的错误体返回（见 writeError），下面这些是额外的情形。

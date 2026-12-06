@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // 鉴权走内存缓存：管理端启停、删除 Key 后立即生效；使用后 last_used_at 会落库。

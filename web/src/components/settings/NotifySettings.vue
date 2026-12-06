@@ -159,7 +159,7 @@ async function remove(c: NotifyChannel) {
       <SettingCard title="通知渠道" description="可以配多个，每个都会收到" raw content-class="px-0">
         <template #info>
           <p>通知从服务器直接发出（认 HTTPS_PROXY 等环境变量），不走账号绑定的代理。Webhook 地址、密钥和 Bot Token 加密保存，保存后不再显示。</p>
-          <p>每条通知都以【Kiro2API】开头：钉钉、飞书机器人用关键词作安全设置时，关键词填 Kiro2API。</p>
+          <p>每条通知都以【Codex2API】开头：钉钉、飞书机器人用关键词作安全设置时，关键词填 Codex2API。</p>
           <p>通用 Webhook 收到 POST JSON：event（事件）、title、text（完整文字）、instance、fields（label、value 列表）、time（Unix 毫秒）。</p>
         </template>
         <template #actions>

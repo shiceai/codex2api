@@ -12,7 +12,7 @@ import (
 
 	"github.com/tidwall/gjson"
 
-	"github.com/shiceai/kiro2api/internal/mockupstream"
+	"github.com/shiceai/codex2api/internal/mockupstream"
 )
 
 // 思考过程：Opus 5.5 默认照官方，思考块只给签名；下一轮回传"空文字 + 签名"时网关补回文字交给上游；

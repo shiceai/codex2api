@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shiceai/kiro2api/internal/mockupstream"
-	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/codex2api/internal/mockupstream"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // 告警从触发到通知：上游说 Key 无效时停用账号、通知"API Key 已失效"（邮箱打码）；号池里只有这一个号时，同一个请求

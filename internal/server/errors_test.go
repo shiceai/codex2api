@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/mockupstream"
+	"github.com/shiceai/codex2api/internal/mockupstream"
 )
 
 // 生成失败时客户端只拿到通用提示和请求 ID，拿不到上游地址等内部细节。

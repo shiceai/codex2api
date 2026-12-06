@@ -17,11 +17,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/ops"
+	"github.com/shiceai/codex2api/internal/ops"
 )
 
 // Repo 是发布新版本的 GitHub 仓库。
-const Repo = "shiceai/kiro2api"
+const Repo = "shiceai/codex2api"
 
 const defaultAPI = "https://api.github.com"
 
@@ -39,7 +39,7 @@ type Options struct {
 	DataDir string
 	// Version 是运行中的版本。
 	Version string
-	// Enabled 为假（KIRO2API_UPDATE=off）时不连 GitHub，也不能升级。
+	// Enabled 为假（CODEX2API_UPDATE=off）时不连 GitHub，也不能升级。
 	Enabled bool
 	// API 是 GitHub API 的地址，空为 https://api.github.com；只用于测试，只能指向本机。
 	API string
@@ -140,11 +140,11 @@ func New(opts Options) (*Manager, error) {
 	}
 	api, err := url.Parse(strings.TrimRight(raw, "/"))
 	if err != nil || (api.Scheme != "https" && api.Scheme != "http") || api.Host == "" {
-		return nil, fmt.Errorf("KIRO2API_UPDATE_API 不是有效的地址：%q", opts.API)
+		return nil, fmt.Errorf("CODEX2API_UPDATE_API 不是有效的地址：%q", opts.API)
 	}
 	local := opts.API != ""
 	if local && !isLoopback(api.Hostname()) {
-		return nil, fmt.Errorf("KIRO2API_UPDATE_API 只用于测试，只能是本机地址：%q", opts.API)
+		return nil, fmt.Errorf("CODEX2API_UPDATE_API 只用于测试，只能是本机地址：%q", opts.API)
 	}
 	m := &Manager{
 		opts:       opts,
@@ -180,7 +180,7 @@ func (m *Manager) SetTask(t *ops.Task) {
 	t.SetInterval(checkInterval)
 	switch {
 	case !m.opts.Enabled:
-		t.SetDisabled("已关闭在线升级（KIRO2API_UPDATE=off）")
+		t.SetDisabled("已关闭在线升级（CODEX2API_UPDATE=off）")
 	case !IsRelease(m.opts.Version):
 		t.SetDisabled("开发构建不检查新版本")
 	}
@@ -233,7 +233,7 @@ func (m *Manager) canCheck() bool { return m.opts.Enabled && IsRelease(m.opts.Ve
 func (m *Manager) unsupportedReason() string {
 	switch {
 	case !m.opts.Enabled:
-		return "已关闭在线升级（KIRO2API_UPDATE=off）"
+		return "已关闭在线升级（CODEX2API_UPDATE=off）"
 	case !IsRelease(m.opts.Version):
 		return "开发构建不支持在线升级"
 	case !execSupported:
@@ -445,7 +445,7 @@ func (m *Manager) get(ctx context.Context, raw string) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "kiro2api/"+m.opts.Version)
+	req.Header.Set("User-Agent", "codex2api/"+m.opts.Version)
 	if strings.HasPrefix(raw, m.api.String()+"/") {
 		req.Header.Set("Accept", "application/vnd.github+json")
 		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
@@ -512,5 +512,5 @@ func detectDeployment() string {
 
 // backupPath 是升级到 version 之前的数据库备份。
 func backupPath(dataDir, version string) string {
-	return filepath.Join(BackupDir(dataDir), "kiro2api-before-"+version+".db")
+	return filepath.Join(BackupDir(dataDir), "codex2api-before-"+version+".db")
 }
