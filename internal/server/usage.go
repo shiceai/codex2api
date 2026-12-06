@@ -89,9 +89,9 @@ func (s *Service) adminUsageLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	// 接口筛选：用量页的选项。
 	switch f.Protocol {
-	case "", store.ProtocolAnthropic, store.ProtocolOpenAI, store.ProtocolOpenAIResponses, store.ProtocolGemini:
+	case "", store.ProtocolAnthropic, store.ProtocolOpenAI, store.ProtocolOpenAIResponses:
 	default:
-		adminError(w, http.StatusBadRequest, "protocol must be anthropic, openai, openai_responses or gemini")
+		adminError(w, http.StatusBadRequest, "protocol must be anthropic, openai or openai_responses")
 		return
 	}
 	if f.Stream != "" && f.Stream != "stream" && f.Stream != "sync" {

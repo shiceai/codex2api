@@ -71,13 +71,11 @@ interface Field {
   mono?: boolean
   tone?: string // 值的颜色，如回复不完整时的琥珀色
 }
-// inboundAPI 描述客户端调用的接口：Anthropic 的 /v1/messages、OpenAI 的 /v1/chat/completions 和 /v1/responses，
-// 或 Gemini 的方法名。
+// inboundAPI 描述客户端调用的接口：Anthropic 的 /v1/messages、OpenAI 的 /v1/chat/completions 和 /v1/responses。
 function inboundAPI(r: UsageLog): string {
-  if (r.protocol === 'anthropic') return r.stream ? 'Anthropic /v1/messages（流式）' : 'Anthropic /v1/messages'
   if (r.protocol === 'openai') return r.stream ? 'OpenAI /v1/chat/completions（流式）' : 'OpenAI /v1/chat/completions'
   if (r.protocol === 'openai_responses') return r.stream ? 'OpenAI /v1/responses（流式）' : 'OpenAI /v1/responses'
-  return r.stream ? 'Gemini streamGenerateContent' : 'Gemini generateContent'
+  return r.stream ? 'Anthropic /v1/messages（流式）' : 'Anthropic /v1/messages'
 }
 // webSearchField 是联网搜索一行：搜索词，搜成功的再跟上结果条数。
 function webSearchField(ws: NonNullable<UsageDetail['web_search']>): Field {

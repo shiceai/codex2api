@@ -17,7 +17,7 @@ var webDist embed.FS
 const frontendMissingHint = "管理端前端未构建：在 web 目录执行 pnpm install && pnpm build 后重新编译二进制。\n"
 
 // apiNotFound 处理没有匹配到路由的接口路径：返回 JSON 404，不回退到前端页面，免得写错路径的客户端拿到一页 HTML。
-// 管理接口用管理端的错误格式，网关接口（/v1、/v1beta）按入站接口的格式（见 inboundProtocol）。没有匹配的前缀时返回 false。
+// 管理接口用管理端的错误格式，网关接口（/v1）按入站接口的格式（见 inboundProtocol）。没有匹配的前缀时返回 false。
 func apiNotFound(w http.ResponseWriter, r *http.Request) bool {
 	switch p := r.URL.Path; {
 	case strings.HasPrefix(p, "/api/"):

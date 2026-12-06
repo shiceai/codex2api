@@ -100,21 +100,6 @@ export function buildClients(base: string, key: string, model: string): GuideCli
       ],
     },
     {
-      id: 'gemini',
-      label: 'Gemini SDK',
-      intro: '用 google-genai，把 base_url 设成接口地址。',
-      snippets: [
-        {
-          label: 'Python',
-          code: `from google import genai\nfrom google.genai import types\n\nclient = genai.Client(api_key="${k}", http_options=types.HttpOptions(base_url="${base}"))\nresp = client.models.generate_content(model="${model}", contents="你好")\nprint(resp.text)`,
-        },
-      ],
-      notes: [
-        '要思考时在 config 里设 thinking_config（thinking_level 或 thinking_budget），include_thoughts=True 时返回思考摘要。',
-        'Gemini 的内置工具（Google 搜索、代码执行等）上游没有对应，会被去掉。',
-      ],
-    },
-    {
       id: 'cherry-studio',
       label: 'Cherry Studio',
       intro: '在"设置 → 模型服务"里添加一个提供商。',

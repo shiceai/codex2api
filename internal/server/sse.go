@@ -19,7 +19,7 @@ var errClientGone = errors.New("client connection closed")
 // anthropicPing 是 Messages 流式响应里的 ping 事件。
 var anthropicPing = []byte("event: ping\ndata: {\"type\": \"ping\"}\n\n")
 
-// commentPing 是 OpenAI、Gemini 格式的流式响应里补的 ping：SSE 注释行，客户端按规范忽略（这两种格式里没有 ping 事件）。
+// commentPing 是 OpenAI 格式的流式响应里补的 ping：SSE 注释行，客户端按规范忽略（OpenAI 格式里没有 ping 事件）。
 var commentPing = []byte(": ping\n\n")
 
 // sseWriter 把 SSE 逐块写给客户端，每块立即 flush；客户端超过 pingInterval 没收到数据时由后台协程补 ping。

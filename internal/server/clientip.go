@@ -93,9 +93,9 @@ func realIP(trusted []netip.Prefix) func(http.Handler) http.Handler {
 	}
 }
 
-// isGatewayPath 报告路径是不是网关接口（/v1/，Gemini 的 /v1beta/），它们不受管理端白名单限制。
+// isGatewayPath 报告路径是不是网关接口（/v1/），它们不受管理端白名单限制。
 func isGatewayPath(p string) bool {
-	return strings.HasPrefix(p, "/v1beta/") || strings.HasPrefix(p, "/v1/")
+	return strings.HasPrefix(p, "/v1/")
 }
 
 // adminAllowlist 按 CODEX2API_ADMIN_ALLOW 限制管理端的接口和页面（网关接口不受限），放在口令校验之前：

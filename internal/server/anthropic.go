@@ -48,14 +48,9 @@ func (s *Service) readMessagesRequest(w http.ResponseWriter, r *http.Request, st
 }
 
 // recordTooLarge 给超过上限的生成请求记一条用量，用量页能看到，不用翻日志。请求体没读完，模型和是否流式从读到的部分里
-// 尽量取（这两个字段排在大段内容后面时取不到）。
+// 尽量取（这两个字段排在大段内容后面时取不到）。大小取 Content-Length（分块上传时没有），写在说明里。
 func (s *Service) recordTooLarge(r *http.Request, partial []byte, start time.Time, msg string) {
-	s.recordTooLargeRequest(r, inboundRequest(r, gjson.GetBytes(partial, "model").String(), gjson.GetBytes(partial, "stream").Bool()), start, msg)
-}
-
-// recordTooLargeRequest 给请求体超过上限的生成请求记一条用量（Gemini 的模型和是否流式取自路径），大小取 Content-Length
-// （分块上传时没有），写在说明里。
-func (s *Service) recordTooLargeRequest(r *http.Request, req relay.Request, start time.Time, msg string) {
+	req := inboundRequest(r, gjson.GetBytes(partial, "model").String(), gjson.GetBytes(partial, "stream").Bool())
 	if r.ContentLength > 0 {
 		msg += fmt.Sprintf(" (%.1f MiB)", float64(r.ContentLength)/(1<<20))
 	}

@@ -19,7 +19,7 @@ type UsageRecord struct {
 	ResolvedModel string `json:"resolved_model"`
 	// UpstreamModel 是上游响应里报告的模型，上游不报时为空。
 	UpstreamModel string `json:"upstream_model"`
-	// Protocol 是入站接口：anthropic、openai、openai_responses、gemini（见 Protocol* 常量）。
+	// Protocol 是入站接口：anthropic、openai、openai_responses（见 Protocol* 常量）。
 	Protocol string `json:"protocol"`
 	// Reasoning 是推理强度：客户端要的 effort（low/medium/high/xhigh/max）或 "adaptive"、"budget:<N>"。
 	Reasoning string `json:"reasoning"`
@@ -55,8 +55,6 @@ const (
 	ProtocolOpenAI = "openai"
 	// ProtocolOpenAIResponses 是 OpenAI Responses（/v1/responses）。
 	ProtocolOpenAIResponses = "openai_responses"
-	// ProtocolGemini 是 Gemini 原生接口（/v1beta/models/{模型}:generateContent 等）。
-	ProtocolGemini = "gemini"
 )
 
 // InsertUsage 在一个事务里写入若干条用量记录。CreatedAt 为 0 的记录用当前时间。

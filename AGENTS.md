@@ -61,10 +61,9 @@ Anthropic Messages 接口，自带管理端。上游是官方 Codex CLI 使用�
 | `internal/notify` | 告警通知：通知设置（事件开关、实例名称、时区）、消息渲染（邮箱打码）、各渠道发送（通用 Webhook、钉钉加签、飞书签名、企业微信、Telegram）、后台队列（限频、重试、记录结果） |
 | `internal/ops` | 运维页的数据来源：后台任务登记（各后台循环上报每次运行的结果）、进程和主机指标采样（Linux 读 `/proc` 和 cgroup，最近一小时留在内存里）、数据目录所在磁盘的容量 |
 | `internal/pool` | 内存号池：启用账号快照、选号（含会话粘性的优先账号、按剩余 credit 避让、只用绑定代理的账号）、账号×模型冷却（落库，额度恢复后提前解除）、代理故障时暂停账号、按套餐档次的每账号并发名额、新号预热 |
-| `internal/server` | HTTP：路由、中间件（客户端 IP 只认可信反代、管理端 IP 白名单、管理口令防爆破）、API Key 鉴权缓存（含到期、允许的模型、Token 上限检查）、Anthropic 入站（`/v1/messages`、`count_tokens`）、OpenAI 入站（`/v1/chat/completions`、`/v1/responses`）、Gemini 入站（`/v1beta/models/{模型}:{方法}`，`/v1` 同样可用）、模型列表（`/v1/models`，按请求头分辨格式；`/v1beta/models`）、按入站接口写错误、取客户端的会话标识（Claude Code 会话头、`X-Session-Id`、`prompt_cache_key`）、模型别名和模型列表隐藏、管理接口（账号导入、代理管理和测试、价格和用量口径、版本与在线升级、通知渠道和号池恢复）、把 relay 事件和代理测试、新版本检查转成告警通知、用量记录清理、运维页（体检、存储占用、后台任务、磁盘空间告警）、前端嵌入；账号变更后通知 relay 重新加载号池 |
+| `internal/server` | HTTP：路由、中间件（客户端 IP 只认可信反代、管理端 IP 白名单、管理口令防爆破）、API Key 鉴权缓存（含到期、允许的模型、Token 上限检查）、Anthropic 入站（`/v1/messages`、`count_tokens`）、OpenAI 入站（`/v1/chat/completions`、`/v1/responses`）、模型列表（`/v1/models`，按请求头分辨格式）、按入站接口写错误、取客户端的会话标识（Claude Code 会话头、`X-Session-Id`、`prompt_cache_key`）、模型别名和模型列表隐藏、管理接口（账号导入、代理管理和测试、价格和用量口径、版本与在线升级、通知渠道和号池恢复）、把 relay 事件和代理测试、新版本检查转成告警通知、用量记录清理、运维页（体检、存储占用、后台任务、磁盘空间告警）、前端嵌入；账号变更后通知 relay 重新加载号池 |
 | `internal/anthropic` | Anthropic 格式的错误响应和模型记录（Messages 的请求结构和转换在 `internal/kiro`） |
 | `internal/openai` | OpenAI Chat Completions、Responses 和 Messages 之间的转换：请求（消息、图片、工具、思考强度、自动缓存断点）转成 Messages，Messages 响应（非流式 JSON、流式 SSE）转回 chat.completion 和 chunk、Responses 的响应对象和事件；Responses 的命名空间工具和自定义工具展开与还原、思考签名放在 encrypted_content 里往返；OpenAI 格式的错误响应和模型记录 |
-| `internal/gemini` | Gemini（generateContent、streamGenerateContent、countTokens）和 Messages 之间的转换：请求（字段名两种写法、消息、图片、函数调用和结果的配对、Gemini Schema 转 JSON Schema、思考配置、思考签名放在 thoughtSignature 里往返、自动缓存断点）转成 Messages，Messages 响应（非流式 JSON、流式 SSE）转回 GenerateContentResponse；Gemini 格式的错误响应和模型记录 |
 | `internal/upgrade` | 在线升级：查 GitHub Releases 的新版本，下载、校验、备份数据库后把新程序放进数据目录；启动时在自带的程序和数据目录里的新程序中选较新的运行，连续起不来时停用；原地重启（exec） |
 | `internal/mockupstream` | 开发与测试用的模拟 Kiro 上游：事件流、额度、模型目录、版本元数据，可按账号编排各种错误 |
 | `ddl` | SQLite 迁移脚本，规则见 `ddl/README.md` |

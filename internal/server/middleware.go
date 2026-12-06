@@ -65,14 +65,12 @@ func requestLog(next http.Handler) http.Handler {
 	})
 }
 
-// apiKeyAuth 校验入站 API Key，查内存缓存，不读库。支持 x-api-key（Anthropic SDK）、Authorization: Bearer（OpenAI SDK）、
-// x-goog-api-key（Gemini SDK），都没有时再看 ?key= 查询串（Gemini 官方的写法之一）。请求日志只记路径、不记查询串，
-// Key 不会写进日志；前面有反向代理时，它的访问日志可能记下完整地址。
+// apiKeyAuth 校验入站 API Key，查内存缓存，不读库。支持 x-api-key（Anthropic SDK）和 Authorization: Bearer（OpenAI SDK）。
 func (s *Service) apiKeyAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := extractAPIKey(r)
 		if key == "" {
-			inboundError(w, r, http.StatusUnauthorized, "missing API key: send x-api-key, Authorization: Bearer, x-goog-api-key or ?key=")
+			inboundError(w, r, http.StatusUnauthorized, "missing API key: send x-api-key or Authorization: Bearer")
 			return
 		}
 		rec, ok := s.keys.Lookup(key)
@@ -114,10 +112,7 @@ func extractAPIKey(r *http.Request) string {
 			return strings.TrimSpace(v[len("bearer "):])
 		}
 	}
-	if v := strings.TrimSpace(r.Header.Get("x-goog-api-key")); v != "" {
-		return v
-	}
-	return strings.TrimSpace(r.URL.Query().Get("key"))
+	return ""
 }
 
 // adminAuth 用静态密码保护管理端。密码放在 Authorization: Bearer 或 X-Admin-Password。

@@ -258,7 +258,7 @@ const demoModels: Record<string, DemoModel> = {
   haiku45: { id: 'claude-haiku-4.5', alias: 'claude-haiku-4-5-20251001', rate: 0.4, system: 4075 },
   gpt: { id: 'gpt-5.6-terra', alias: 'gpt-5.6-terra', rate: 2.2, system: 0 },
 }
-type ClientKind = 'claude_code' | 'codex' | 'cherry' | 'sdk' | 'openai' | 'gemini' | 'curl'
+type ClientKind = 'claude_code' | 'codex' | 'cherry' | 'sdk' | 'openai' | 'curl'
 const clients: Record<ClientKind, { ip: string; ua: string; weight: number; models: [DemoModel, number][] }> = {
   claude_code: {
     ip: '192.0.2.15', ua: 'claude-cli/2.1.334 (external, cli)', weight: 52,
@@ -280,10 +280,6 @@ const clients: Record<ClientKind, { ip: string; ua: string; weight: number; mode
     ip: '203.0.113.40', ua: 'OpenAI/Python 2.8.1', weight: 8,
     models: [[demoModels.sonnet55, 50], [demoModels.haiku55, 25], [demoModels.gpt, 25]],
   },
-  gemini: {
-    ip: '203.0.113.58', ua: 'google-genai-sdk/1.52.0 gl-python/3.12.8', weight: 4,
-    models: [[demoModels.sonnet55, 60], [demoModels.haiku55, 40]],
-  },
   curl: { ip: '192.0.2.15', ua: 'curl/8.13.0', weight: 6, models: [[demoModels.sonnet55, 70], [demoModels.haiku55, 30]] },
 }
 const isClaude = (m: DemoModel) => m.id.startsWith('claude-')
@@ -298,12 +294,12 @@ const upstreamErrors = {
 const rawOf = (e: { reason: string; message: string }) => JSON.stringify(e.reason ? { message: e.message, reason: e.reason } : { message: e.message })
 
 // demoTokens 编造一次请求的输入构成：Claude Code 的长会话大多读上一轮的缓存、只写新增的部分，新会话能读到同一个 Key
-// 下共享的工具定义和系统提示，闲置超过 5 分钟后整段重写；OpenAI 接口（OpenAI SDK 的 Chat、Codex 的 Responses）和 Gemini 接口
+// 下共享的工具定义和系统提示，闲置超过 5 分钟后整段重写；OpenAI 接口（OpenAI SDK 的 Chat、Codex 的 Responses）
 // 自动缓存（多轮对话读上一轮的前缀，Codex 的会话长）；其它客户端不写缓存断点，按官方不缓存。
 function demoTokens(client: ClientKind, m: DemoModel): { prompt: number; cached: number; write: number; output: number } {
   const small = m === demoModels.haiku55 || m === demoModels.haiku45
   const output = small ? between(10, 300) : between(80, 2400)
-  if ((client === 'openai' || client === 'codex' || client === 'gemini') && isClaude(m) && !small) {
+  if ((client === 'openai' || client === 'codex') && isClaude(m) && !small) {
     const codex = client === 'codex'
     const prompt = codex ? between(12_000, 120_000) : between(1500, 24_000)
     if (rand() < (codex ? 0.1 : 0.4)) return { prompt, cached: 0, write: prompt - 1, output }
@@ -438,7 +434,7 @@ function fakeRecord(at: number): UsageRecord {
   const reasoning = client === 'claude_code' ? (m === demoModels.haiku55 ? '' : m === demoModels.opus55 ? 'high' : 'medium')
     : client === 'codex' ? weighted([['medium', 3], ['high', 2]])
     : client === 'sdk' && m !== demoModels.haiku55 ? weighted([['', 2], ['adaptive', 2], ['budget:4096', 1]])
-    : (client === 'openai' || client === 'gemini') && m !== demoModels.haiku55 ? weighted([['', 3], ['medium', 1], ['high', 1]]) : ''
+    : client === 'openai' && m !== demoModels.haiku55 ? weighted([['', 3], ['medium', 1], ['high', 1]]) : ''
   const limit = (a: DemoAccount | undefined) => (a ? a.max_concurrency || defaultLimit(a) : 0)
   const okAccount = ok && last ? accounts.find((a) => a.id === last.account_id) : undefined
   // 结束原因：Claude Code、Codex 多数是调用工具；少数到了输出上限被截断，偶尔被内容过滤拒答（Kiro 的原始值是 CONTENT_FILTERED）
@@ -447,7 +443,7 @@ function fakeRecord(at: number): UsageRecord {
   ])
   return {
     id: nextUsageId++, request_id: hex(16), api_key_id: keyId, account_id: okAccount?.id ?? 0,
-    protocol: client === 'openai' ? 'openai' : client === 'codex' ? 'openai_responses' : client === 'gemini' ? 'gemini' : 'anthropic', request_model: client === 'cherry' ? m.id : m.alias,
+    protocol: client === 'openai' ? 'openai' : client === 'codex' ? 'openai_responses' : 'anthropic', request_model: client === 'cherry' ? m.id : m.alias,
     resolved_model: m.id, upstream_model: '', reasoning,
     prompt_tokens: ok ? tokens.prompt : 0, output_tokens: ok ? tokens.output : 0,
     cached_tokens: ok && !search ? tokens.cached : null, cache_write_tokens: ok && !search ? tokens.write : null, thoughts_tokens: null,

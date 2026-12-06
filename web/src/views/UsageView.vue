@@ -94,7 +94,7 @@ interface DimFilter {
 // 状态：错误按来源分两档，上游错误（上游返回的）和本地错误（网关拦截或中止、连不上上游、客户端断开）。
 const status = ref<'all' | 'success' | 'upstream' | 'local'>('all')
 const stream = ref<'all' | 'stream' | 'sync'>('all')
-const protocol = ref<'all' | 'anthropic' | 'openai' | 'openai_responses' | 'gemini'>('all')
+const protocol = ref<'all' | 'anthropic' | 'openai' | 'openai_responses'>('all')
 const dimFilters = ref<Partial<Record<Dimension, DimFilter>>>({})
 const activeDims = computed(() => (['model', 'account', 'apiKey'] as const).filter((d) => dimFilters.value[d]))
 const requestId = ref('')
@@ -286,13 +286,12 @@ const statusOptions = [
 ] as const
 const streamOptions = [{ value: 'all', label: '全部' }, { value: 'stream', label: '流式' }, { value: 'sync', label: '非流式' }] as const
 // 接口：Anthropic 排第一。
-const protocolLabels: Record<string, string> = { anthropic: 'Anthropic', openai: 'OpenAI', openai_responses: 'OpenAI Responses', gemini: 'Gemini' }
+const protocolLabels: Record<string, string> = { anthropic: 'Anthropic', openai: 'OpenAI', openai_responses: 'OpenAI Responses' }
 const protocolOptions = [
   { value: 'all', label: '全部' },
   { value: 'anthropic', label: 'Anthropic' },
   { value: 'openai', label: 'OpenAI' },
   { value: 'openai_responses', label: 'OpenAI Responses' },
-  { value: 'gemini', label: 'Gemini' },
 ] as const
 const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
 </script>
