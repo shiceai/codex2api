@@ -6,7 +6,7 @@ import { fmtNum, fmtShortTime, fmtTokens, todayStart } from '@/lib/utils'
 import { useLive } from '@/lib/live'
 import { useAutoRefresh } from '@/lib/refresh'
 import { fmtCost } from '@/lib/cost'
-import { creditTip, downstreamCost, fmtMultiplier, useCreditPrice, useDownstreamRate } from '@/lib/metering'
+import { downstreamCost, fmtMultiplier, useDownstreamRate } from '@/lib/metering'
 import { fmtCreditUsage } from '@/lib/quota'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -74,7 +74,6 @@ const empty: UsageSummary = {
   credits: 0,
 }
 const downstreamRate = useDownstreamRate()
-const creditPrice = useCreditPrice()
 const cards = computed(() => {
   const d = data.value
   const today = d?.today ?? empty
@@ -134,7 +133,7 @@ const cards = computed(() => {
         {
           label: 'Credit',
           value: fmtCreditUsage(today.credits),
-          title: ['今日上游计量的 credit 消耗', creditTip(today.credits, creditPrice.value)].filter(Boolean).join('；'),
+          title: '今日上游计量的 credit 消耗',
         },
         rate > 0
           ? { label: '下游计费', value: fmtCost(downstreamCost(today.cost_nanos, rate)), title: `今日费用 × ${fmtMultiplier(rate)}（设置 → 价格）` }

@@ -78,23 +78,17 @@ type UnpricedUsage struct {
 	CreatedAt int64
 	Prompt    int64
 	Cached    int64
-	// CacheWrite 是写入缓存的输入，CacheWrite1h 是其中 1 小时档的部分（在用量详情里）。
-	CacheWrite   int64
-	CacheWrite1h int64
-	Output       int64
-	Thoughts     int64
-	// WebSearches 是联网搜索次数（在用量详情里），补算时另加搜索费。
-	WebSearches int64
+	// CacheWrite 是写入缓存的输入。
+	CacheWrite int64
+	Output     int64
+	Thoughts   int64
 }
 
 // ListUnpricedUsage 返回 id 大于 afterID、还没算费用、有 token 的用量记录，按 id 升序，最多 limit 条。
 func (s *Store) ListUnpricedUsage(ctx context.Context, afterID int64, limit int) ([]UnpricedUsage, error) {
 	rows, err := s.reader.QueryContext(ctx, `
 		SELECT id, COALESCE(NULLIF(resolved_model,''), request_model), created_at, prompt_tokens, COALESCE(cached_tokens,0),
-		       COALESCE(cache_write_tokens,0),
-		       COALESCE(CASE WHEN json_valid(detail_json) THEN json_extract(detail_json,'$.cache.write_1h') END, 0),
-		       output_tokens, COALESCE(thoughts_tokens,0),
-		       COALESCE(CASE WHEN json_valid(detail_json) THEN json_extract(detail_json,'$.web_search.requests') END, 0)
+		       COALESCE(cache_write_tokens,0), output_tokens, COALESCE(thoughts_tokens,0)
 		FROM usage_records WHERE cost_nanos IS NULL AND total_tokens > 0 AND id > ?
 		ORDER BY id LIMIT ?`, afterID, limit)
 	if err != nil {
@@ -104,7 +98,7 @@ func (s *Store) ListUnpricedUsage(ctx context.Context, afterID int64, limit int)
 	var out []UnpricedUsage
 	for rows.Next() {
 		var u UnpricedUsage
-		if err := rows.Scan(&u.ID, &u.Model, &u.CreatedAt, &u.Prompt, &u.Cached, &u.CacheWrite, &u.CacheWrite1h, &u.Output, &u.Thoughts, &u.WebSearches); err != nil {
+		if err := rows.Scan(&u.ID, &u.Model, &u.CreatedAt, &u.Prompt, &u.Cached, &u.CacheWrite, &u.Output, &u.Thoughts); err != nil {
 			return nil, err
 		}
 		out = append(out, u)

@@ -54,10 +54,9 @@ Anthropic Messages 接口，自带管理端。上游是官方 Codex CLI 使用�
 | `internal/cryptox` | 凭据加解密（AES-256-GCM） |
 | `internal/logx` | slog 初始化，按 ctx 自动附加请求 ID |
 | `internal/store` | SQLite 打开、迁移执行、DAO；数据库访问只在这里 |
-| `internal/kiro` | Kiro 上游：API Key 凭据和机器标识、数据面（CLI 端点）和控制面（getUsageLimits、ListAvailableModels，按区域选端点）的请求头、按账号绑定的代理出网、官方版本号；Messages 请求结构和转换（系统提示、消息合并、工具、图片、思考强度、会话 ID）、远程图片下载内联（只连公网地址）、事件流解码并转回 Messages（流式 SSE、非流式 JSON）、用量（按上下文占用折算、扣除系统提示、按占比拆缓存读写）、上游错误分类、本地 token 估算 |
-| `internal/relay` | 与入站协议无关的执行层：选号、会话粘性、远程图片内联、上游错误处理决定（冷却、换号、停用）、调度设置、类型化错误、用量记录、后台额度和模型目录刷新、账号检测、Kiro 系统提示的测量、接入提示缓存模拟和按 credit 对齐、告警事件（账号被停用、Key 失效、没号可用）、封禁后全池暂停 |
-| `internal/promptcache` | 提示缓存模拟：按官方规则（断点、回看、最小长度、TTL、失效分层）算缓存读写，缓存表按 API Key 分开，关停时存盘、启动时读回 |
-| `internal/pricing` | 模型价格：同步并解析 Anthropic 官方价格页（含缓存写入价）、手动价、内存价格表、算用量费用、补算、按目标费用调整缓存读写的分配（按 credit 对齐用） |
+| `internal/kiro` | Kiro 上游：API Key 凭据和机器标识、数据面（CLI 端点）和控制面（getUsageLimits、ListAvailableModels，按区域选端点）的请求头、按账号绑定的代理出网；Messages 请求结构和转换（系统提示、消息合并、工具、图片、思考强度、会话 ID）、事件流解码并转回 Messages（流式 SSE、非流式 JSON）、用量（按上下文占用折算）、上游错误分类、本地 token 估算 |
+| `internal/relay` | 与入站协议无关的执行层：选号、会话粘性、上游错误处理决定（冷却、换号、停用）、调度设置、类型化错误、用量记录、后台额度和模型目录刷新、账号检测、告警事件（账号被停用、Key 失效、没号可用）、封禁后全池暂停 |
+| `internal/pricing` | 模型价格：同步并解析 Anthropic 官方价格页（含缓存写入价）、手动价、内存价格表、算用量费用、补算 |
 | `internal/notify` | 告警通知：通知设置（事件开关、实例名称、时区）、消息渲染（邮箱打码）、各渠道发送（通用 Webhook、钉钉加签、飞书签名、企业微信、Telegram）、后台队列（限频、重试、记录结果） |
 | `internal/ops` | 运维页的数据来源：后台任务登记（各后台循环上报每次运行的结果）、进程和主机指标采样（Linux 读 `/proc` 和 cgroup，最近一小时留在内存里）、数据目录所在磁盘的容量 |
 | `internal/pool` | 内存号池：启用账号快照、选号（含会话粘性的优先账号、按剩余 credit 避让、只用绑定代理的账号）、账号×模型冷却（落库，额度恢复后提前解除）、代理故障时暂停账号、按套餐档次的每账号并发名额、新号预热 |
@@ -65,7 +64,7 @@ Anthropic Messages 接口，自带管理端。上游是官方 Codex CLI 使用�
 | `internal/anthropic` | Anthropic 格式的错误响应和模型记录（Messages 的请求结构和转换在 `internal/kiro`） |
 | `internal/openai` | OpenAI Chat Completions、Responses 和 Messages 之间的转换：请求（消息、图片、工具、思考强度、自动缓存断点）转成 Messages，Messages 响应（非流式 JSON、流式 SSE）转回 chat.completion 和 chunk、Responses 的响应对象和事件；Responses 的命名空间工具和自定义工具展开与还原、思考签名放在 encrypted_content 里往返；OpenAI 格式的错误响应和模型记录 |
 | `internal/upgrade` | 在线升级：查 GitHub Releases 的新版本，下载、校验、备份数据库后把新程序放进数据目录；启动时在自带的程序和数据目录里的新程序中选较新的运行，连续起不来时停用；原地重启（exec） |
-| `internal/mockupstream` | 开发与测试用的模拟 Kiro 上游：事件流、额度、模型目录、版本元数据，可按账号编排各种错误 |
+| `internal/mockupstream` | 开发与测试用的模拟 Kiro 上游：事件流、额度、模型目录，可按账号编排各种错误 |
 | `ddl` | SQLite 迁移脚本，规则见 `ddl/README.md` |
 | `web` | 管理端前端，构建输出到 `internal/server/webdist`；`web/src/demo` 是演示站的模拟后端 |
 | `docs` | 部署说明（`deploy.md`：安装、反代、备份升级、卸载、环境变量）、接口说明（`api.md`：接口、请求转换和限制、用量和费用、失败处理、会话粘性） |
@@ -94,8 +93,7 @@ Anthropic Messages 接口，自带管理端。上游是官方 Codex CLI 使用�
 - 有 C 编译器时 `check.sh` 用 `-race` 跑测试（数据竞争检测需要 cgo，脚本里显式 `CGO_ENABLED=1`；正式构建仍无 CGO），没有时跑普通测试并提示跳过。Windows 可装 MinGW-w64 的 gcc；PATH 里有 gcc 后 Go 默认会开 cgo，建议 `go env -w CGO_ENABLED=0` 固定成关闭，只让 `-race` 打开。
 - 前端改动：另外 `cd web && pnpm build`，确认能构建；界面改动截桌面和手机的图看效果。
 - 涉及上游请求形态、号池或错误处理：用真实账号冒烟，至少覆盖非流式和流式各一次。
-- 涉及用量（上下文占用折算、系统提示扣除、缓存模拟、按 credit 对齐）：用真实账号核对，看上游给的上下文占用百分比和 credit
-  （调试日志里有"上游计量"），长会话的效果用 Claude Code 跑一段真实会话看。
+- 涉及用量：用真实账号核对上游给的用量（调试日志里有"上游计量"）。
 
 ## 前端约定
 

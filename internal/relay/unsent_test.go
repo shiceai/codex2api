@@ -22,7 +22,7 @@ func (e *env) useRuntime(base string) {
 	if err := e.relay.Close(context.Background()); err != nil {
 		e.t.Fatal(err)
 	}
-	client := kiro.NewClient(kiro.Options{RuntimeBase: base, ManagementBase: e.base, VersionURL: e.base + "/metadata"})
+	client := kiro.NewClient(kiro.Options{RuntimeBase: base, ManagementBase: e.base})
 	e.relay = New(client, e.store, e.enc)
 	e.relay.SetPolicy(p)
 	if err := e.relay.Reload(context.Background()); err != nil {

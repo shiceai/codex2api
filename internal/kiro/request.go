@@ -25,8 +25,6 @@ type Request struct {
 	ConversationID string
 	// Dropped 是去掉的上游不支持的内容（服务端工具等），记日志用。
 	Dropped []string
-	// WebSearch 非空时这是单独的联网搜索请求（见 detectWebSearch），用 Client.WebSearch 发，不调用模型。
-	WebSearch *WebSearch
 	// toolNames 是缩短过的工具名 → 客户端原名，响应里还原。
 	toolNames map[string]string
 	// clientModel 是客户端请求里写的模型名，响应里原样回给客户端。

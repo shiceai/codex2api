@@ -33,7 +33,7 @@ codex2api/
   codex2api        程序
   codex2api.old    升级前的旧程序
   .env           配置（权限 600）
-  data/          数据：库、加密密钥、提示缓存模拟的缓存表，以及在线升级下载的新程序和备份
+  data/          数据：库、加密密钥，以及在线升级下载的新程序和备份
 ```
 
 - Linux 有 systemd 时装成服务 `codex2api`，以安装目录所有者的身份运行：用 sudo 的普通用户装就是这个用户，直接用 root
@@ -273,8 +273,7 @@ Docker 是 `docker compose up -d`，`run.sh` 重新运行。
 | `CODEX2API_UPDATE` | 在线升级：每天和打开管理端时查新版本，管理端可以一键升级（见"在线升级"）；`off` 关闭 | 开启 |
 | `CODEX2API_PRICE_SYNC` | 每天从官方价格页同步模型价格，用来估算用量的费用；`off` 关闭（只用已同步的价格和手动设的价格） | 开启 |
 | `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` | 全局出口代理：没绑代理的账号、价格同步和告警通知走它；账号单独绑的代理在管理端"代理"页配置 | 不设 |
-| `CODEX2API_VERSION_CHECK` | 后台定时取 Kiro 官方最新的版本号，用作请求里声明的客户端版本；`off` 只用内置的版本号、不外联 | 开启 |
-| `CODEX2API_RUNTIME_BASE`、`CODEX2API_MANAGEMENT_BASE`、`CODEX2API_VERSION_URL` | 覆盖 Kiro 的数据面、控制面地址和官方版本信息的地址，只用于测试或本机开发 | 内置（按账号区域） |
+| `CODEX2API_RUNTIME_BASE`、`CODEX2API_MANAGEMENT_BASE` | 覆盖 Kiro 的数据面、控制面地址，只用于测试或本机开发 | 内置（按账号区域） |
 | `TZ` | 日志时区 | 系统时区（Docker 镜像里是 UTC） |
 | `CODEX2API_ALLOW_NO_ADMIN_AUTH` | 跳过管理端鉴权，只用于本机开发 | `false` |
 | `CODEX2API_UPDATE_API` | 查新版本用的 GitHub API 地址，只用于测试，只能是本机地址 | `https://api.github.com` |

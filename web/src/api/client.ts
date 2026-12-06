@@ -135,20 +135,6 @@ export interface ModelListResponse {
   models: PublicModel[]
   aliases: { id: string; target: string }[]
 }
-// ThinkingSettings 是思考过程的设置：always_show 为真时总把思考摘要回给客户端（默认照官方，新模型只给签名）。
-export interface ThinkingSettings {
-  always_show: boolean
-}
-export interface ThinkingView {
-  settings: ThinkingSettings
-}
-// RequestHandling 是请求处理设置：remote_images_enabled 为真时网关把请求里的图片地址下载后内联（默认关）。
-export interface RequestHandling {
-  remote_images_enabled: boolean
-}
-export interface RequestHandlingResponse {
-  settings: RequestHandling
-}
 // AliasTestResult 是试解析的结果：target 是交给号池的名字，rule 是命中的规则（没走规则时为 null），
 // resolved 是按家族和档位最终用的模型（号池里没有时不出现）。
 export interface AliasTestResult {
@@ -193,14 +179,6 @@ export interface SystemView {
   // new_migrations 是在线升级后新版本执行过的迁移数；unknown_migrations 是当前程序不认识的迁移（库被更新的版本改过）。
   new_migrations?: number
   unknown_migrations?: string[]
-  // kiro 是请求里声明的 Kiro 客户端版本（后台定时取官方最新版本号）。
-  kiro: KiroVersionView
-}
-
-// KiroVersionView 是声明的 Kiro 版本：version 始终有值；checked_at 是最近一次取到官方版本号的时间，没取到过时缺省。
-export interface KiroVersionView {
-  version: string
-  checked_at?: number
 }
 
 // fetchSession 读版本信息；传 password 时用它校验口令（登录页），口令不对抛 401，不触发跳转。
@@ -479,28 +457,10 @@ export interface UsageDetail {
   // saved 已保存（可在详情里下载，可能已被清理），skipped 因限速没存。
   request?: UsageRequestSummary
   request_body?: 'saved' | 'skipped'
-  // web_search 是联网搜索：query 是搜索词（客户端最后一条用户消息，过长截断），requests 是成功的搜索次数（按官方价另算
-  // 搜索费），results 是回给客户端的结果条数；失败的请求没有后两项。
-  web_search?: { query: string; requests?: number; results?: number }
   // stop_reason 是回给客户端的结束原因（end_turn、tool_use、max_tokens、refusal、model_context_window_exceeded），只在
   // 上游完整返回时有；upstream_stop_reason 是 Kiro 给的原始值，没给时没有。
   stop_reason?: string
   upstream_stop_reason?: string
-  // system_tokens 是从输入里扣掉的 Kiro 系统提示（设置 → 价格的"扣除 Kiro 系统提示"）。
-  system_tokens?: number
-  // cache 是模拟的提示缓存（设置 → 价格的"模拟提示缓存"）：write_1h 是缓存写入里 1 小时档的部分；aligned 表示按 credit
-  // 对齐过，sim_read、sim_write 是对齐前的模拟值，capped 表示调到了极限仍没对齐，align_rate、credit_price 是对齐时用的
-  // 对齐倍率和 credit 单价。
-  cache?: {
-    simulated: boolean
-    write_1h?: number
-    aligned?: boolean
-    sim_read?: number
-    sim_write?: number
-    capped?: boolean
-    align_rate?: number
-    credit_price?: number
-  }
 }
 // UsageRequestSummary 是客户端请求的结构摘要：bytes 发给上游的请求体字节数，turns 消息条数、roles 按角色，
 // text_chars、system_chars 文字字符数，media 按媒体类型的 base64 内容（count、bytes）和按 URL、文件引用的内容（files），
@@ -544,10 +504,6 @@ export interface UsageCost {
   tier?: boolean
   promo?: boolean
   backfilled?: boolean
-  // web_searches 是联网搜索次数，web_search 是搜索单价（百万分之一美元每千次）：搜索费是附加费用，已含在 nanos 里，
-  // 不参与按 credit 对齐。
-  web_searches?: number
-  web_search?: number
 }
 // UsageLog 是带账号邮箱和 API Key 名称的用量记录；账号或 Key 已删除时为空串。
 // UsageModel 是用量里出现过的一个请求模型（客户端填的名字）和它的请求数，用量页搜索的候选。
@@ -721,28 +677,12 @@ export interface Warmup {
 export interface WarmupResponse {
   settings: Warmup
 }
-// Metering 是用量口径：deduct_system_prompt 扣除 Kiro 系统提示，downstream_rate 是下游计费倍率（0 表示不设）。
+// Metering 是用量口径：downstream_rate 是下游计费倍率（0 表示不设）。
 export interface Metering {
-  deduct_system_prompt: boolean
-  // simulate_cache 是按官方规则模拟提示缓存，报缓存读写。
-  simulate_cache: boolean
   downstream_rate: number
-  // credit_price 是每个 credit 折合多少美元（0 表示不折合）。
-  credit_price: number
-  // align_to_credit 是按 credit 调整缓存读写的分配，让下游计费等于 credit 折算（要先设下游倍率和 credit 单价）。
-  align_to_credit: boolean
-  // align_rate 是对齐倍率：下游实际按官方价的多少倍收费（0 表示没设），和给管理员看的 downstream_rate 分开。
-  align_rate: number
-}
-// SystemOverhead 是一个模型测出的 Kiro 系统提示（token），measured_at 是测量时间。
-export interface SystemOverhead {
-  model: string
-  tokens: number
-  measured_at: number
 }
 export interface MeteringView {
   settings: Metering
-  overheads: SystemOverhead[]
 }
 // --- 价格 ---
 

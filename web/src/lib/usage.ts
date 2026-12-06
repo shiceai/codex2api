@@ -90,12 +90,9 @@ export function rateOf(r: UsageRecord): Rate {
   return { text, tone: 'text-red-600 dark:text-red-400', note: `慢（< ${rateSlow} tok/s）` }
 }
 
-// 管理端的账号检测记进用量时密钥 ID 为 0（真实的 Key 从 1 开始），显示为"账号检测"；测量 Kiro 系统提示的请求
-// （设置 → 价格的"扣除 Kiro 系统提示"）为 -1，显示为"系统提示测量"。
+// 管理端的账号检测记进用量时密钥 ID 为 0（真实的 Key 从 1 开始），显示为"账号检测"。
 export const PROBE_KEY_ID = 0
 export const PROBE_KEY_LABEL = '账号检测'
-export const MEASURE_KEY_ID = -1
-export const MEASURE_KEY_LABEL = '系统提示测量'
 
 // 会话粘性换号的原因（原账号这次为什么不能接）。临时借号时原账号很快能恢复，改绑时恢复不了。
 const affinityReasons: Record<string, string> = {

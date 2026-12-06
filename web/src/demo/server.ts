@@ -337,11 +337,6 @@ function demoCost(entry: PriceEntry, t: { prompt: number; cached: number; write:
   return { nanos, model: entry.model, source: entry.source, input: r.input, cache_read: read, cache_write: write, cache_write_1h: write1h, output: r.output, ...(tier ? { tier: true } : {}) }
 }
 
-// withSearchFee 给联网搜索的费用加上搜索费：官方价每千次 $10（百万分之一美元每千次存），一次正好 1000 万纳美元。
-function withSearchFee<T extends { nanos: number }>(cost: T, search: boolean) {
-  return search ? { ...cost, nanos: cost.nanos + 10_000_000, web_searches: 1, web_search: 10_000_000 } : cost
-}
-const searchQueries = ['vue 3.6 release notes', 'go 1.27 generic methods', 'postgres 18 json_table example', 'kubernetes 1.36 deprecated apis']
 
 let usage: UsageRecord[] = []
 let nextUsageId = 1
@@ -420,12 +415,9 @@ function fakeRecord(at: number): UsageRecord {
     request = demoRequestSummary(client, m)
   }
   const ok = status === 200
-  // Claude Code 的 WebSearch 工具单独发的搜索请求：不经过模型、不扣 credit，token 是本地估算，费用另加每次 $0.01 的搜索费
-  const search = ok && client === 'claude_code' && rand() < 0.08
-  if (search) Object.assign(tokens, { prompt: between(300, 900), cached: 0, write: 0, output: between(600, 1600) })
   const last = attempts.at(-1)
   const price = ok ? priceOf(m.id) : null
-  const cost = price ? withSearchFee(demoCost(price, tokens), search) : undefined
+  const cost = price ? demoCost(price, tokens) : undefined
   // 会话粘性的依据：Claude Code 带会话头（部分是子代理），Codex 在 prompt_cache_key 里带会话 ID，SDK 部分带 X-Session-Id
   // 或 prompt_cache_key，其余按首条消息
   const affinitySource = client === 'claude_code' ? (rand() < 0.2 ? 'claude_code_agent' as const : 'claude_code' as const)
@@ -438,7 +430,7 @@ function fakeRecord(at: number): UsageRecord {
   const limit = (a: DemoAccount | undefined) => (a ? a.max_concurrency || defaultLimit(a) : 0)
   const okAccount = ok && last ? accounts.find((a) => a.id === last.account_id) : undefined
   // 结束原因：Claude Code、Codex 多数是调用工具；少数到了输出上限被截断，偶尔被内容过滤拒答（Kiro 的原始值是 CONTENT_FILTERED）
-  const stopReason = !ok ? undefined : search ? 'end_turn' : weighted<string>([
+  const stopReason = !ok ? undefined : weighted<string>([
     [client === 'claude_code' || client === 'codex' ? 'tool_use' : 'end_turn', 60], ['end_turn', 34], ['max_tokens', 4], ['refusal', 1], ['model_context_window_exceeded', 1],
   ])
   return {
@@ -446,7 +438,7 @@ function fakeRecord(at: number): UsageRecord {
     protocol: client === 'openai' ? 'openai' : client === 'codex' ? 'openai_responses' : 'anthropic', request_model: client === 'cherry' ? m.id : m.alias,
     resolved_model: m.id, upstream_model: '', reasoning,
     prompt_tokens: ok ? tokens.prompt : 0, output_tokens: ok ? tokens.output : 0,
-    cached_tokens: ok && !search ? tokens.cached : null, cache_write_tokens: ok && !search ? tokens.write : null, thoughts_tokens: null,
+    cached_tokens: ok ? tokens.cached : null, cache_write_tokens: ok ? tokens.write : null, thoughts_tokens: null,
     total_tokens: ok ? tokens.prompt + tokens.output : 0,
     status_code: status, stream, first_token_ms: stream && ok ? firstText : null, latency_ms: ok ? total : between(40, 3000),
     created_at: at, client_ip: ip, user_agent: ua,
@@ -462,12 +454,9 @@ function fakeRecord(at: number): UsageRecord {
       cost,
       stop_reason: stopReason,
       upstream_stop_reason: stopReason === 'refusal' ? 'CONTENT_FILTERED' : undefined,
-      ...(search
-        ? { web_search: { query: searchQueries[between(0, searchQueries.length - 1)]!, requests: 1, results: 10 } }
-        : ok && isClaude(m) ? { system_tokens: m.system, cache: { simulated: true } } : {}),
     },
     cost_nanos: cost?.nanos ?? null,
-    credits: ok && !search ? demoCredits(m, tokens) : null,
+    credits: ok ? demoCredits(m, tokens) : null,
   }
 }
 // demoRequestSummary 是演示用的失败请求结构摘要（不含文字）。
@@ -597,7 +586,7 @@ function logView(r: UsageRecord): UsageLog {
 }
 
 // 新号预热与请求节奏的设置（接口在下面"设置"一节）。放在这里是因为加载时 tickLive 就要用。
-let metering: Metering = { deduct_system_prompt: true, simulate_cache: true, downstream_rate: 0, credit_price: 0.02, align_to_credit: false, align_rate: 0 }
+let metering: Metering = { downstream_rate: 0 }
 let warmup: Warmup = { enabled: false, initial_concurrency: 1, successes: 20, age_minutes: 120, initial_interval_ms: 1500, min_interval_ms: 0 }
 
 // demoWarmup 按演示站的预热设置和账号导入时间模拟预热情况（成功数按导入后每 5 分钟一次估），
@@ -864,7 +853,6 @@ const systemView = (): SystemView => ({
   update_available: false,
   checked_at: start,
   progress: {},
-  kiro: { version: '1.6.32', checked_at: start - HOUR },
 })
 on('GET', '/system', systemView)
 // 查新版本：演示站固定是最新版本。
@@ -929,20 +917,6 @@ on('PUT', '/settings/model-list', (_m, _q, b) => {
   if (bad >= 0) fail(400, `第 ${bad + 1} 行不能有空格：每行写一个模型名或通配规则`)
   modelListSettings = { hidden, list_aliases: b.list_aliases === true }
   return modelListView()
-})
-// 思考过程：默认照官方（演示站只存在内存里）。
-let thinkingSettings = { always_show: false }
-on('GET', '/settings/thinking', () => ({ settings: thinkingSettings }))
-on('PUT', '/settings/thinking', (_m, _q, b) => {
-  thinkingSettings = { always_show: b.always_show === true }
-  return { settings: thinkingSettings }
-})
-// 请求处理：远程图片内联默认关。
-let requestHandling = { remote_images_enabled: false }
-on('GET', '/settings/request-handling', () => ({ settings: requestHandling }))
-on('PUT', '/settings/request-handling', (_m, _q, b) => {
-  requestHandling = { remote_images_enabled: b.remote_images_enabled === true }
-  return { settings: requestHandling }
 })
 on('GET', '/settings/model-aliases', aliasView)
 on('PUT', '/settings/model-aliases', (_m, _q, b) => {
@@ -1362,13 +1336,11 @@ on('PUT', '/settings/warmup', (_m, _q, b): WarmupResponse => {
   return { settings: warmup }
 })
 
-// 用量口径：演示站不发测量请求，测出的系统提示用固定值。
-const demoOverheads = () =>
-  Object.values(demoModels).filter(isClaude).map((m, i) => ({ model: m.id, tokens: m.system, measured_at: start - (i + 2) * HOUR }))
-on('GET', '/settings/metering', (): MeteringView => ({ settings: metering, overheads: demoOverheads() }))
+// 用量口径：下游倍率。
+on('GET', '/settings/metering', (): MeteringView => ({ settings: metering }))
 on('PUT', '/settings/metering', (_m, _q, b): MeteringView => {
   metering = { ...metering, ...(b as Partial<Metering>) }
-  return { settings: metering, overheads: demoOverheads() }
+  return { settings: metering }
 })
 
 // 告警通知（渠道的地址和密钥不回显，同服务端）。
@@ -1534,10 +1506,6 @@ const demoTasks: OpsTask[] = [
     next_at: start + 19 * HOUR, can_run: true,
   }),
   task({ name: 'update_check', interval_ms: DAY, last_at: start - MIN, last_duration_ms: 640, last_note: `最新版本 ${demoVersion}`, last_ok_at: start - MIN, next_at: start + DAY - MIN, runs: 1, can_run: true }),
-  task({
-    name: 'kiro_version', interval_ms: 6 * HOUR, last_at: start - 90_000, last_duration_ms: 920, last_note: '当前 1.6.32', last_ok_at: start - 90_000,
-    next_at: start + 6 * HOUR - 90_000, runs: 1, can_run: true,
-  }),
 ]
 // 每分钟、每小时检查的任务，下次检查按现在往后算；关了自动清理时用量清理停用。
 function tasksView() {

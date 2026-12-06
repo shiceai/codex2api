@@ -1,9 +1,8 @@
 // Package mockupstream 提供一个模拟的 Kiro 上游，用于本机开发和测试：生成接口（event-stream）、额度
-// （getUsageLimits）、模型目录（ListAvailableModels）和官方版本元数据。它不代表真实上游的全部行为，只保证核心链路
-// 能端到端跑通；测试可以按账号（API Key）编排一串响应（见 Upstream.Script），模拟各种上游错误。联网搜索（/mcp）回两条
-// 固定的结果，搜索词含 "noresults" 时回"没有结果"的 JSON-RPC 错误。
+// （getUsageLimits）和模型目录（ListAvailableModels）。它不代表真实上游的全部行为，只保证核心链路
+// 能端到端跑通；测试可以按账号（API Key）编排一串响应（见 Upstream.Script），模拟各种上游错误。
 //
-// 客户端的数据面和控制面基址都指向它（kiro.Options 的 RuntimeBase、ManagementBase），版本元数据地址指向 /metadata。
+// 客户端的数据面和控制面基址都指向它（kiro.Options 的 RuntimeBase、ManagementBase）。
 package mockupstream
 
 import (
@@ -52,9 +51,6 @@ type Upstream struct {
 	bodies   map[string]map[string]any
 	headers  map[string]http.Header
 	failCtl  map[string]int
-	searches map[string][]string
-	// Version 是 /metadata 返回的当前版本号。
-	Version string
 	// ControlDelay 是控制面请求（额度、模型目录）回复前先等的时间，测并发刷新用。
 	ControlDelay time.Duration
 }
@@ -69,8 +65,7 @@ type Usage struct {
 func New() *Upstream {
 	return &Upstream{script: map[string][]int{}, catalogs: map[string][]string{}, usage: map[string]Usage{},
 		gen: map[string]int{}, control: map[string]int{}, bodies: map[string]map[string]any{}, headers: map[string]http.Header{},
-		failCtl: map[string]int{}, searches: map[string][]string{},
-		Version: "9.9.9"}
+		failCtl: map[string]int{}}
 }
 
 // Handler 返回一个默认行为的模拟上游（所有 Key 都有效、默认目录和额度）。
@@ -118,13 +113,6 @@ func (u *Upstream) LastBody(key string) map[string]any {
 	return u.bodies[key]
 }
 
-// Searches 返回账号收到的联网搜索的搜索词，按先后顺序。
-func (u *Upstream) Searches(key string) []string {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	return append([]string(nil), u.searches[key]...)
-}
-
 // LastHeader 返回账号最近一次生成请求的请求头。
 func (u *Upstream) LastHeader(key string) http.Header {
 	u.mu.Lock()
@@ -134,12 +122,8 @@ func (u *Upstream) LastHeader(key string) http.Header {
 
 func (u *Upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
-	case r.URL.Path == "/metadata":
-		writeJSON(w, http.StatusOK, map[string]any{"currentRelease": u.Version})
 	case r.Method == http.MethodPost && r.URL.Path == "/":
 		u.generate(w, r)
-	case r.Method == http.MethodPost && r.URL.Path == "/mcp":
-		u.search(w, r)
 	case r.URL.Path == "/getUsageLimits":
 		u.usageLimits(w, r)
 	case r.URL.Path == "/ListAvailableModels":
@@ -277,57 +261,6 @@ func (u *Upstream) generate(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeError(w, status)
 	}
-}
-
-// search 回联网搜索：和生成请求共用 Script 里编排的响应（只认 HTTP 状态码和 DropConn）。
-func (u *Upstream) search(w http.ResponseWriter, r *http.Request) {
-	k := key(r)
-	var body struct {
-		ID     string `json:"id"`
-		Params struct {
-			Arguments struct {
-				Query string `json:"query"`
-			} `json:"arguments"`
-		} `json:"params"`
-	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
-	query := body.Params.Arguments.Query
-	u.mu.Lock()
-	u.searches[k] = append(u.searches[k], query)
-	status := http.StatusOK
-	if s := u.script[k]; len(s) > 0 {
-		status, u.script[k] = s[0], s[1:]
-	}
-	u.mu.Unlock()
-	if k == "" {
-		status = InvalidKey
-	}
-	switch {
-	case status == DropConn:
-		if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
-			conn.Close()
-		}
-		return
-	case status != http.StatusOK:
-		writeError(w, status)
-		return
-	case strings.Contains(query, "noresults"):
-		writeJSON(w, http.StatusOK, map[string]any{"jsonrpc": "2.0", "id": body.ID,
-			"error": map[string]any{"code": -32602, "message": "Tool returned no results"}})
-		return
-	}
-	w.Header().Set("X-Amzn-Requestid", "search-"+k)
-	results, _ := json.Marshal(map[string]any{
-		"results": []any{
-			map[string]any{"title": "Result for " + query, "url": "https://example.com/a", "snippet": "First snippet.",
-				"publishedDate": 1767225600000, "id": "1", "domain": "example.com"},
-			map[string]any{"title": "Docs", "url": "https://docs.example.org/b", "snippet": "Second snippet.",
-				"publishedDate": nil, "id": "2", "domain": "docs.example.org"},
-		},
-		"totalResults": 2, "query": query, "error": "",
-	})
-	writeJSON(w, http.StatusOK, map[string]any{"jsonrpc": "2.0", "id": body.ID,
-		"result": map[string]any{"isError": false, "content": []any{map[string]any{"type": "text", "text": string(results)}}}})
 }
 
 // reply 是模拟的回复正文：说明是哪个账号、哪个模型答的。

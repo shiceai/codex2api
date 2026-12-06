@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { CircleAlert, RefreshCw, X, Database, FileText, Globe } from '@lucide/vue'
+import { RefreshCw, X, Database, FileText } from '@lucide/vue'
 import { api, errorMessage, type UsageLog } from '@/api/client'
 import { cn, fmtDuration, fmtNum, fmtShortTime, fmtTime, fmtTokens, todayStart } from '@/lib/utils'
 import { fmtCost } from '@/lib/cost'
-import { alignGap, creditTip, useCreditPrice } from '@/lib/metering'
 import { fmtCreditUsage } from '@/lib/quota'
 import { stickyActionCell, stickyActionHead, useColumnPrefs, type ColumnDef } from '@/lib/columns'
 import { Badge } from '@/components/ui/badge'
@@ -28,7 +27,7 @@ import AffinityIcon from '@/components/usage/AffinityIcon.vue'
 import UsageDetailDialog from '@/components/usage/UsageDetailDialog.vue'
 import UsageStatus from '@/components/usage/UsageStatus.vue'
 import UsageSearch from '@/components/usage/UsageSearch.vue'
-import { MEASURE_KEY_ID, MEASURE_KEY_LABEL, PROBE_KEY_ID, PROBE_KEY_LABEL, rateOf, reasoningClass, reasoningText, uaShort } from '@/lib/usage'
+import { PROBE_KEY_ID, PROBE_KEY_LABEL, rateOf, reasoningClass, reasoningText, uaShort } from '@/lib/usage'
 
 type RangeKey = '1h' | 'today' | '24h' | '7d' | '30d'
 type Dimension = 'model' | 'account' | 'apiKey'
@@ -74,7 +73,6 @@ const centered = new Set(['status', 'protocol', 'reasoning'])
 const prefsKey = 'codex2api_usage_columns_v3'
 const columnPrefs = useColumnPrefs(prefsKey, columnDefs)
 const labelOf = Object.fromEntries(columnDefs.map((d) => [d.key, d.label]))
-const creditPrice = useCreditPrice()
 
 const route = useRoute()
 const range = ref<RangeKey>('today')
@@ -124,7 +122,6 @@ function keyLabel(r: UsageLog): string {
   if (r.api_key_name) return r.api_key_name
   if (r.api_key_prefix) return `${r.api_key_prefix}…`
   if (r.api_key_id === PROBE_KEY_ID) return PROBE_KEY_LABEL
-  if (r.api_key_id === MEASURE_KEY_ID) return MEASURE_KEY_LABEL
   return `已删除 #${r.api_key_id}`
 }
 const accountGone = (r: UsageLog) => !r.account_email
@@ -377,10 +374,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
             <span v-if="r.cached_tokens">缓存 {{ fmtTokens(r.cached_tokens) }}</span>
             <span v-if="r.cache_write_tokens">写入 {{ fmtTokens(r.cache_write_tokens) }}</span>
             <span v-if="r.thoughts_tokens">推理 {{ fmtTokens(r.thoughts_tokens) }}</span>
-            <span v-if="r.cost_nanos != null" class="inline-flex items-center gap-1">
-              <Globe v-if="r.detail?.web_search?.requests" class="size-3" aria-label="含联网搜索费" />
-              <CircleAlert v-if="alignGap(r)" class="size-3 text-amber-600 dark:text-amber-400" aria-label="没有完全对齐" />{{ fmtCost(r.cost_nanos) }}
-            </span>
+            <span v-if="r.cost_nanos != null">{{ fmtCost(r.cost_nanos) }}</span>
             <span v-if="r.credits != null">{{ fmtCreditUsage(r.credits) }} credit</span>
             <span>耗时 <template v-if="r.first_token_ms != null">{{ fmtDuration(r.first_token_ms) }} / </template>{{ fmtDuration(r.latency_ms) }}</span>
             <span :class="rateOf(r).tone">{{ rateOf(r).text }}</span>
@@ -498,8 +492,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
                   </HoverCardContent>
                 </HoverCard>
 
-                <!-- 费用：没有 Token 的失败请求不计费，直接显示 —；其余悬停看算式或没算的原因。含联网搜索费的金额前加地球图标；
-                     按 credit 对齐调到极限仍没对齐的，金额前加琥珀色图标，悬停里有差额和原因 -->
+                <!-- 费用：没有 Token 的失败请求不计费，直接显示 —；其余悬停看算式或没算的原因 -->
                 <span v-else-if="key === 'cost' && !r.total_tokens" class="text-muted-foreground">—</span>
                 <HoverCard v-else-if="key === 'cost'" :open-delay="150" :close-delay="80">
                   <HoverCardTrigger as-child>
@@ -507,8 +500,6 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
                       tabindex="0"
                       :class="cn('inline-flex cursor-default items-center gap-1 outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring/50', r.cost_nanos == null && 'text-muted-foreground')"
                     >
-                      <Globe v-if="r.detail?.web_search?.requests" class="size-3.5 text-muted-foreground" aria-label="含联网搜索费" />
-                      <CircleAlert v-if="alignGap(r)" class="size-3.5 text-amber-600 dark:text-amber-400" aria-label="没有完全对齐" />
                       <span class="border-b border-dashed border-muted-foreground/40">{{ fmtCost(r.cost_nanos) }}</span>
                     </span>
                   </HoverCardTrigger>
@@ -518,18 +509,9 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
                   </HoverCardContent>
                 </HoverCard>
 
-                <span v-else-if="key === 'credit' && !creditTip(r.credits, creditPrice)" :class="r.credits == null && 'text-muted-foreground'">
+                <span v-else-if="key === 'credit'" :class="r.credits == null && 'text-muted-foreground'">
                   {{ fmtCreditUsage(r.credits) }}
                 </span>
-                <Tooltip v-else-if="key === 'credit'">
-                  <TooltipTrigger as-child>
-                    <span
-                      tabindex="0"
-                      class="cursor-default border-b border-dashed border-muted-foreground/40 outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring/50"
-                    >{{ fmtCreditUsage(r.credits) }}</span>
-                  </TooltipTrigger>
-                  <TooltipContent>{{ creditTip(r.credits, creditPrice) }}</TooltipContent>
-                </Tooltip>
 
                 <span v-else-if="key === 'ip'" class="text-muted-foreground tabular-nums">{{ r.client_ip || '—' }}</span>
 

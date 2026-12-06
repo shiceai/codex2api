@@ -2,7 +2,7 @@
 import { ref, watch } from 'vue'
 import { Search } from '@lucide/vue'
 import { api, type Account, type ApiKey, type UsageModel } from '@/api/client'
-import { MEASURE_KEY_ID, MEASURE_KEY_LABEL, PROBE_KEY_ID, PROBE_KEY_LABEL } from '@/lib/usage'
+import { PROBE_KEY_ID, PROBE_KEY_LABEL } from '@/lib/usage'
 import { fmtNum } from '@/lib/utils'
 import { Command, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -38,7 +38,6 @@ async function load() {
       keys.value = [
         ...(k.keys ?? []).map(({ id, name, prefix }) => ({ id, name, prefix })),
         { id: PROBE_KEY_ID, name: PROBE_KEY_LABEL, prefix: '' },
-        { id: MEASURE_KEY_ID, name: MEASURE_KEY_LABEL, prefix: '' },
       ]
       loaded.value = true
     }

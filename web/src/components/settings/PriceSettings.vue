@@ -8,9 +8,8 @@ import { cacheRates, fmtRate } from '@/lib/cost'
 import { setMetering } from '@/lib/metering'
 import { officialModelId } from '@/lib/models'
 import { toastError } from '@/lib/toast'
-import { fmtAgo, fmtNum } from '@/lib/utils'
+import { fmtAgo } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
-import { Switch } from '@/components/ui/switch'
 import SettingCard from './SettingCard.vue'
 import SettingGrid from './SettingGrid.vue'
 import SettingRow from './SettingRow.vue'
@@ -22,9 +21,8 @@ import IconAction from '@/components/IconAction.vue'
 import LoadError from '@/components/LoadError.vue'
 import PriceDialog from './PriceDialog.vue'
 
-// 价格：上面是官方价格页的同步状态（可立即同步）、用量口径（扣除 Kiro 系统提示、模拟提示缓存）和成本折算（Credit 单价、
-// 下游倍率、按 credit 对齐），后两张卡片是同一个设置，共用保存栏；下面是号池里各模型家族的价格，有价格的列成表格，
-// 没有价格的排成标签，都可手动设价，手动价可恢复官方价。价格只用来估算用量的费用，不扣费。
+// 价格：上面是官方价格页的同步状态（可立即同步）和下游计费倍率（用量口径设置，用保存栏保存）；下面是号池里各模型家族的
+// 价格，有价格的列成表格，没有价格的排成标签，都可手动设价，手动价可恢复官方价。价格只用来估算用量的费用，不扣费。
 const router = useRouter()
 const view = ref<PricesView | null>(null)
 const loadError = ref('')
@@ -54,42 +52,21 @@ onMounted(load)
 
 // 用量口径：表单里倍率为 NaN 表示没设（输入框留空），存成 0。
 interface MeteringForm {
-  deduct: boolean
-  cache: boolean
   rate: number
-  creditPrice: number
-  align: boolean
-  alignRate: number
 }
-const metering = ref<MeteringView | null>(null)
 const form = ref<MeteringForm | null>(null)
 const saved = ref('')
 const saving = ref(false)
 const dirty = computed(() => !!form.value && JSON.stringify(form.value) !== saved.value)
-// 按 credit 对齐要先有 credit 单价；对齐倍率在开关下面填（目标是 credit 单价 ÷ 对齐倍率，和下游倍率无关）。
-const canAlign = computed(() => !!form.value && form.value.creditPrice > 0)
 const problem = computed(() => {
   const f = form.value
   if (!f) return ''
   if (!Number.isNaN(f.rate) && !(f.rate >= 0 && f.rate <= 100)) return '下游倍率应在 0～100，留空表示不设'
-  if (!Number.isNaN(f.creditPrice) && !(f.creditPrice >= 0 && f.creditPrice <= 100)) return 'Credit 单价应在 0～100 美元，留空表示不折合'
-  if (!Number.isNaN(f.alignRate) && !(f.alignRate >= 0 && f.alignRate <= 100)) return '对齐倍率应在 0～100'
-  if (f.align && !canAlign.value) return '按 credit 对齐要先设 Credit 单价'
-  if (f.align && !(f.alignRate > 0)) return '按 credit 对齐要填对齐倍率'
   return ''
 })
 function applyMetering(v: MeteringView) {
-  metering.value = v
   const r = v.settings.downstream_rate
-  const price = v.settings.credit_price
-  form.value = {
-    deduct: v.settings.deduct_system_prompt,
-    cache: v.settings.simulate_cache,
-    rate: r > 0 ? r : NaN,
-    creditPrice: price > 0 ? price : NaN,
-    align: v.settings.align_to_credit,
-    alignRate: v.settings.align_rate > 0 ? v.settings.align_rate : NaN,
-  }
+  form.value = { rate: r > 0 ? r : NaN }
   saved.value = JSON.stringify(form.value)
   setMetering(v.settings)
 }
@@ -100,12 +77,7 @@ async function saveMetering() {
   try {
     applyMetering(
       await api.put<MeteringView>('/api/admin/settings/metering', {
-        deduct_system_prompt: f.deduct,
-        simulate_cache: f.cache,
         downstream_rate: Number.isNaN(f.rate) ? 0 : f.rate,
-        credit_price: Number.isNaN(f.creditPrice) ? 0 : f.creditPrice,
-        align_to_credit: f.align,
-        align_rate: Number.isNaN(f.alignRate) ? 0 : f.alignRate,
       }),
     )
   } catch (e) {
@@ -225,59 +197,12 @@ const emptyText = computed(() => (allRows.value.length ? '还没有模型有价�
         <p v-if="view && !view.auto_sync" class="text-xs text-muted-foreground">自动同步已关闭（CODEX2API_PRICE_SYNC=off），需要时点"立即同步"。</p>
       </SettingCard>
 
-      <!-- 用量口径和成本折算是同一个设置（用量口径），拆成两张卡片：前者决定 token 怎么算，后者是 credit 和倍率；共用保存栏 -->
-      <SettingCard v-if="form" title="用量口径" description="记进用量、报给下游的 token 怎么算">
+      <SettingCard v-if="form" title="下游计费" description="给管理员对比成本，不扣费">
         <template #info>
-          <p>Kiro 在每个请求里自带系统提示（新模型约 1.9K token，4.5 代约 4.1K）。Claude 模型上游只报上下文占用百分比，按它折算的输入含这部分；扣除后记进用量和报给下游的输入和官方 API 一致。</p>
-          <p>每个模型第一次用到时，用号池里的账号发一条极短的请求测出系统提示的大小，之后每天重测。测量请求记进用量，密钥显示为"系统提示测量"。</p>
-          <p>Kiro 上游自己做缓存，但不报 Claude 模型的缓存读写数。模拟提示缓存按官方规则（客户端的缓存断点、5 分钟或 1 小时过期、按 API Key 共享）算出缓存读取和写入，报给下游、按缓存价算费用；客户端没写缓存断点的请求按官方规则不缓存。</p>
+          <p>下游计费 = 官方价费用 × 倍率，只在管理端显示；按当前倍率算，改倍率后历史记录也按新倍率显示。</p>
         </template>
-        <SettingRow label="扣除 Kiro 系统提示" description="输入 token 不含 Kiro 自带的系统提示" input-id="mt-deduct">
-          <Switch id="mt-deduct" v-model="form.deduct" />
-        </SettingRow>
-        <!-- 已测出的系统提示：附属于上面的开关，浅底框和设置行区分 -->
-        <div v-if="form.deduct" class="py-4 text-xs first:pt-0 last:pb-0">
-          <div class="rounded-md bg-muted/50 px-3 py-2.5">
-            <template v-if="metering?.overheads.length">
-              <div class="mb-1.5 text-muted-foreground">已测出的系统提示（token）</div>
-              <dl class="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-4 gap-y-1 tabular-nums">
-                <template v-for="o in metering.overheads" :key="o.model">
-                  <dt class="truncate">{{ o.model }}</dt>
-                  <dd class="text-right">{{ fmtNum(o.tokens) }}</dd>
-                  <dd class="text-right text-muted-foreground">{{ fmtAgo(o.measured_at) }}</dd>
-                </template>
-              </dl>
-            </template>
-            <p v-else class="text-muted-foreground">还没测过，模型第一次用到时自动测量</p>
-          </div>
-        </div>
-        <SettingRow label="模拟提示缓存" description="按官方规则报缓存读写" input-id="mt-cache">
-          <Switch id="mt-cache" v-model="form.cache" />
-        </SettingRow>
-      </SettingCard>
-
-      <SettingCard v-if="form" title="成本折算" description="credit 折合美元、下游计费和按 credit 对齐">
-        <template #info>
-          <p>Credit 单价用来把 credit 折合成美元，悬停 credit 时显示。Kiro 付费套餐里的 credit 是 $0.02（如 Pro $20 含 1000），加购的是 $0.04；加购用得多的可以设成两者之间。按当前单价算。</p>
-          <p>下游倍率只给管理员看成本：下游计费 = 官方价费用 × 倍率，只在管理端显示，不扣费；按当前倍率算，改倍率后历史记录也按新倍率显示。</p>
-          <p>按 credit 对齐用自己的对齐倍率（下游实际收费的倍率），和下游倍率分开：请求结束后按实际扣的 credit 调整缓存读取、写入和普通输入的分配（总量不变），让官方价费用 × 对齐倍率 = credit × 单价，下游按这个倍率计费时每条记录都和 credit 折算一致。每条记录存下对齐时的倍率和单价，之后改设置不影响已有记录。开着时报给下游的缓存读写不再是官方口径，缓存命中率也跟着变。输出多的请求（Kiro 按输出扣的 credit 折合官方输出价的约两成，对齐倍率低于这个比例时补不上）、输入很少或新增内容远多于已缓存部分的请求调到极限也对不齐，用量页会标出来。</p>
-        </template>
-        <SettingRow label="Credit 单价" description="悬停 credit 时折合成美元，留空不折合" input-id="mt-credit-price">
-          <UnitInput id="mt-credit-price" v-model="form.creditPrice" unit="美元" :min="0" :max="100" :step="0.001" label="Credit 单价" />
-        </SettingRow>
-        <SettingRow label="下游倍率" description="给管理员看的下游计费，留空不显示" input-id="mt-rate">
+        <SettingRow label="下游倍率" description="留空不显示下游计费" input-id="mt-rate">
           <UnitInput id="mt-rate" v-model="form.rate" unit="倍" :min="0" :max="100" :step="0.01" label="下游倍率" />
-        </SettingRow>
-        <SettingRow
-          label="缓存读写按 credit 对齐"
-          :description="canAlign ? '按对齐倍率收费时等于 credit 折算' : '要先设 Credit 单价'"
-          input-id="mt-align"
-        >
-          <Switch id="mt-align" v-model="form.align" :disabled="!canAlign && !form.align" />
-        </SettingRow>
-        <!-- 对齐倍率只在打开对齐时出现 -->
-        <SettingRow v-if="form.align" label="对齐倍率" description="下游实际按官方价收费的倍率，如 0.1" input-id="mt-align-rate">
-          <UnitInput id="mt-align-rate" v-model="form.alignRate" unit="倍" :min="0" :max="100" :step="0.01" label="对齐倍率" />
         </SettingRow>
       </SettingCard>
     </SettingGrid>

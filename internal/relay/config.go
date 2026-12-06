@@ -11,8 +11,6 @@ import (
 // 后台任务（额度刷新）每次执行时取最新的。
 type runtimeConfig struct {
 	policy Policy
-	// remoteImages 为真时把请求里的图片地址下载后内联（设置里的"内联远程图片"，默认关）。
-	remoteImages bool
 }
 
 // config 返回当前的运行时配置快照，只读。
@@ -27,11 +25,6 @@ func (r *Relay) updateConfig(fn func(*runtimeConfig)) {
 	next := *r.cfg.Load()
 	fn(&next)
 	r.cfg.Store(&next)
-}
-
-// SetRemoteImages 开关远程图片内联，立即生效。
-func (r *Relay) SetRemoteImages(on bool) {
-	r.updateConfig(func(c *runtimeConfig) { c.remoteImages = on })
 }
 
 // SetWarmup 设置新号预热与请求节奏，立即生效（透传到号池）。

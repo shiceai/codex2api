@@ -25,43 +25,10 @@ type UsageDetail struct {
 	// RequestBody 是这次失败请求的完整请求体有没有存下（开了"保存失败请求的正文"时）：saved 已交给后台保存，
 	// skipped 因限速或排队满没存；没开时为空。正文在 request_bodies 表里，按请求 ID 取。
 	RequestBody string `json:"request_body,omitempty"`
-	// WebSearch 是联网搜索：搜索词、搜了几次、几条结果，不是搜索时为空。
-	WebSearch *UsageWebSearch `json:"web_search,omitempty"`
-	// SystemTokens 是从输入里扣掉的 Kiro 系统提示（设置 → 价格的"扣除 Kiro 系统提示"），没扣时为 0。
-	SystemTokens int64 `json:"system_tokens,omitempty"`
-	// InputEstimate 是本地估算的输入 token，只在输入按上下文占用折算时记，和折算出的输入（含扣掉的系统提示）对照用：
-	// Kiro 没返回的思考在占用里、被算进了输入。只记录，不参与计费。
-	InputEstimate int64 `json:"input_estimate,omitempty"`
-	// Cache 是提示缓存的模拟结果（设置 → 价格的"模拟提示缓存"），没模拟时为空。
-	Cache *UsageCache `json:"cache,omitempty"`
 	// StopReason 是回给客户端的结束原因（Messages 的 stop_reason），只在上游完整返回时记；UpstreamStopReason 是 Kiro
 	// 给的原始值，没给时为空。看回复有没有被截断（max_tokens）、拒答（refusal）、上下文已满（model_context_window_exceeded）。
 	StopReason         string `json:"stop_reason,omitempty"`
 	UpstreamStopReason string `json:"upstream_stop_reason,omitempty"`
-}
-
-// UsageCache 是模拟的提示缓存：Kiro 不报 Claude 模型的缓存读写数，按官方规则算出（读写数在用量记录的
-// cached_tokens、cache_write_tokens 里）。Write1h 是缓存写入里 1 小时档的部分。
-type UsageCache struct {
-	Simulated bool  `json:"simulated"`
-	Write1h   int64 `json:"write_1h,omitempty"`
-	// Aligned 表示按 credit 对齐过（设置 → 价格的"缓存读写按 credit 对齐"）：SimRead、SimWrite 是对齐前的缓存读取、
-	// 写入；Capped 表示调到了极限仍没对齐（下游计费和 credit 折算还有差距）。
-	Aligned  bool  `json:"aligned,omitempty"`
-	SimRead  int64 `json:"sim_read,omitempty"`
-	SimWrite int64 `json:"sim_write,omitempty"`
-	Capped   bool  `json:"capped,omitempty"`
-	// AlignRate、CreditPrice 是对齐时用的对齐倍率和 credit 单价（之后改了设置，这条记录仍按当时的值对齐）。
-	AlignRate   float64 `json:"align_rate,omitempty"`
-	CreditPrice float64 `json:"credit_price,omitempty"`
-}
-
-// UsageWebSearch 是一次联网搜索：Query 是搜索词（客户端最后一条用户消息，过长截断）。Requests 是成功的搜索次数，
-// 按官方价另算搜索费（补算费用时也按它）；Results 是回给客户端的结果条数。失败的请求两者为 0。
-type UsageWebSearch struct {
-	Query    string `json:"query"`
-	Requests int64  `json:"requests,omitempty"`
-	Results  int    `json:"results,omitempty"`
 }
 
 // 失败请求正文的保存结果（UsageDetail.RequestBody）。
@@ -134,10 +101,6 @@ type UsageCost struct {
 	Promo        bool  `json:"promo,omitempty"` // 用了限时价
 	// Backfilled 表示记录时还没有这个模型的价格，之后按当时有效的价格补算。
 	Backfilled bool `json:"backfilled,omitempty"`
-	// WebSearches 是联网搜索次数，WebSearch 是搜索的单价（美元每千次，按百万分之一美元存）：搜索费另加在 Nanos 里，
-	// 是附加费用，不参与按 credit 对齐。
-	WebSearches int64 `json:"web_searches,omitempty"`
-	WebSearch   int64 `json:"web_search,omitempty"`
 }
 
 // UsageTimings 是最终那次尝试的耗时明细，单位毫秒。AcquireMs、TokenMs 是时长；其余是从收到请求起算的时间点

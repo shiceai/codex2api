@@ -129,7 +129,6 @@ func BuildRequest(req *MessagesRequest) (*Request, error) {
 		}
 	}
 	out.InputEstimate = estimateRequestTokens(out.body)
-	out.WebSearch = detectWebSearch(req)
 	return out, nil
 }
 

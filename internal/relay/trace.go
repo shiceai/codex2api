@@ -20,14 +20,6 @@ type trace struct {
 	// request、requestBody 是失败请求的结构摘要和正文保存结果（见 recordFailure），成功时为空。
 	request     *store.UsageRequestSummary
 	requestBody string
-	// systemTokens 是从输入里扣掉的 Kiro 系统提示（见 overhead.go）。
-	systemTokens int64
-	// inputEstimate 是本地估算的输入（只在输入按上下文占用折算时有），记进详情对照用。
-	inputEstimate int64
-	// cache 是提示缓存的模拟结果（见 promptcache.go），没模拟时为 nil。
-	cache *store.UsageCache
-	// webSearch 是联网搜索（见 kiro.Client.WebSearch），不是搜索时为 nil。
-	webSearch *store.UsageWebSearch
 	// stopReason、upstreamStop 是回给客户端的结束原因和 Kiro 的原始值（见 kiro.Usage），上游没完整返回时为空。
 	stopReason, upstreamStop string
 }
@@ -73,16 +65,12 @@ func (t *trace) detail(c *call, uerr *store.UsageError, cost *store.UsageCost) j
 			CooldownWaitMs: t.cooldownWaitMs(),
 			AcquireMs:      ms(c.acquireDur),
 		},
-		Attempts:      t.attempts,
-		Error:         uerr,
-		Cost:          cost,
-		Affinity:      t.affinity,
-		Request:       t.request,
-		RequestBody:   t.requestBody,
-		SystemTokens:  t.systemTokens,
-		InputEstimate: t.inputEstimate,
-		Cache:         t.cache,
-		WebSearch:     t.webSearch,
+		Attempts:    t.attempts,
+		Error:       uerr,
+		Cost:        cost,
+		Affinity:    t.affinity,
+		Request:     t.request,
+		RequestBody: t.requestBody,
 
 		StopReason:         t.stopReason,
 		UpstreamStopReason: t.upstreamStop,

@@ -77,8 +77,6 @@ type Options struct {
 	ManagementBase string
 	// Version 是控制面声明的 Kiro IDE 版本号的初值，空为 DefaultVersion；运行中用 SetVersion 换成官方最新版本。
 	Version string
-	// VersionURL 是官方发布元数据的地址，空为 VersionMetadataURL（见 FetchLatestVersion）。
-	VersionURL string
 }
 
 // Client 是无状态的上游客户端，控制面和数据面共用，可并发使用。
@@ -87,7 +85,6 @@ type Client struct {
 	routes         sync.Map // 代理地址 → *route，见 proxy.go
 	runtimeBase    string
 	managementBase string
-	versionURL     string
 	version        atomic.Pointer[string]
 }
 
@@ -100,7 +97,6 @@ func NewClient(o Options) *Client {
 		},
 		runtimeBase:    strings.TrimRight(o.RuntimeBase, "/"),
 		managementBase: strings.TrimRight(o.ManagementBase, "/"),
-		versionURL:     o.VersionURL,
 	}
 	c.SetVersion(o.Version)
 	return c

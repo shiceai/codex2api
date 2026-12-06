@@ -4,7 +4,6 @@ import { RouterLink } from 'vue-router'
 import type { AccountUsage, PoolStatus } from '@/api/client'
 import { fmtAgo, fmtNum, fmtTokens } from '@/lib/utils'
 import { fmtCreditUsage } from '@/lib/quota'
-import { creditTip, useCreditPrice } from '@/lib/metering'
 import { planShort } from '@/lib/plan'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -20,7 +19,6 @@ import InfoPopover from '@/components/InfoPopover.vue'
 const props = defineProps<{ pool: PoolStatus; accounts: AccountUsage[]; liveInFlight: Record<string, number> | null; liveTotal: number | null }>()
 
 const LIMIT = 6
-const creditPrice = useCreditPrice()
 
 const inFlight = computed(() => props.liveTotal ?? props.pool.in_flight)
 const slotPct = computed(() => (props.pool.slots ? Math.min(100, (inFlight.value / props.pool.slots) * 100) : 0))
@@ -154,7 +152,7 @@ const planOf = (a: AccountUsage) => planShort(a.plan, a.tier)
               </div>
               <div>
                 <dt class="text-[11px] text-muted-foreground">Credit</dt>
-                <dd class="text-sm font-semibold tabular-nums" :title="creditTip(a.credits, creditPrice) || undefined">{{ fmtCreditUsage(a.credits) }}</dd>
+                <dd class="text-sm font-semibold tabular-nums">{{ fmtCreditUsage(a.credits) }}</dd>
               </div>
               <div>
                 <dt class="text-[11px] text-muted-foreground">最近</dt>

@@ -145,24 +145,13 @@ func TestManualPrice(t *testing.T) {
 		t.Fatal(err)
 	}
 	ossID := insertUsage(t, st, "gpt-oss-120b", 2000, 1000)
-	// 联网搜索的记录：补算时按详情里的次数加上搜索费。
-	searchRec := &store.UsageRecord{RequestID: "r-search", ResolvedModel: "gpt-oss-120b", PromptTokens: 2000, OutputTokens: 1000,
-		TotalTokens: 3000, StatusCode: 200, Detail: json.RawMessage(`{"web_search":{"query":"q","requests":1,"results":10}}`)}
-	if err := st.InsertUsage(ctx, searchRec); err != nil {
-		t.Fatal(err)
-	}
-	logs, _, _ := st.UsageLogs(ctx, store.UsageFilter{RequestID: "r-search"}, 1, 0)
 
 	if err := s.SetManual(ctx, "gpt-oss-120b", Price{Rates: Rates{Input: 100_000, Output: 500_000}}); err != nil {
 		t.Fatal(err)
 	}
 	// 2000 × $0.1/M + 1000 × $0.5/M = $0.0007
-	if nanos, cost := usageCost(t, st, ossID); nanos == nil || *nanos != 700_000 || cost.Source != SourceManual || cost.WebSearches != 0 {
+	if nanos, cost := usageCost(t, st, ossID); nanos == nil || *nanos != 700_000 || cost.Source != SourceManual {
 		t.Fatalf("manual backfill: %v %+v", nanos, cost)
-	}
-	// 再加一次搜索费 $0.01。
-	if nanos, cost := usageCost(t, st, logs[0].ID); nanos == nil || *nanos != 10_700_000 || cost.WebSearches != 1 || cost.WebSearch != WebSearchPrice {
-		t.Fatalf("search backfill: %v %+v", nanos, cost)
 	}
 	// 手动价优先于官方价。
 	if err := s.SetManual(ctx, "claude-opus-5-5", Price{Rates: Rates{Input: 1, Output: 1}}); err != nil {

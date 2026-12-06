@@ -20,7 +20,6 @@ import (
 	"github.com/shiceai/codex2api/internal/logx"
 	"github.com/shiceai/codex2api/internal/pool"
 	"github.com/shiceai/codex2api/internal/pricing"
-	"github.com/shiceai/codex2api/internal/promptcache"
 	"github.com/shiceai/codex2api/internal/store"
 )
 
@@ -30,9 +29,6 @@ const (
 	catalogRefreshInterval = 5 * time.Minute
 	catalogRefreshTimeout  = 20 * time.Second
 	catalogRefreshParallel = 4
-	// 上游说声明的 Kiro 版本太旧时取官方最新版本号，最多每 versionRefreshInterval 一次。
-	versionRefreshInterval = 10 * time.Minute
-	versionRefreshTimeout  = 15 * time.Second
 	errorBodyLimit         = 1 << 20
 )
 
@@ -58,16 +54,6 @@ type Relay struct {
 	prices *pricing.Service
 
 	affinity *affinityStore // 会话粘性：对话上次用的账号
-	// overheads 是各模型测出的 Kiro 系统提示和扣除开关（见 overhead.go）。
-	overheads *overheadTable
-	// promptCache 是提示缓存模拟的缓存表，cacheOn 是开关（见 promptcache.go）。
-	promptCache *promptcache.Cache
-	cacheOn     atomic.Bool
-	// thinking 是回给客户端时省掉的思考文字，showThinking 是"始终返回思考摘要"（见 thinking.go）。
-	thinking     *thinkingCache
-	showThinking atomic.Bool
-	// alignment 是按 credit 对齐的设置（见 creditalign.go），nil 表示不对齐。
-	alignment atomic.Pointer[creditAlignment]
 
 	// onEvent 是值得告警的事件回调（见 events.go），SetEventHandler 在开始服务前设置；为 nil 时不通知。
 	onEvent func(Event)
@@ -83,9 +69,6 @@ type Relay struct {
 	// catalogMu 串行化目录刷新，lastCatalogRefresh 用于限频。
 	catalogMu          sync.Mutex
 	lastCatalogRefresh time.Time
-	// versionMu 串行化版本号刷新，lastVersionRefresh 用于限频。
-	versionMu          sync.Mutex
-	lastVersionRefresh time.Time
 }
 
 // SetUsageHook 设置每条用量记录排队落库前的回调，只能在开始服务前调用一次。回调在请求路径上同步执行，要快。
@@ -102,8 +85,7 @@ func (r *Relay) SetPricing(p *pricing.Service) {
 // 用完调用 Close。
 func New(client *kiro.Client, st *store.Store, enc store.Encryptor) *Relay {
 	r := &Relay{client: client, pool: pool.New(st, enc), store: st, enc: enc, usage: newUsageWriter(st),
-		capture: newCapturer(st), affinity: newAffinityStore(affinityLimit), overheads: newOverheadTable(), promptCache: promptcache.New(0),
-		thinking: newThinkingCache(thinkingMaxBytes)}
+		capture: newCapturer(st), affinity: newAffinityStore(affinityLimit)}
 	r.cfg.Store(&runtimeConfig{})
 	r.SetPolicy(DefaultPolicy())
 	return r
@@ -271,40 +253,6 @@ func (r *Relay) refreshAccountCatalog(ctx context.Context, a *pool.Account) bool
 	return true
 }
 
-// RefreshVersion 取官方最新的 Kiro IDE 版本号，用于控制面请求头里声明的版本（数据面的 CLI 版本固定），返回新版本号。
-func (r *Relay) RefreshVersion(ctx context.Context) (string, error) {
-	r.versionMu.Lock()
-	defer r.versionMu.Unlock()
-	return r.refreshVersionLocked(ctx)
-}
-
-func (r *Relay) refreshVersionLocked(ctx context.Context) (string, error) {
-	r.lastVersionRefresh = time.Now()
-	ctx, cancel := context.WithTimeout(ctx, versionRefreshTimeout)
-	defer cancel()
-	v, err := r.client.FetchLatestVersion(ctx, "")
-	if err != nil {
-		return "", err
-	}
-	if old := r.client.Version(); old != v {
-		r.client.SetVersion(v)
-		slog.InfoContext(ctx, "Kiro 版本号已更新", "version", v, "previous", old)
-	}
-	return v, nil
-}
-
-// refreshVersionAfterReject 在上游说声明的版本太旧后刷新版本号（限频），不随请求取消。
-func (r *Relay) refreshVersionAfterReject(ctx context.Context) {
-	r.versionMu.Lock()
-	defer r.versionMu.Unlock()
-	if time.Since(r.lastVersionRefresh) < versionRefreshInterval {
-		return
-	}
-	if _, err := r.refreshVersionLocked(context.WithoutCancel(ctx)); err != nil {
-		slog.WarnContext(ctx, "上游说 Kiro 版本太旧，取最新版本号失败", "err", err)
-	}
-}
-
 // Request 是一次生成请求。
 type Request struct {
 	// Messages 是客户端的 Anthropic Messages 请求，Messages.Model 是要用的模型名（已经过模型别名解析）。
@@ -327,8 +275,6 @@ type Request struct {
 
 	// built 是转换好的上游请求（Generate 里生成，换号重试时复用）。
 	built *kiro.Request
-	// align 是按 credit 对齐的结果（见 creditalign.go），不对齐时为 nil。
-	align *alignState
 }
 
 // model 返回请求的模型名（别名解析后）。
@@ -397,7 +343,6 @@ func (r *Relay) build(ctx context.Context, req *Request, start time.Time) *Error
 	if req.Messages == nil {
 		return &Error{Status: http.StatusBadRequest, Code: "INVALID_ARGUMENT", Message: "missing request"}
 	}
-	r.restoreThinking(ctx, req)
 	built, err := kiro.BuildRequest(req.Messages)
 	if err != nil {
 		msg := err.Error()
@@ -413,29 +358,6 @@ func (r *Relay) build(ctx context.Context, req *Request, start time.Time) *Error
 		slog.DebugContext(ctx, "去掉上游不支持的内容", "dropped", built.Dropped)
 	}
 	req.built = built
-	r.setThinkingDisplay(req)
-	return nil
-}
-
-// inlineRemoteImages 按设置把请求里的图片地址下载后内联（原地改 req.Messages），失败记一条用量并返回 400；没开时不动。
-func (r *Relay) inlineRemoteImages(ctx context.Context, cfg *runtimeConfig, req Request, start time.Time) *Error {
-	if !cfg.remoteImages || req.Messages == nil {
-		return nil
-	}
-	n, err := kiro.InlineRemoteImages(ctx, req.Messages)
-	if err != nil {
-		msg := "could not inline a remote image"
-		var rie *kiro.RemoteImageError
-		if errors.As(err, &rie) {
-			msg = rie.Error()
-		}
-		slog.InfoContext(ctx, "远程图片内联失败", "model", req.model(), "err", err)
-		r.RecordRejected(ctx, req, start, http.StatusBadRequest, KindRemoteImage, msg)
-		return &Error{Status: http.StatusBadRequest, Code: "INVALID_ARGUMENT", Message: msg, Err: err}
-	}
-	if n > 0 {
-		slog.DebugContext(ctx, "远程图片内联", "count", n, "model", req.model())
-	}
 	return nil
 }
 
@@ -453,24 +375,15 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 		return nil, err
 	}
 	cfg := r.config() // 整个请求（含换号重试）用同一份配置
-	if err := r.inlineRemoteImages(ctx, cfg, req, start); err != nil {
-		return nil, err
-	}
 	if err := r.build(ctx, &req, start); err != nil {
 		return nil, err
 	}
 	scope := pool.Scope(req.Groups)
 	model := req.built.Model
-	search := req.built.WebSearch != nil
-	var cachePlan *promptcache.Plan
-	if !search { // 联网搜索不经过模型、不扣 credit（见 websearch.go）
-		cachePlan = r.planCache(req, model, start)
-		req.align = r.alignFor(req, model)
-	}
 	p := cfg.policy
 	refreshed := false
 	tried := map[int64]bool{}
-	tr := &trace{start: start, webSearch: webSearchDetail(req.built)}
+	tr := &trace{start: start}
 	// 会话粘性：同一对话优先用绑定的账号。
 	stickyKey, stickySource := "", ""
 	var prefer int64
@@ -578,10 +491,9 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 		if up.Status >= 200 && up.Status < 300 {
 			body, err := firstFrame(up, req.Stream)
 			if err == nil {
-				// 流式的首字延迟：从发出请求（选号之后）到收到第一个事件，智能选号用；非流式整段生成完才返回，不计；
-				// 联网搜索不是模型的首字，也不计。
+				// 流式的首字延迟：从发出请求（选号之后）到收到第一个事件，智能选号用；非流式整段生成完才返回，不计。
 				var firstByte time.Duration
-				if req.Stream && !search {
+				if req.Stream {
 					firstByte = time.Since(attemptStart) - acquireDur
 				}
 				r.pool.NoteSuccess(lease.Account.ID, firstByte)
@@ -594,7 +506,6 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 					}
 				}
 				log.DebugContext(ctx, "上游响应", "status", up.Status, "proto", up.Proto, "latency_ms", time.Since(start).Milliseconds())
-				r.promptCache.Commit(cachePlan)
 				return &Response{Status: up.Status, Body: body, relay: r, cfg: cfg, req: req, requestID: logx.RequestID(ctx), trace: tr, call: c,
 					clientDone: ctx.Done()}, nil
 			}
@@ -730,16 +641,13 @@ func firstFrame(up *kiro.Response, stream bool) (io.Reader, error) {
 	}
 }
 
-// applyDecision 执行决定里对账号的处理：冷却（额度耗尽时账号的全部模型一起冷却）或停用；版本太旧时刷新版本号。
+// applyDecision 执行决定里对账号的处理：冷却（额度耗尽时账号的全部模型一起冷却）或停用。
 // 返回实际施加的冷却时长和截止时间（没冷却时为零值）。
 func (r *Relay) applyDecision(ctx context.Context, account *pool.Account, model string, ue kiro.UpstreamError, d decision, p Policy) (time.Duration, time.Time) {
 	id := account.ID
 	if d.disable != "" {
 		r.disableAccount(ctx, id, d.disable)
 		return 0, time.Time{}
-	}
-	if ue.Kind == kiro.KindVersionUnsupported {
-		r.refreshVersionAfterReject(ctx)
 	}
 	cooldown := d.cooldown
 	if d.backoff {
@@ -835,18 +743,9 @@ func (r *Relay) transportFailure(ctx context.Context, accountID int64, err error
 func (r *Relay) callAccount(ctx context.Context, cfg *runtimeConfig, lease *pool.Lease, req Request) (*kiro.Response, []byte, error) {
 	account := lease.Account
 	built := req.built
-	if built.WebSearch != nil {
-		return r.callWebSearch(ctx, account, req)
-	}
 	if m, ok := account.Model(lease.Model); ok && m.MaxInputTokens > 0 {
 		built.SetContextWindow(m.MaxInputTokens)
 	}
-	// 测量请求要的就是含系统提示的原始值，不扣。
-	overhead := 0
-	if req.APIKeyID != MeasureKeyID {
-		overhead = r.systemOverhead(lease.Model)
-	}
-	built.SetSystemOverhead(overhead)
 	payload, err := built.MarshalBody()
 	if err != nil {
 		return nil, nil, err
@@ -952,31 +851,13 @@ func (r *Relay) recordUsage(resp *Response) {
 	}
 	if usage != nil {
 		fillUsage(rec, usage)
-		resp.trace.systemTokens = usage.SystemTokens
-		resp.trace.inputEstimate = usage.InputEstimate
 		resp.trace.stopReason, resp.trace.upstreamStop = usage.StopReason, usage.UpstreamStopReason
-		if usage.CacheSimulated {
-			resp.trace.cache = &store.UsageCache{Simulated: true, Write1h: usage.CacheWrite1hTokens}
-			if a := resp.req.align; a != nil && a.done {
-				c := resp.trace.cache
-				c.Aligned, c.SimRead, c.SimWrite, c.Capped = true, a.simRead, a.simWrite, !a.full
-				c.AlignRate, c.CreditPrice = a.cfg.Rate, a.cfg.Price
-			}
-		}
-		// 上游原始的计量（上下文占用百分比、credit）是缓存计量校准要用的数据，进调试日志。
+		// 上游原始的计量（上下文占用百分比、credit）进调试日志。
 		slog.DebugContext(logx.WithRequestID(context.Background(), resp.requestID), "上游计量",
 			"model", c.lease.Model, "context_percent", usage.ContextPercent, "credits", usage.Credits, "estimated", usage.Estimated,
-			"input", usage.InputTokens, "output", usage.OutputTokens, "system", usage.SystemTokens, "input_estimate", usage.InputEstimate)
-		if usage.Estimated && usage.ContextPercent > 0 && resp.req.APIKeyID != MeasureKeyID {
-			r.noteContextUsage(c.lease.Account, c.lease.Model)
-		}
+			"input", usage.InputTokens, "output", usage.OutputTokens)
 	}
-	var searches int64
-	if ws := resp.trace.webSearch; ws != nil && usage != nil && usage.WebSearches > 0 {
-		ws.Requests, ws.Results = usage.WebSearches, up.SearchResults
-		searches = ws.Requests
-	}
-	cost := r.cost(rec, resp.trace.cache, searches)
+	cost := r.cost(rec)
 	if cost != nil {
 		rec.CostNanos = &cost.Nanos
 	}
@@ -985,13 +866,13 @@ func (r *Relay) recordUsage(resp *Response) {
 	r.enqueueUsage(rec)
 }
 
-// fillUsage 把上游用量写进用量记录：输入 token 含缓存读写；上游没报缓存读写（本地估算）、也没模拟提示缓存时
-// 这两项留空；credit 上游没报时留空。
+// fillUsage 把上游用量写进用量记录：输入 token 含缓存读写；上游没报缓存读写（本地估算）时这两项留空；
+// credit 上游没报时留空。
 func fillUsage(rec *store.UsageRecord, u *kiro.Usage) {
 	rec.PromptTokens = u.InputTokens + u.CacheReadTokens + u.CacheWriteTokens
 	rec.OutputTokens = u.OutputTokens
 	rec.TotalTokens = rec.PromptTokens + rec.OutputTokens
-	if !u.Estimated || u.CacheSimulated {
+	if !u.Estimated {
 		read, write := u.CacheReadTokens, u.CacheWriteTokens
 		rec.CachedTokens, rec.CacheWriteTokens = &read, &write
 	}
@@ -1027,21 +908,17 @@ func (r *Relay) recordFailure(ctx context.Context, req Request, tr *trace, c *ca
 	r.enqueueUsage(rec)
 }
 
-// cost 按记录时的价格算费用（实际发给上游的模型），searches 是联网搜索次数（另加搜索费）；没有价格服务、没有 token
-// 或没有价格时返回 nil，之后有了价格再补算。
-func (r *Relay) cost(rec *store.UsageRecord, cache *store.UsageCache, searches int64) *store.UsageCost {
+// cost 按记录时的价格算费用（实际发给上游的模型）；没有价格服务、没有 token 或没有价格时返回 nil，之后有了价格再补算。
+func (r *Relay) cost(rec *store.UsageRecord) *store.UsageCost {
 	if r.prices == nil {
 		return nil
 	}
-	u := pricing.Usage{Prompt: rec.PromptTokens, Output: rec.OutputTokens, WebSearches: searches}
+	u := pricing.Usage{Prompt: rec.PromptTokens, Output: rec.OutputTokens}
 	if rec.CachedTokens != nil {
 		u.Cached = *rec.CachedTokens
 	}
 	if rec.CacheWriteTokens != nil {
 		u.CacheWrite = *rec.CacheWriteTokens
-	}
-	if cache != nil {
-		u.CacheWrite1h = cache.Write1h
 	}
 	return r.prices.Cost(rec.ResolvedModel, time.UnixMilli(rec.CreatedAt), u)
 }

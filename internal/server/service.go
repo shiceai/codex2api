@@ -49,9 +49,7 @@ type Service struct {
 	hidden hiddenModels
 	// listAliases 为真时不带 * 的自定义别名也列进对外模型列表（见 modellist.go 的 aliasModels），默认关。
 	listAliases atomic.Bool
-	// kiroVersion 记最近一次取到官方 Kiro 版本号的时间（见 kiroversion.go）。
-	kiroVersion kiroVersionState
-	// bgStop、bg 控制服务自己的后台任务：代理定时测试（egress.go）、用量记录清理（retention.go）、Kiro 版本号（kiroversion.go）。
+	// bgStop、bg 控制服务自己的后台任务：代理定时测试（egress.go）、用量记录清理（retention.go）。
 	bgStop   chan struct{}
 	bg       sync.WaitGroup
 	stopOnce sync.Once
@@ -99,7 +97,6 @@ func NewService(ctx context.Context, cfg config.Config, st *store.Store, enc *cr
 	client := kiro.NewClient(kiro.Options{
 		RuntimeBase:    cfg.RuntimeBase,
 		ManagementBase: cfg.ManagementBase,
-		VersionURL:     cfg.VersionURL,
 	})
 	svc = &Service{
 		cfg:      cfg,
@@ -162,34 +159,16 @@ func NewService(ctx context.Context, cfg config.Config, st *store.Store, enc *cr
 	if err := svc.loadModelList(ctx); err != nil {
 		return nil, err
 	}
-	if err := svc.loadThinking(ctx); err != nil {
-		return nil, err
-	}
-	if err := svc.loadRequestHandling(ctx); err != nil {
-		return nil, err
-	}
 	if err := svc.loadNotify(ctx); err != nil {
 		return nil, err
 	}
 	svc.startOps(ctx)
-	if cfg.VersionCheck {
-		// 先取一次官方最新版本号再开始服务，取不到用内置的（后台会再取）。
-		vctx, cancel := context.WithTimeout(ctx, kiroVersionFetchTimeout)
-		if v, err := svc.relay.RefreshVersion(vctx); err != nil {
-			slog.Warn("启动时取 Kiro 最新版本号失败，先用内置版本号", "version", client.Version(), "err", err)
-		} else {
-			svc.kiroVersion.checkedAt = time.Now()
-			slog.Info("Kiro 版本号", "version", v)
-		}
-		cancel()
-	}
 	svc.relay.StartQuotaRefresh(svc.tasks.Get(taskQuotaRefresh))
 	if cfg.PriceSync {
 		svc.prices.Start()
 	}
 	svc.startEgressChecks()
 	svc.startUsagePurge()
-	svc.startKiroVersionCheck()
 	svc.upgrade.Start()
 	return svc, nil
 }
@@ -214,7 +193,6 @@ func (s *Service) Close(ctx context.Context) error {
 		slog.ErrorContext(ctx, "停止价格同步超时", "err", err)
 	}
 	err := s.relay.Close(ctx)
-	s.savePromptCache(ctx)
 	if nerr := s.notifier.Close(ctx); nerr != nil {
 		slog.ErrorContext(ctx, "等通知发完超时", "err", nerr)
 	}

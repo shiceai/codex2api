@@ -60,7 +60,7 @@ func newEnv(t *testing.T, accounts ...string) *env {
 		}
 		e.ids[key] = a.ID
 	}
-	client := kiro.NewClient(kiro.Options{RuntimeBase: srv.URL, ManagementBase: srv.URL, VersionURL: srv.URL + "/metadata"})
+	client := kiro.NewClient(kiro.Options{RuntimeBase: srv.URL, ManagementBase: srv.URL})
 	e.relay = New(client, st, enc)
 	t.Cleanup(func() { e.relay.Close(context.Background()) })
 	// 这些测试发的是同样的请求，靠轮询分散到不同账号；会话粘性另有测试（affinity_test.go）。
@@ -400,18 +400,13 @@ func TestForbiddenHandling(t *testing.T) {
 	}
 }
 
-// 版本太旧：刷新官方版本号（控制面声明的 IDE 版本）后换号重试。
-func TestVersionUnsupportedRefreshesVersion(t *testing.T) {
+// 版本太旧：换号重试。
+func TestVersionUnsupportedRetries(t *testing.T) {
 	e := newEnv(t, "a", "b")
-	e.up.Version = "3.1.4"
 	e.up.Script("a", mockupstream.VersionTooOld)
 	if status, _, key, err := e.generate(sonnet, false); err != nil || status != http.StatusOK || key != "b" {
 		t.Fatalf("应换到 b 成功：%d %s %v", status, key, err)
 	}
-	if v := e.relay.Client().Version(); v != "3.1.4" {
-		t.Fatalf("应换成官方最新版本号，实际 %s", v)
-	}
-	// 数据面声明的是 CLI 版本，不跟着 IDE 版本号变。
 	if ua := e.up.LastHeader("b").Get("User-Agent"); !strings.Contains(ua, "appVersion-"+kiro.DefaultVersion) {
 		t.Fatalf("数据面应声明 CLI 版本：%s", ua)
 	}

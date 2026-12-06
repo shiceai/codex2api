@@ -41,12 +41,6 @@ type Config struct {
 	// RuntimeBase 是数据面（生成）的基址，ManagementBase 是控制面（额度、模型目录）的基址。
 	RuntimeBase    string
 	ManagementBase string
-	// VersionURL 是官方发布元数据的地址（取 Kiro 最新版本号）。
-	VersionURL string
-
-	// VersionCheck 开启后台定时取官方最新的 Kiro 版本号，用作请求里声明的客户端版本。
-	// 环境变量默认开启；直接构造 Config 时（测试）为关闭，不访问外网，用内置版本号。
-	VersionCheck bool
 
 	// PriceSync 定时从厂商官方价格页同步模型价格，用来估算用量的费用。
 	// 环境变量默认开启；直接构造 Config 时（测试）为关闭，不访问外网。
@@ -77,8 +71,6 @@ func Load() Config {
 		AdminAllow:       listEnv("CODEX2API_ADMIN_ALLOW", ""),
 		RuntimeBase:      env("CODEX2API_RUNTIME_BASE", ""),
 		ManagementBase:   env("CODEX2API_MANAGEMENT_BASE", ""),
-		VersionURL:       env("CODEX2API_VERSION_URL", ""),
-		VersionCheck:     !offEnv("CODEX2API_VERSION_CHECK"),
 		PriceSync:        !offEnv("CODEX2API_PRICE_SYNC"),
 		Update:           !offEnv("CODEX2API_UPDATE"),
 		UpdateAPI:        env("CODEX2API_UPDATE_API", ""),

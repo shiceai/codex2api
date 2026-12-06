@@ -135,7 +135,6 @@ func (s *Service) Cost(model string, at time.Time, u Usage) *store.UsageCost {
 	return costOf(s.Book(), model, at, u)
 }
 
-// 联网搜索按次另加搜索费（WebSearchPrice），记下次数和单价。
 func costOf(b *Book, model string, at time.Time, u Usage) *store.UsageCost {
 	if u.Prompt+u.Output+u.Thoughts <= 0 {
 		return nil
@@ -148,22 +147,7 @@ func costOf(b *Book, model string, at time.Time, u Usage) *store.UsageCost {
 	read, write, write1h := a.cacheRates()
 	c := &store.UsageCost{Nanos: a.Nanos(u), Model: e.Model, Source: e.Source,
 		Input: a.Input, CacheRead: read, CacheWrite: write, CacheWrite1h: write1h, Output: a.Output, Tier: a.Tier, Promo: a.Promo}
-	if u.WebSearches > 0 {
-		c.WebSearches, c.WebSearch = u.WebSearches, WebSearchPrice
-		c.Nanos += u.WebSearches * WebSearchPrice
-	}
 	return c
-}
-
-// Align 按 at 时刻有效的价格调整用量里输入的分配，让费用尽量等于 targetNanos（见 Rates.Align）。
-// 没有这个模型的价格时 ok 为假，用量原样返回。
-func (s *Service) Align(model string, at time.Time, u Usage, targetNanos int64) (out Usage, full, ok bool) {
-	e, found := s.Book().Find(model)
-	if !found {
-		return u, false, false
-	}
-	out, full = e.Price.At(u.Prompt, at).Align(u, targetNanos)
-	return out, full, true
 }
 
 // Status 返回最近一次同步的结果，还没同步过时为零值。
@@ -367,7 +351,7 @@ func (s *Service) backfill(ctx context.Context) (int, error) {
 		for _, r := range rows {
 			after = r.ID
 			c := costOf(book, r.Model, time.UnixMilli(r.CreatedAt), Usage{Prompt: r.Prompt, Cached: r.Cached,
-				CacheWrite: r.CacheWrite, CacheWrite1h: r.CacheWrite1h, Output: r.Output, Thoughts: r.Thoughts, WebSearches: r.WebSearches})
+				CacheWrite: r.CacheWrite, Output: r.Output, Thoughts: r.Thoughts})
 			if c != nil {
 				c.Backfilled = true
 				updates = append(updates, store.UsageCostUpdate{ID: r.ID, Cost: c})

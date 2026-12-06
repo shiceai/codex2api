@@ -3,7 +3,6 @@ import { computed, nextTick, onMounted, useTemplateRef, watch } from 'vue'
 import { RouterLink, onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import ModelAliasSettings from '@/components/settings/ModelAliasSettings.vue'
-import RequestHandlingSettings from '@/components/settings/RequestHandlingSettings.vue'
 import SchedulingSettings from '@/components/settings/SchedulingSettings.vue'
 import WarmupSettings from '@/components/settings/WarmupSettings.vue'
 import PriceSettings from '@/components/settings/PriceSettings.vue'
@@ -16,7 +15,7 @@ import { openVersionDialog, useVersion } from '@/lib/version'
 // 当前标签记在地址的 tab 参数里，刷新、分享链接都停在同一个标签。
 const route = useRoute()
 const router = useRouter()
-const tabs = ['aliases', 'request', 'scheduling', 'warmup', 'prices', 'data', 'notify']
+const tabs = ['aliases', 'scheduling', 'warmup', 'prices', 'data', 'notify']
 const tab = computed({
   get: () => (tabs.includes(String(route.query.tab)) ? String(route.query.tab) : 'aliases'),
   set: (v: string | number) => router.replace({ query: v === 'aliases' ? {} : { tab: String(v) } }),
@@ -48,7 +47,6 @@ const version = useVersion()
     <div ref="tabBar" class="-mx-4 scroll-px-4 overflow-x-auto px-4 [scrollbar-width:none] lg:mx-0 lg:px-0 [&::-webkit-scrollbar]:hidden">
       <TabsList>
         <TabsTrigger value="aliases">模型</TabsTrigger>
-        <TabsTrigger value="request">请求处理</TabsTrigger>
         <TabsTrigger value="scheduling">账号调度</TabsTrigger>
         <TabsTrigger value="warmup">预热节奏</TabsTrigger>
         <TabsTrigger value="prices">价格</TabsTrigger>
@@ -57,7 +55,6 @@ const version = useVersion()
       </TabsList>
     </div>
     <TabsContent value="aliases"><ModelAliasSettings /></TabsContent>
-    <TabsContent value="request"><RequestHandlingSettings /></TabsContent>
     <TabsContent value="scheduling"><SchedulingSettings /></TabsContent>
     <TabsContent value="warmup"><WarmupSettings /></TabsContent>
     <TabsContent value="prices"><PriceSettings /></TabsContent>

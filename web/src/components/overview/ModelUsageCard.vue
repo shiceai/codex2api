@@ -3,7 +3,6 @@ import { computed } from 'vue'
 import type { ModelStat } from '@/api/client'
 import { fmtCost } from '@/lib/cost'
 import { fmtCreditUsage } from '@/lib/quota'
-import { creditTip, useCreditPrice } from '@/lib/metering'
 import { fmtNum, fmtTokens } from '@/lib/utils'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 
@@ -12,7 +11,6 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 const props = defineProps<{ models: ModelStat[] }>()
 
 const LIMIT = 6
-const creditPrice = useCreditPrice()
 const total = computed(() => props.models.reduce((a, m) => a + m.requests, 0))
 const rows = computed(() =>
   props.models.slice(0, LIMIT).map((m) => ({ ...m, share: total.value ? (m.requests / total.value) * 100 : 0 })),
@@ -37,7 +35,7 @@ const more = computed(() => Math.max(0, props.models.length - LIMIT))
           </div>
           <div class="mt-1 flex gap-3 text-xs text-muted-foreground tabular-nums">
             <span>{{ fmtTokens(m.total_tokens) }} Token</span>
-            <span :title="creditTip(m.credits, creditPrice) || undefined">{{ fmtCreditUsage(m.credits) }} credit</span>
+            <span>{{ fmtCreditUsage(m.credits) }} credit</span>
             <span class="ml-auto" :class="m.cost_nanos != null && 'text-foreground'">{{ fmtCost(m.cost_nanos) }}</span>
           </div>
         </li>

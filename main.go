@@ -65,7 +65,6 @@ func run(cfg config.Config) (restart bool) {
 		base := startMockUpstream(cfg.MockAddr)
 		cfg.RuntimeBase = base
 		cfg.ManagementBase = base
-		cfg.VersionURL = base + "/metadata"
 		slog.Info("模拟上游已启动", "base", base)
 	}
 
