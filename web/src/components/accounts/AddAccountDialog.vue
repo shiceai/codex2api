@@ -125,8 +125,17 @@ const items = ref<Item[]>([])
 const importing = ref(false)
 const doneCount = computed(() => items.value.filter((i) => i.state === 'ok' || i.state === 'error').length)
 
+// withProxies 给账号条目带上它引用的代理：有的导出文件把代理放在和 accounts 同级的 proxies 列表里，条目用 proxy_key
+// 引用。拆成一份份凭据后各自就找不到了，这里把引用的那项放进条目自己的 proxies 里。
+function withProxies(x: unknown, proxies: unknown): unknown {
+  const key = (x as { proxy_key?: unknown } | null)?.proxy_key
+  if (!Array.isArray(proxies) || typeof key !== 'string' || !key) return x
+  return { ...(x as object), proxies: proxies.filter((p) => (p as { proxy_key?: unknown } | null)?.proxy_key === key) }
+}
+
 // credentialsOf 取文本里的凭据：整段是 JSON 对象时是一份，JSON 数组每项一份（字符串原样，对象转成 JSON），
-// 导出文件那样把账号放在 accounts（或 data.accounts）数组里的也是每项一份；否则每行一份，去掉空行和 # 开头的注释。去重。
+// 导出文件那样把账号放在 accounts（或 data.accounts）数组里的也是每项一份（带上引用的代理，见 withProxies）；
+// 否则每行一份，去掉空行和 # 开头的注释。去重。
 function credentialsOf(text: string): string[] {
   const t = text.trim()
   let list: string[] | null = null
@@ -135,8 +144,8 @@ function credentialsOf(text: string): string[] {
       let v: unknown = JSON.parse(t)
       const data = (v as { data?: { accounts?: unknown } } | null)?.data
       if (data?.accounts) v = data
-      const accounts = (v as { accounts?: unknown } | null)?.accounts
-      if (Array.isArray(accounts)) v = accounts
+      const doc = v as { accounts?: unknown; proxies?: unknown } | null
+      if (Array.isArray(doc?.accounts)) v = doc.accounts.map((x) => withProxies(x, doc.proxies))
       if (Array.isArray(v)) list = v.map((x) => (typeof x === 'string' ? x.trim() : JSON.stringify(x)))
       else if (v && typeof v === 'object') list = [t]
     } catch {
@@ -270,7 +279,7 @@ onBeforeUnmount(() => window.clearInterval(timer))
     <div v-if="!reauth" class="grid min-w-0 gap-2">
       <Label for="add-proxy">代理</Label>
       <ProxyChoiceSelect id="add-proxy" v-model="proxyChoice" :proxies="proxies" allow-auto :disabled="importing || oauthBusy" />
-      <p class="text-xs text-muted-foreground">新账号从添加这一步起所有请求都经这个代理；已有的账号保留原来的代理。</p>
+      <p class="text-xs text-muted-foreground">新账号从添加起都经这个代理，凭据里指定了代理的按凭据；已有的账号不变。</p>
     </div>
 
     <Tabs :model-value="shownTab" class="min-w-0 gap-4" @update:model-value="(v) => (tab = v as 'login' | 'import')">

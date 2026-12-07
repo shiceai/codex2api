@@ -478,3 +478,60 @@ func TestNormalizeProxy(t *testing.T) {
 		}
 	}
 }
+
+// 凭据里指定了代理（适配实现 upstream.ProxySpecifier）：按它绑定新账号，导入的请求就经它出网，代理列表里没有的
+// 自动添加，同一地址只加一个；指定直连时不用管理端选的代理；指定的代理已停用或地址不对时不导入。
+func TestImportSpecifiedProxy(t *testing.T) {
+	svc, st := newTestService(t)
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	ctx := context.Background()
+	proxy, through := testForwardProxy(t)
+	importDoc := func(token, proxyField, choice string) *http.Response {
+		doc := `{"token":"` + token + `"` + proxyField + `}`
+		body, _ := json.Marshal(map[string]any{"credential": doc, "proxy": json.RawMessage(choice)})
+		return doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, string(body))
+	}
+	bound := func(resp *http.Response) *store.Account {
+		t.Helper()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("import: %d %s", resp.StatusCode, readBody(resp))
+		}
+		var out importResponse
+		decode(t, resp, &out)
+		a, err := st.GetAccount(ctx, svc.enc, out.Account.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+
+	a := bound(importDoc("tok_p", `,"proxy":"`+proxy.URL+`"`, `{"mode":"none"}`))
+	list, _ := st.ListProxies(ctx, svc.enc)
+	if len(list) != 1 || list[0].URL != proxy.URL || a.ProxyID != list[0].ID || through.Load() < 2 {
+		t.Fatalf("specified proxy: %+v account proxy %d via proxy %d", list, a.ProxyID, through.Load())
+	}
+	if b := bound(importDoc("tok_q", `,"proxy":"`+proxy.URL+`"`, `{"mode":"none"}`)); b.ProxyID != list[0].ID {
+		t.Fatalf("same proxy should be reused: %d", b.ProxyID)
+	}
+	if list, _ = st.ListProxies(ctx, svc.enc); len(list) != 1 {
+		t.Fatalf("proxy added twice: %d", len(list))
+	}
+	choice := `{"mode":"proxy","proxy_id":` + strconv.FormatInt(list[0].ID, 10) + `}`
+	if d := bound(importDoc("tok_d", `,"proxy":""`, choice)); d.ProxyID != 0 {
+		t.Fatalf("direct specified, got proxy %d", d.ProxyID)
+	}
+	if n := bound(importDoc("tok_n", "", choice)); n.ProxyID != list[0].ID {
+		t.Fatalf("not specified should use the choice: %d", n.ProxyID)
+	}
+
+	if _, err := st.SetProxiesStatus(ctx, []int64{list[0].ID}, store.StatusDisabled); err != nil {
+		t.Fatal(err)
+	}
+	if resp := importDoc("tok_e", `,"proxy":"`+proxy.URL+`"`, `{"mode":"none"}`); resp.StatusCode != http.StatusBadRequest || !strings.Contains(readBody(resp), "已停用") {
+		t.Fatalf("disabled proxy: %d", resp.StatusCode)
+	}
+	if resp := importDoc("tok_f", `,"proxy":"ftp://h:1"`, `{"mode":"none"}`); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("bad proxy: %d %s", resp.StatusCode, readBody(resp))
+	}
+}

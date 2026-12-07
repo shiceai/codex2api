@@ -145,6 +145,14 @@ type Authorizer interface {
 	Exchange(ctx context.Context, hc *http.Client, code, verifier, session string) (string, error)
 }
 
+// ProxySpecifier 是适配可以另外实现的接口：导入的凭据里给账号指定了出网代理时（如别的网关导出的账号文件），取出
+// 代理地址。通用层按它绑定新账号的代理（代理列表里没有的自动添加），导入的第一个请求就经它出网；没指定时用管理端选的。
+type ProxySpecifier interface {
+	// ImportProxy 返回凭据里指定的代理地址，空串表示指定了直连；没指定时 ok 为 false。指定了但写法不对时返回
+	// ErrInvalidCredential。
+	ImportProxy(raw string) (proxyURL string, ok bool, err error)
+}
+
 // ErrInvalidCredential 表示导入的凭据格式不对（没联网就发现了）。适配用 fmt.Errorf("%w：…", ErrInvalidCredential)
 // 带上说明，管理端原样显示。
 var ErrInvalidCredential = errors.New("凭据格式不对")

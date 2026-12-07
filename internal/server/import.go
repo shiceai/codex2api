@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -101,6 +102,45 @@ func (s *Service) importCredential(ctx context.Context, raw string, proxy *store
 	return out, nil
 }
 
+// importProxy 取凭据里给账号指定的代理（适配实现 upstream.ProxySpecifier 时）：specified 为 false 表示没指定，
+// 用管理端选的；指定了直连时 proxy 为 nil。代理列表里已有同一地址的用它（停用的报错，不悄悄换成直连），没有的添加。
+func (s *Service) importProxy(ctx context.Context, raw string) (proxy *store.Proxy, specified bool, err error) {
+	ps, ok := s.relay.Upstream().(upstream.ProxySpecifier)
+	if !ok {
+		return nil, false, nil
+	}
+	u, specified, err := ps.ImportProxy(raw)
+	if err != nil || !specified || u == "" {
+		return nil, specified, err
+	}
+	norm, err := normalizeProxy(u, "http")
+	if err != nil {
+		return nil, true, fmt.Errorf("账号指定的代理地址不对：%v", err)
+	}
+	s.importProxyMu.Lock()
+	defer s.importProxyMu.Unlock()
+	list, err := s.store.ListProxies(ctx, s.enc)
+	if err != nil {
+		return nil, true, err
+	}
+	for _, p := range list {
+		if p.URL != norm {
+			continue
+		}
+		if p.Status != store.StatusEnabled {
+			return nil, true, fmt.Errorf("账号指定的代理 %s 已停用，先在代理页启用", p.Name)
+		}
+		return p, true, nil
+	}
+	pu, _ := url.Parse(norm)
+	p := &store.Proxy{Name: pu.Host, URL: norm}
+	if err := s.store.CreateProxy(ctx, s.enc, p); err != nil {
+		return nil, true, err
+	}
+	slog.InfoContext(ctx, "导入账号时添加了它指定的代理", "proxy_id", p.ID, "proxy", p.Name)
+	return p, true, nil
+}
+
 // importError 把导入失败写成管理端能直接显示的中文说明。
 func importError(w http.ResponseWriter, err error) {
 	var f *upstream.Failure
@@ -155,7 +195,10 @@ func (s *Service) adminImportAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), importTimeout)
 	defer cancel()
-	proxy, err := s.resolveProxyChoice(ctx, req.Proxy)
+	proxy, specified, err := s.importProxy(ctx, raw)
+	if err == nil && !specified {
+		proxy, err = s.resolveProxyChoice(ctx, req.Proxy)
+	}
 	if err != nil {
 		adminError(w, http.StatusBadRequest, err.Error())
 		return

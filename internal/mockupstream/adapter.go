@@ -30,11 +30,43 @@ const KindUnsupported upstream.Kind = "mock_unsupported"
 const tokenMaxLen = 512
 
 var (
-	_ upstream.Upstream      = (*Adapter)(nil)
-	_ upstream.QuotaReporter = (*Adapter)(nil)
-	_ upstream.KindLister    = (*Adapter)(nil)
-	_ upstream.Authorizer    = (*Adapter)(nil)
+	_ upstream.Upstream       = (*Adapter)(nil)
+	_ upstream.QuotaReporter  = (*Adapter)(nil)
+	_ upstream.KindLister     = (*Adapter)(nil)
+	_ upstream.Authorizer     = (*Adapter)(nil)
+	_ upstream.ProxySpecifier = (*Adapter)(nil)
 )
+
+// mockDocument 是带代理的凭据写法：{"token":"…","proxy":"http://…"}，proxy 为空串表示直连，没有这个字段表示没指定。
+type mockDocument struct {
+	Token string           `json:"token"`
+	Proxy *json.RawMessage `json:"proxy"`
+}
+
+// parseDocument 认出 JSON 写法的凭据；不是 JSON 时 ok 为 false（整段就是令牌）。
+func parseDocument(raw string) (doc mockDocument, ok bool, err error) {
+	raw = strings.TrimSpace(raw)
+	if !strings.HasPrefix(raw, "{") {
+		return doc, false, nil
+	}
+	if json.Unmarshal([]byte(raw), &doc) != nil {
+		return doc, true, fmt.Errorf("%w：JSON 格式不对", upstream.ErrInvalidCredential)
+	}
+	return doc, true, nil
+}
+
+// ImportProxy 取 JSON 凭据里的 proxy。
+func (a *Adapter) ImportProxy(raw string) (string, bool, error) {
+	doc, isDoc, err := parseDocument(raw)
+	if err != nil || !isDoc || doc.Proxy == nil {
+		return "", false, err
+	}
+	var proxy string
+	if json.Unmarshal(*doc.Proxy, &proxy) != nil {
+		return "", false, fmt.Errorf("%w：proxy 应是字符串", upstream.ErrInvalidCredential)
+	}
+	return proxy, true, nil
+}
 
 // RedirectURI 是假上游登录后跳回的地址：同真实上游的本机回调，服务不监听，管理员把地址栏里的地址粘贴回来。
 const RedirectURI = "http://127.0.0.1:1455/mock-callback"
@@ -86,9 +118,14 @@ func (a *Adapter) QuotaFromHeader(h http.Header, _ []upstream.QuotaWindow, _ tim
 	return windows, true
 }
 
-// Import 认出令牌，取模型目录和额度作为第一份快照。
+// Import 认出令牌（整段，或 JSON 写法里的 token），取模型目录和额度作为第一份快照。
 func (a *Adapter) Import(ctx context.Context, hc *http.Client, raw string) (*upstream.Imported, error) {
 	token := strings.TrimSpace(raw)
+	if doc, isDoc, err := parseDocument(raw); err != nil {
+		return nil, err
+	} else if isDoc {
+		token = strings.TrimSpace(doc.Token)
+	}
 	if token == "" || len(token) > tokenMaxLen || strings.IndexFunc(token, unicode.IsSpace) >= 0 {
 		return nil, fmt.Errorf("%w：应是一个不含空白的令牌", upstream.ErrInvalidCredential)
 	}
