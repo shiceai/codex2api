@@ -67,7 +67,7 @@ async function submit() {
     <!-- 背景：顶部的品牌色柔光，纯 CSS，离线可用。不铺网格之类的纹理，免得线条穿过文字干扰阅读 -->
     <div
       aria-hidden="true"
-      class="pointer-events-none absolute top-0 left-1/2 -z-10 h-80 w-[min(44rem,100%)] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#7a9dff]/25 blur-3xl"
+      class="pointer-events-none absolute top-0 left-1/2 -z-10 h-80 w-[min(44rem,100%)] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#3941ff]/20 blur-3xl"
     />
 
     <!-- 登录前也能切换主题、去仓库。ThemeToggle 的根不渲染元素，按钮直接排在这一行里 -->
