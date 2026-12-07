@@ -183,6 +183,11 @@ func parseImport(raw string) (importedTokens, error) {
 		}
 		v = list[0]
 	}
+	if m, ok := v.(map[string]any); ok {
+		if err := checkImportKind(m); err != nil {
+			return t, err
+		}
+	}
 	walkTokens(v, &t)
 	if t.pat != "" && t.access == "" && t.refresh == "" { // 同时有 OAuth 令牌时用能续期的 OAuth
 		t.access = t.pat

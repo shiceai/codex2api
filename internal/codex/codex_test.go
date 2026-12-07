@@ -168,6 +168,11 @@ func TestParseImport(t *testing.T) {
 		{name: "auth.json 的 PAT", raw: `{"auth_mode":"pat","personal_access_token":"at-xyz"}`, access: "at-xyz"},
 		{name: "PAT 不要附带的 refresh token", raw: `{"accessToken":"at-xyz","refreshToken":"rt-9"}`, access: "at-xyz"},
 		{name: "有 OAuth 令牌时不用 PAT", raw: `{"personal_access_token":"at-xyz","tokens":{"refresh_token":"rt-8"}}`, refresh: "rt-8"},
+		{name: "导出文件的一项", raw: `{"type":"sub2api-data","proxies":[],"accounts":[{"platform":"openai","type":"oauth","proxy_key":"p1",` +
+			`"credentials":{"access_token":"` + at + `","refresh_token":"rt-5","chatgpt_account_id":"acct-5"}}]}`,
+			access: at, refresh: "rt-5", acct: "acct-5"},
+		{name: "API Key 账号", raw: `{"platform":"openai","type":"apikey","credentials":{"api_key":"sk-x","refresh_token":"rt"}}`, bad: true},
+		{name: "别的平台的账号", raw: `{"platform":"anthropic","type":"oauth","credentials":{"refresh_token":"rt"}}`, bad: true},
 		{name: "accounts 多项", raw: `{"accounts":[{"refresh_token":"a"},{"refresh_token":"b"}]}`, bad: true},
 		{name: "没有令牌", raw: `{"OPENAI_API_KEY":"sk-x"}`, bad: true},
 		{name: "带空白的文本", raw: "not a token", bad: true},
