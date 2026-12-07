@@ -138,26 +138,26 @@ func expiry(jwt string) time.Time {
 // importedTokens 是从粘贴的凭据里取出的令牌。installation 是凭据里带的安装身份（登录添加时换令牌的结果里有），
 // 没有时导入生成一个。
 type importedTokens struct {
-	access, refresh, id, accountID, installation string
+	access, refresh, id, accountID, installation, pat string
 }
 
 // tokenMaxLen 是单个令牌的最大长度，防止把整段文本当成令牌。
 const tokenMaxLen = 16 << 10
 
 // parseImport 从管理端粘贴的凭据里取令牌。认的格式：
-//   - JSON：官方 auth.json（tokens 里的 access_token、refresh_token、id_token、account_id），token 三件套
-//     （驼峰或下划线写法，可以嵌在 tokens、credentials 等对象里），accounts 数组只有一项时取那一项；
-//   - 单个令牌：JWT 是 access token，其余是 refresh token。
+//   - JSON：官方 auth.json（tokens 里的 access_token、refresh_token、id_token、account_id，或 personal_access_token），
+//     token 三件套（驼峰或下划线写法，可以嵌在 tokens、credentials 等对象里），accounts 数组只有一项时取那一项；
+//   - 单个令牌：at- 开头的是 PAT，JWT 是 access token，其余是 refresh token。
 //
-// 至少要有 access token 或 refresh token。
+// 至少要有 access token 或 refresh token。PAT 当 access token，附带的 refresh token、id token 不要（PAT 不续期）。
 func parseImport(raw string) (importedTokens, error) {
 	raw = strings.TrimSpace(raw)
 	var t importedTokens
 	if !strings.HasPrefix(raw, "{") && !strings.HasPrefix(raw, "[") {
 		if raw == "" || len(raw) > tokenMaxLen || strings.IndexFunc(raw, unicode.IsSpace) >= 0 {
-			return t, fmt.Errorf("%w：应是 auth.json、token 三件套 JSON，或单个 access token、refresh token", upstream.ErrInvalidCredential)
+			return t, fmt.Errorf("%w：应是 auth.json、token 三件套 JSON，或单个 access token、refresh token、PAT", upstream.ErrInvalidCredential)
 		}
-		if _, ok := parseClaims(raw); ok {
+		if _, ok := parseClaims(raw); ok || isPAT(raw) {
 			t.access = raw
 		} else {
 			t.refresh = raw
@@ -184,6 +184,12 @@ func parseImport(raw string) (importedTokens, error) {
 		v = list[0]
 	}
 	walkTokens(v, &t)
+	if t.pat != "" && t.access == "" && t.refresh == "" { // 同时有 OAuth 令牌时用能续期的 OAuth
+		t.access = t.pat
+	}
+	if isPAT(t.access) {
+		t.refresh, t.id = "", ""
+	}
 	if t.access == "" && t.refresh == "" {
 		return t, fmt.Errorf("%w：没找到 access token 或 refresh token", upstream.ErrInvalidCredential)
 	}
@@ -211,6 +217,10 @@ func walkTokens(v any, t *importedTokens) {
 				dst = &t.id
 			case "account_id", "accountId", "chatgpt_account_id", "chatgptAccountId":
 				dst = &t.accountID
+			case "personal_access_token", "personalAccessToken":
+				if isPAT(s) {
+					dst = &t.pat
+				}
 			case "installation_id", "installationId":
 				if _, err := surfaceStableID(s); err == nil {
 					dst = &t.installation

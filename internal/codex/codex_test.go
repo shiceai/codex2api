@@ -90,6 +90,12 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f.rt = "rt-new"
 		_ = json.NewEncoder(w).Encode(map[string]string{"access_token": f.newAccess, "refresh_token": f.rt})
+	case whoamiPath:
+		if r.Header.Get("Authorization") != "Bearer at-good" || r.Header.Get("Originator") != clientOriginator {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = io.WriteString(w, `{"email":"pat@example.com","chatgpt_user_id":"user-2","chatgpt_account_id":"acct-2","chatgpt_plan_type":"plus","chatgpt_account_is_fedramp":false}`)
 	case "/backend-api/codex/models":
 		f.lastHeader = r.Header.Clone()
 		if r.URL.Query().Get("client_version") != clientVersion {
@@ -158,6 +164,10 @@ func TestParseImport(t *testing.T) {
 		{name: "data.accounts 一项", raw: `{"data":{"accounts":[{"refreshToken":"rt-4"}]}}`, refresh: "rt-4"},
 		{name: "单个 access token", raw: at, access: at},
 		{name: "单个 refresh token", raw: "rt_abc", refresh: "rt_abc"},
+		{name: "单个 PAT", raw: "at-abc123", access: "at-abc123"},
+		{name: "auth.json 的 PAT", raw: `{"auth_mode":"pat","personal_access_token":"at-xyz"}`, access: "at-xyz"},
+		{name: "PAT 不要附带的 refresh token", raw: `{"accessToken":"at-xyz","refreshToken":"rt-9"}`, access: "at-xyz"},
+		{name: "有 OAuth 令牌时不用 PAT", raw: `{"personal_access_token":"at-xyz","tokens":{"refresh_token":"rt-8"}}`, refresh: "rt-8"},
 		{name: "accounts 多项", raw: `{"accounts":[{"refresh_token":"a"},{"refresh_token":"b"}]}`, bad: true},
 		{name: "没有令牌", raw: `{"OPENAI_API_KEY":"sk-x"}`, bad: true},
 		{name: "带空白的文本", raw: "not a token", bad: true},
@@ -502,5 +512,37 @@ func TestOAuthLogin(t *testing.T) {
 	var fail *upstream.Failure
 	if !errors.As(err, &fail) || fail.Kind != upstream.KindClientError || !strings.Contains(fail.Message, "invalid_grant") {
 		t.Fatalf("授权码不对应是请求本身的问题：%v", err)
+	}
+}
+
+// PAT：导入时向认证服务查身份（不从令牌里认），凭据不带 refresh token；失效时不能续期，说明要换新的。被拒的 PAT 不导入。
+func TestImportPAT(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	f := &fakeBackend{}
+	a, hc := newTestAdapter(t, f, now)
+	ctx := context.Background()
+	imp, err := a.Import(ctx, hc, "at-good")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := parseCredential(imp.Credential)
+	if err != nil || imp.Identity != "acct-2/user-2" || c.Email != "pat@example.com" || c.RefreshToken != "" || c.AccessToken != "at-good" {
+		t.Fatalf("PAT 导入不对：%+v %+v %v", imp, c, err)
+	}
+	if got := f.lastHeader.Get("Chatgpt-Account-Id"); got != "acct-2" {
+		t.Fatalf("取快照没带 whoami 给的账号 ID：%q", got)
+	}
+	tok, err := a.Token(ctx, hc, upstream.Account{Credential: imp.Credential}, false)
+	if err != nil || tok.Access != "at-good" || !tok.Expires.IsZero() {
+		t.Fatalf("PAT 应直接可用：%+v %v", tok, err)
+	}
+	_, err = a.Token(ctx, hc, upstream.Account{Credential: imp.Credential}, true)
+	var fail *upstream.Failure
+	if !errors.As(err, &fail) || fail.Kind != upstream.KindUnauthorized || !strings.Contains(fail.Message, "PAT") {
+		t.Fatalf("PAT 失效应是凭据失效：%v", err)
+	}
+	_, err = a.Import(ctx, hc, "at-bad")
+	if !errors.As(err, &fail) || fail.Kind != upstream.KindUnauthorized {
+		t.Fatalf("被拒的 PAT 应不导入：%v", err)
 	}
 }

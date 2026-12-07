@@ -101,6 +101,10 @@ func (a *Adapter) Import(ctx context.Context, hc *http.Client, raw string) (*ups
 	}
 	exp := expiry(c.AccessToken)
 	switch {
+	case isPAT(c.AccessToken):
+		if err := a.patIdentity(ctx, hc, c); err != nil {
+			return nil, err
+		}
 	case c.AccessToken == "", !exp.IsZero() && exp.Sub(a.clock()) <= refreshMargin && c.RefreshToken != "":
 		if err := a.refresh(ctx, hc, c); err != nil {
 			return nil, err
@@ -136,8 +140,11 @@ func (a *Adapter) Token(ctx context.Context, hc *http.Client, acc upstream.Accou
 		if !force && c.AccessToken != "" && exp.After(now) {
 			return upstream.Token{Access: c.AccessToken, Expires: exp}, nil
 		}
-		f := upstream.NewFailure(http.StatusUnauthorized, upstream.KindUnauthorized,
-			"access token 已失效，账号没有 refresh token，无法续期", nil)
+		msg := "access token 已失效，账号没有 refresh token，无法续期"
+		if isPAT(c.AccessToken) {
+			msg = "PAT 已失效（过期或已撤销），要换新的重新导入"
+		}
+		f := upstream.NewFailure(http.StatusUnauthorized, upstream.KindUnauthorized, msg, nil)
 		return upstream.Token{}, &f
 	}
 	if err := a.refresh(ctx, hc, c); err != nil {
