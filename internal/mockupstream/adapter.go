@@ -2,10 +2,13 @@ package mockupstream
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 	"unicode"
@@ -30,7 +33,42 @@ var (
 	_ upstream.Upstream      = (*Adapter)(nil)
 	_ upstream.QuotaReporter = (*Adapter)(nil)
 	_ upstream.KindLister    = (*Adapter)(nil)
+	_ upstream.Authorizer    = (*Adapter)(nil)
 )
+
+// RedirectURI 是假上游登录后跳回的地址：同真实上游的本机回调，服务不监听，管理员把地址栏里的地址粘贴回来。
+const RedirectURI = "http://127.0.0.1:1455/mock-callback"
+
+// AuthURL 返回假上游的授权页（不用登录，直接跳回 RedirectURI 并带上授权码）。
+func (a *Adapter) AuthURL(state, verifier string) (string, string, error) {
+	sum := sha256.Sum256([]byte(verifier))
+	q := url.Values{"state": {state}, "code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "redirect_uri": {RedirectURI}}
+	return a.Base + "/v1/oauth/authorize?" + q.Encode(), "", nil
+}
+
+// Exchange 用授权码向假上游换令牌（/v1/oauth/token），令牌就是凭据。
+func (a *Adapter) Exchange(ctx context.Context, hc *http.Client, code, verifier, _ string) (string, error) {
+	body, _ := json.Marshal(map[string]string{"code": code, "code_verifier": verifier})
+	resp, err := outbound.Post(ctx, hc, a.Base+"/v1/oauth/token", body, func(h http.Header) {
+		h.Set("Content-Type", "application/json")
+	})
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode/100 != 2 {
+		f := a.Classify(resp.StatusCode, resp.Header, raw, time.Now())
+		return "", &f
+	}
+	var out struct {
+		Token string `json:"token"`
+	}
+	if json.Unmarshal(raw, &out) != nil || out.Token == "" {
+		return "", fmt.Errorf("mockupstream: token response has no token")
+	}
+	return out.Token, nil
+}
 
 // Kinds 列出假上游特有的失败分类。
 func (a *Adapter) Kinds() []upstream.Kind { return []upstream.Kind{KindUnsupported} }

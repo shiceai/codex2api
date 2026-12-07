@@ -6,9 +6,12 @@
 package mockupstream
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -75,7 +78,10 @@ type Server struct {
 	failCtl     map[string]int
 	// revoked 是生成请求回过 401 的令牌：刷新（/v1/token）也被拒，像上游作废了的凭据。
 	revoked map[string]bool
-	seq     int
+	// codes 是登录发出、还没换过的授权码，nextLogin 是下一次登录的账号（见 NextLogin）。
+	codes     map[string]oauthCode
+	nextLogin string
+	seq       int
 	// ControlDelay 是控制面请求（额度、模型目录）回复前先等的时间，测并发刷新用。
 	ControlDelay time.Duration
 }
@@ -85,7 +91,19 @@ func NewServer() *Server {
 	return &Server{script: map[string][]int{}, catalogs: map[string][]string{}, quota: map[string][]Window{},
 		headerQuota: map[string][]Window{},
 		plans:       map[string]Plan{}, gen: map[string]int{}, control: map[string]int{}, bodies: map[string]map[string]any{},
-		headers: map[string]http.Header{}, failCtl: map[string]int{}, revoked: map[string]bool{}}
+		headers: map[string]http.Header{}, failCtl: map[string]int{}, revoked: map[string]bool{}, codes: map[string]oauthCode{}}
+}
+
+// oauthCode 是一个授权码：登录时的 PKCE challenge 和换到的令牌。
+type oauthCode struct {
+	challenge, token string
+}
+
+// NextLogin 指定下一次登录（授权页）登录的账号令牌；不指定时每次登录一个新账号（oauth_序号）。
+func (s *Server) NextLogin(token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nextLogin = token
 }
 
 // Script 给账号排一串响应（HTTP 状态码或上面的特殊值），每次生成请求取一个，用完后正常回复。
@@ -162,6 +180,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.listModels(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/token":
 		s.refreshToken(w, r)
+	case r.Method == http.MethodGet && r.URL.Path == "/v1/oauth/authorize":
+		s.authorize(w, r)
+	case r.Method == http.MethodPost && r.URL.Path == "/v1/oauth/token":
+		s.exchangeCode(w, r)
 	default:
 		http.NotFound(w, r)
 	}
@@ -394,6 +416,47 @@ func (s *Server) refreshToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"access_token": token})
+}
+
+// authorize 是假上游的授权页：不用登录，直接跳回 redirect_uri，带上授权码和 state。
+func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	redirect, err := url.Parse(q.Get("redirect_uri"))
+	if err != nil || redirect.Host == "" || q.Get("state") == "" || q.Get("code_challenge") == "" {
+		writeError(w, BadRequest)
+		return
+	}
+	s.mu.Lock()
+	s.seq++
+	code := fmt.Sprintf("code_%d", s.seq)
+	token := s.nextLogin
+	if token == "" {
+		token = fmt.Sprintf("oauth_%d", s.seq)
+	}
+	s.nextLogin = ""
+	s.codes[code] = oauthCode{challenge: q.Get("code_challenge"), token: token}
+	s.mu.Unlock()
+	redirect.RawQuery = url.Values{"code": {code}, "state": {q.Get("state")}}.Encode()
+	http.Redirect(w, r, redirect.String(), http.StatusFound)
+}
+
+// exchangeCode 用授权码换令牌（{"code","code_verifier"}）：授权码只能用一次，verifier 要和登录时的 challenge 对上。
+func (s *Server) exchangeCode(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Code     string `json:"code"`
+		Verifier string `json:"code_verifier"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	s.mu.Lock()
+	c, ok := s.codes[req.Code]
+	delete(s.codes, req.Code)
+	s.mu.Unlock()
+	sum := sha256.Sum256([]byte(req.Verifier))
+	if !ok || base64.RawURLEncoding.EncodeToString(sum[:]) != c.challenge {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_grant", "message": "Invalid authorization code."}})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"token": c.token})
 }
 
 // writeError 按假上游的错误体格式回一个错误：{"error":{"code","message"}}。

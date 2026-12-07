@@ -286,6 +286,12 @@ export interface ImportResult {
   created: boolean
   reenabled: boolean
 }
+// OAuthStart 是登录添加账号的授权会话：授权链接和到期时间（Unix 毫秒），完成时带上 session_id。
+export interface OAuthStart {
+  session_id: string
+  auth_url: string
+  expires_at: number
+}
 // AccountStats 是账号详情的统计，按每次上游尝试算：各模型的尝试次数、成功次数、成功尝试的平均耗时，
 // 以及最近的失败尝试（usage_id 是所在的用量记录，可打开调用详情）。
 export interface ModelAttemptStat {

@@ -37,6 +37,8 @@ type Service struct {
 	adminAllow []netip.Prefix
 	// guard 记各地址的错误管理口令，太多时锁定（见 adminguard.go）。
 	guard *adminGuard
+	// oauth 是登录添加账号的授权会话（见 oauth.go），零值可用。
+	oauth oauthSessions
 	// build 是版本信息，启动时读一次（见 session.go）。
 	build buildInfo
 	// upgrade 查新版本、执行在线升级（见 system.go）。

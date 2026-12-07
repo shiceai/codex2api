@@ -55,6 +55,7 @@ import type {
   WarmupResponse,
   WarmupState,
 } from '@/api/client'
+import { upstreamAccount } from '@/lib/brand'
 
 export const DEMO_PASSWORD = 'demo'
 
@@ -1016,6 +1017,9 @@ on('POST', '/accounts/import', (_m, _q, b): ImportResult => {
   accounts.push(a)
   return { account: accountView(a), created: true, reenabled: false }
 })
+const noOAuth = () => fail(400, `演示站不能真的登录 ${upstreamAccount}，可以在"粘贴凭据"里随便填一行令牌体验添加账号`)
+on('POST', '/accounts/oauth/start', noOAuth)
+on('POST', '/accounts/oauth/complete', noOAuth)
 
 const groupView = (g: DemoGroup): AccountGroup => ({
   ...g, updated_at: g.created_at,

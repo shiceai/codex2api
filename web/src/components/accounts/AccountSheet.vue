@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { RefreshCw, Stethoscope } from '@lucide/vue'
+import { KeyRound, RefreshCw, Stethoscope } from '@lucide/vue'
 import { api, type Account, type AccountGroup, type AccountStats, type Proxy, type WarmupState } from '@/api/client'
 import AccountGroupPicker from './AccountGroupPicker.vue'
 import AccountTagsPicker from './AccountTagsPicker.vue'
@@ -42,7 +42,7 @@ const props = defineProps<{
   tagSuggestions: string[]
 }>()
 // changed：检测改变了账号状态（冷却、停用、启用），列表要刷新。
-const emit = defineEmits<{ sync: [id: number]; changed: []; models: [] }>()
+const emit = defineEmits<{ sync: [id: number]; changed: []; models: []; reauthorize: [] }>()
 
 // 关闭时保留最后显示的账号，淡出动画里不变空。
 const shown = ref<Account | null>(null)
@@ -118,6 +118,7 @@ const concurrencyText = computed(() =>
             <Button variant="outline" size="sm" :disabled="syncing" @click="emit('sync', shown.id)">
               <RefreshCw :class="syncing && 'animate-spin'" />同步
             </Button>
+            <Button variant="outline" size="sm" @click="emit('reauthorize')"><KeyRound />重新授权</Button>
           </div>
         </SheetHeader>
 

@@ -182,6 +182,18 @@ const emptyText = computed(() => {
 })
 
 const showAdd = ref(false)
+// 添加弹窗的标签页；reauthOf 是要重新授权的账号（为 null 时弹窗是添加账号）。
+const addTab = ref<'login' | 'import'>('login')
+const reauthOf = ref<Account | null>(null)
+function openAdd() {
+  reauthOf.value = null
+  showAdd.value = true
+}
+// 重新授权：登录同一个上游账号换上新凭据，凭据失效被停用的同时重新启用。
+function reauthorize(a: Account) {
+  reauthOf.value = a
+  showAdd.value = true
+}
 // 代理列表：添加账号、分配代理、详情改绑时选。
 const proxies = ref<Proxy[]>([])
 const showAssign = ref(false)
@@ -202,9 +214,10 @@ function onTagChanged(from: string, to: string) {
   if (tagFilter.value.toLowerCase() === from.toLowerCase()) setFilter('tag', to)
   load()
 }
-// 同步时凭据已失效或账号被上游停用（账号已被停用），提示多停留一会儿。
-function revokedToast(e: unknown): ExternalToast {
+// 同步时凭据已失效或账号被上游停用（账号已被停用），提示多停留一会儿；知道是哪个账号、凭据失效时给"重新授权"按钮。
+function revokedToast(e: unknown, a?: Account): ExternalToast {
   if (!(e instanceof ApiError) || (e.code !== 'invalid_key' && e.code !== 'suspended')) return {}
+  if (a && e.code === 'invalid_key') return { duration: 15000, action: { label: '重新授权', onClick: () => reauthorize(a) } }
   return { duration: 15000 }
 }
 // 详情面板里的账号；列表刷新后换成新数据，账号被删除时关闭。点邮箱打开，邮箱悬停出下划线。
@@ -259,7 +272,7 @@ async function act(a: Account, what: string, fn: () => Promise<unknown>) {
   try {
     await fn()
   } catch (e) {
-    toastError(`${what}失败：${accountLabel(a)}`, e, revokedToast(e))
+    toastError(`${what}失败：${accountLabel(a)}`, e, revokedToast(e, a))
   } finally {
     busy.value = null
   }
@@ -443,7 +456,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
       <!-- 分组、标签：手机上顶栏放不下，只显示图标 -->
       <Button variant="outline" size="sm" class="max-sm:px-2" @click="showGroups = true"><Folders /><span class="max-sm:sr-only">分组</span></Button>
       <Button variant="outline" size="sm" class="max-sm:px-2" @click="showTagManager = true"><Tags /><span class="max-sm:sr-only">标签</span></Button>
-      <Button size="sm" @click="showAdd = true"><Plus />添加账号</Button>
+      <Button size="sm" @click="openAdd"><Plus />添加账号</Button>
     </PageActions>
 
     <LoadError v-if="loadError" :message="loadError" />
@@ -722,7 +735,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
       </Button>
     </SelectionBar>
 
-    <AddAccountDialog v-model:open="showAdd" :proxies="proxies" @added="load" />
+    <AddAccountDialog v-model:open="showAdd" v-model:tab="addTab" :proxies="proxies" :reauth="reauthOf" @added="load" />
     <AssignProxyDialog v-model:open="showAssign" :ids="[...selected]" :proxies="proxies" @done="load" />
     <ProbeDialog v-if="probeAccount" v-model:open="probeOpen" :account="probeAccount" @changed="load" />
     <GroupsDialog v-model:open="showGroups" :groups="groups" @changed="load" />
@@ -749,6 +762,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
       @sync="sync"
       @changed="load"
       @models="modelsOf = detail"
+      @reauthorize="detail && reauthorize(detail)"
     />
     <AccountModelsDialog v-model:account="modelsOf" />
   </div>

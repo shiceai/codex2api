@@ -15,6 +15,7 @@ import (
 	"github.com/shiceai/codex2api/internal/relay"
 	"github.com/shiceai/codex2api/internal/store"
 	"github.com/shiceai/codex2api/internal/upgrade"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
 // 告警通知（"设置 → 通知"）：渠道存在 notify_channels 表（配置加密），哪些事件要通知、实例名称、时区存在
@@ -305,11 +306,15 @@ func (s *Service) relayEventMessage(ctx context.Context, e relay.Event) (notify.
 		}, true
 	case relay.EventTokenInvalid:
 		account, _ := s.notifyAccount(ctx, e.AccountID)
+		how := "账号已自动停用；在管理端重新导入有效的凭据即可启用"
+		if _, ok := s.relay.Upstream().(upstream.Authorizer); ok {
+			how = "账号已自动停用；在管理端重新授权或重新导入有效的凭据即可启用"
+		}
 		return notify.Message{
 			Event: notify.EventTokenInvalid, Title: "账号的凭据已失效", At: e.At,
 			Fields: []notify.Field{
 				{Label: "账号", Value: account},
-				{Label: "处理", Value: "账号已自动停用；在管理端重新导入有效的凭据即可启用"},
+				{Label: "处理", Value: how},
 			},
 			Key: key(e.Type, e.AccountID), Throttle: accountThrottle,
 		}, true

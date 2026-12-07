@@ -30,10 +30,18 @@ type importResult struct {
 	Reenabled bool `json:"reenabled"`
 }
 
+// wrongAccountError 是重新授权时登录了另一个上游账号，got 是登录的那个账号的称呼。
+type wrongAccountError struct{ got string }
+
+func (e *wrongAccountError) Error() string {
+	return "登录的是 " + e.got + "，不是要重新授权的这个账号，请换成这个账号登录"
+}
+
 // importCredential 用一份凭据添加账号：先交给上游适配核对（认出账号、取第一份快照），新账号建账号；已导入过的
 // （同一个上游身份）换上这次的凭据并重新同步，沿用绑定的代理，因凭据无效被自动停用的同时重新启用，手动停用、
 // 被上游停用的保持停用。proxy 是新账号要绑定的代理（nil 为直连），核对就经它出网（已导入过的账号也是）。
-func (s *Service) importCredential(ctx context.Context, raw string, proxy *store.Proxy) (importResult, error) {
+// target 非 nil 时是重新授权这个账号：凭据必须是同一个上游账号的，否则不改动、返回 *wrongAccountError。
+func (s *Service) importCredential(ctx context.Context, raw string, proxy *store.Proxy, target *store.Account) (importResult, error) {
 	proxyURL := ""
 	if proxy != nil {
 		proxyURL = proxy.URL
@@ -45,6 +53,9 @@ func (s *Service) importCredential(ctx context.Context, raw string, proxy *store
 	imp, err := s.relay.Upstream().Import(ctx, rt.Control, raw)
 	if err != nil {
 		return importResult{}, err
+	}
+	if target != nil && imp.Identity != target.Identity {
+		return importResult{}, &wrongAccountError{got: imp.Hint}
 	}
 	existing, err := s.store.GetAccountByIdentity(ctx, s.enc, imp.Identity)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -93,7 +104,10 @@ func (s *Service) importCredential(ctx context.Context, raw string, proxy *store
 // importError 把导入失败写成管理端能直接显示的中文说明。
 func importError(w http.ResponseWriter, err error) {
 	var f *upstream.Failure
+	var wrong *wrongAccountError
 	switch {
+	case errors.As(err, &wrong):
+		adminError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, upstream.ErrInvalidCredential):
 		adminError(w, http.StatusBadRequest, err.Error())
 	case errors.As(err, &f) && f.Kind == upstream.KindUnauthorized:
@@ -146,7 +160,7 @@ func (s *Service) adminImportAccount(w http.ResponseWriter, r *http.Request) {
 		adminError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	res, err := s.importCredential(ctx, raw, proxy)
+	res, err := s.importCredential(ctx, raw, proxy, nil)
 	if err != nil {
 		slog.WarnContext(ctx, "导入账号失败", "err", err)
 		importError(w, err)

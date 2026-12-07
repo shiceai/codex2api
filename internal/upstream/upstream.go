@@ -1,4 +1,4 @@
-// Package upstream 是通用层看到的上游：上游适配实现的接口（凭据导入、取令牌、刷新额度和模型目录、发请求、失败分类），
+// Package upstream 是通用层看到的上游：上游适配实现的接口（凭据导入、登录授权、取令牌、刷新额度和模型目录、发请求、失败分类），
 // 以及双方共用的数据形态（模型目录、额度窗口、用量、失败分类）。通用层只认这里的东西，不出现某个上游的特例。
 //
 // 中间格式是 OpenAI Responses：入站把客户端请求转成 Responses 请求体交给执行层，适配把上游的响应解包成 Responses 的
@@ -133,6 +133,16 @@ type QuotaReporter interface {
 // 通用层把它们归到上游返回的失败（用量的失败来源、按来源筛选）。
 type KindLister interface {
 	Kinds() []Kind
+}
+
+// Authorizer 是适配可以另外实现的接口：在浏览器里登录上游账号来添加账号（OAuth 授权码加 PKCE）。通用层管授权会话
+// （生成 state 和 PKCE 的 code_verifier，会话限时、只能完成一次）、核对回调里的 state；适配给出授权链接、用授权码换凭据。
+// 回调地址是上游登记的本机地址，服务不监听：浏览器跳过去打不开，管理员把地址栏里的地址粘贴回来。
+type Authorizer interface {
+	// AuthURL 返回授权链接。session 是适配要留到换凭据时用的数据（通用层只保存不解读），不需要时为空。
+	AuthURL(state, verifier string) (authURL, session string, err error)
+	// Exchange 用回调里的授权码换凭据，返回的凭据交给 Import 按导入流程核对、添加。上游拒绝时返回 *Failure。
+	Exchange(ctx context.Context, hc *http.Client, code, verifier, session string) (string, error)
 }
 
 // ErrInvalidCredential 表示导入的凭据格式不对（没联网就发现了）。适配用 fmt.Errorf("%w：…", ErrInvalidCredential)

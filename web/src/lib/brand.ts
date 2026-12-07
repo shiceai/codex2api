@@ -3,3 +3,6 @@ export const appName = 'Codex2API'
 
 // 项目仓库地址（侧边栏的 GitHub 按钮）。
 export const repoUrl = 'https://github.com/shiceai/codex2api'
+
+// 上游账号的叫法：登录添加账号时的说明（"用要添加的 ChatGPT 账号登录"）。
+export const upstreamAccount = 'ChatGPT'
