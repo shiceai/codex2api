@@ -1,11 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <!-- 图形同 src/components/LogoMark.vue；浏览器是深色时换成亮一点的橙，深色标签栏上也看得清。 -->
-  <style>
-    .bg { fill: #c2410c }
-    @media (prefers-color-scheme: dark) {
-      .bg { fill: #f97316 }
-    }
-  </style>
-  <rect class="bg" width="32" height="32" rx="8" />
-  <path d="M17 12.19A7 7 0 1 0 17 24.31M22.5 24.25V6.75M19.5 9.75 22.5 6.75l3 3" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+  <!-- 图形同 src/components/LogoMark.vue：Codex 品牌渐变底，浅色、深色标签栏共用。 -->
+  <defs>
+    <linearGradient id="bg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="32">
+      <stop stop-color="#B1A7FF" />
+      <stop offset=".5" stop-color="#7A9DFF" />
+      <stop offset="1" stop-color="#3941FF" />
+    </linearGradient>
+  </defs>
+  <rect width="32" height="32" rx="8" fill="url(#bg)" />
+  <path d="M10 8a2 2 0 0 0-2 2v4a2 2 0 0 1-2 2 2 2 0 0 1 2 2v4a2 2 0 0 0 2 2M22 8a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0-2 2v4a2 2 0 0 1-2 2M11.5 12l4 4-4 4M17.5 20h3" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
 </svg>
