@@ -88,14 +88,17 @@ func (a *Adapter) clock() time.Time {
 }
 
 // Import 认出粘贴的凭据（见 parseImport）：没有 access token 或它已过期时用 refresh token 换一份，从令牌里认出账号，
-// 生成安装身份，再取模型目录和额度作为第一份快照。
+// 生成安装身份（凭据里带了的沿用），再取模型目录和额度作为第一份快照。
 func (a *Adapter) Import(ctx context.Context, hc *http.Client, raw string) (*upstream.Imported, error) {
 	t, err := parseImport(raw)
 	if err != nil {
 		return nil, err
 	}
 	c := &credential{AccessToken: t.access, RefreshToken: t.refresh, IDToken: t.id, AccountID: t.accountID,
-		InstallationID: newInstallationID()}
+		InstallationID: t.installation}
+	if c.InstallationID == "" {
+		c.InstallationID = newInstallationID()
+	}
 	exp := expiry(c.AccessToken)
 	switch {
 	case c.AccessToken == "", !exp.IsZero() && exp.Sub(a.clock()) <= refreshMargin && c.RefreshToken != "":

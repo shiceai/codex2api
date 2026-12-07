@@ -2,12 +2,14 @@ package codex
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -49,6 +51,10 @@ type fakeBackend struct {
 	genStatus   int
 	genBody     string
 	usageStatus int
+	// authCode、authVerifier 是登录换令牌时认的授权码和 PKCE verifier，lastForm 是收到的表单。
+	authCode     string
+	authVerifier string
+	lastForm     url.Values
 }
 
 func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -56,6 +62,17 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	switch r.URL.Path {
 	case "/oauth/token":
+		if strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
+			_ = r.ParseForm()
+			f.lastForm = r.PostForm
+			if r.PostForm.Get("code") != f.authCode || r.PostForm.Get("code_verifier") != f.authVerifier {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, `{"error":"invalid_grant","error_description":"Invalid authorization code"}`)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"access_token": f.newAccess, "refresh_token": "rt-login", "id_token": "x.y.z"})
+			return
+		}
 		var req map[string]string
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		if req["client_id"] != oauthClientID || req["grant_type"] != "refresh_token" {
@@ -427,5 +444,63 @@ func TestPlan(t *testing.T) {
 		if got := [2]string{planName(plan), planTier(plan)}; got != want {
 			t.Errorf("%q: got %v want %v", plan, got, want)
 		}
+	}
+}
+
+// 登录添加：授权链接套在桌面版登录页里，带 PKCE challenge、state、回调地址和由安装身份算出的稳定 ID；换令牌用表单，
+// 结果交给 Import 后沿用授权页的安装身份。授权码不对时是请求本身的问题，说明里带上游的原因。
+func TestOAuthLogin(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	f := &fakeBackend{authCode: "code-1", authVerifier: "verifier-1"}
+	f.newAccess = accessToken(t, now.Add(10*24*time.Hour), "plus")
+	a, hc := newTestAdapter(t, f, now)
+	ctx := context.Background()
+
+	link, session, err := a.AuthURL("st-1", "verifier-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(link)
+	if u.Host != "chatgpt.com" || u.Path != "/codex/desktop-auth" || u.Query().Get("no_universal_links") != "1" {
+		t.Fatalf("外层登录页不对：%s", link)
+	}
+	inner, _ := url.Parse(u.Query().Get("authorize_url"))
+	q := inner.Query()
+	sum := sha256.Sum256([]byte("verifier-1"))
+	stable, err := surfaceStableID(session)
+	if err != nil || len(stable) != 36 || stable[14] != '4' {
+		t.Fatalf("稳定 ID 不对：%q %v", stable, err)
+	}
+	for k, want := range map[string]string{"response_type": "code", "client_id": oauthClientID, "redirect_uri": redirectURI,
+		"state": "st-1", "code_challenge": base64.RawURLEncoding.EncodeToString(sum[:]), "code_challenge_method": "S256",
+		"scope": authScope, "originator": clientOriginator, "source_surface_stable_id": stable, "codex_origin_stable_id": stable} {
+		if q.Get(k) != want {
+			t.Errorf("授权参数 %s = %q，应是 %q", k, q.Get(k), want)
+		}
+	}
+	if inner.Host != "auth.openai.com" || inner.Path != "/oauth/authorize" {
+		t.Fatalf("授权地址不对：%s", inner)
+	}
+
+	cred, err := a.Exchange(ctx, hc, "code-1", "verifier-1", session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.lastForm.Get("grant_type") != "authorization_code" || f.lastForm.Get("redirect_uri") != redirectURI || f.lastForm.Get("client_id") != oauthClientID {
+		t.Fatalf("换令牌的表单不对：%v", f.lastForm)
+	}
+	imp, err := a.Import(ctx, hc, cred)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := parseCredential(imp.Credential)
+	if err != nil || c.InstallationID != session || c.RefreshToken != "rt-login" || imp.Identity != "acct-1/user-1" || f.refreshes != 0 {
+		t.Fatalf("登录得到的凭据不对：%+v %v refreshes=%d", c, err, f.refreshes)
+	}
+
+	_, err = a.Exchange(ctx, hc, "code-x", "verifier-1", session)
+	var fail *upstream.Failure
+	if !errors.As(err, &fail) || fail.Kind != upstream.KindClientError || !strings.Contains(fail.Message, "invalid_grant") {
+		t.Fatalf("授权码不对应是请求本身的问题：%v", err)
 	}
 }

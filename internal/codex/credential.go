@@ -135,9 +135,10 @@ func expiry(jwt string) time.Time {
 	return time.Time{}
 }
 
-// importedTokens 是从粘贴的凭据里取出的令牌。
+// importedTokens 是从粘贴的凭据里取出的令牌。installation 是凭据里带的安装身份（登录添加时换令牌的结果里有），
+// 没有时导入生成一个。
 type importedTokens struct {
-	access, refresh, id, accountID string
+	access, refresh, id, accountID, installation string
 }
 
 // tokenMaxLen 是单个令牌的最大长度，防止把整段文本当成令牌。
@@ -210,6 +211,10 @@ func walkTokens(v any, t *importedTokens) {
 				dst = &t.id
 			case "account_id", "accountId", "chatgpt_account_id", "chatgptAccountId":
 				dst = &t.accountID
+			case "installation_id", "installationId":
+				if _, err := surfaceStableID(s); err == nil {
+					dst = &t.installation
+				}
 			}
 			if dst != nil && *dst == "" && s != "" && len(s) <= tokenMaxLen {
 				*dst = s
