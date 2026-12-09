@@ -289,3 +289,48 @@ func TestUsageFailureSource(t *testing.T) {
 		t.Fatalf("不认识的状态应返回 400：%d", resp.StatusCode)
 	}
 }
+
+// 用量页的统计卡片：合计跟着筛选条件走（和记录列表一致），累计是全部用量、不随筛选变化。
+func TestUsageSummary(t *testing.T) {
+	svc, st := newTestService(t)
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	ctx := context.Background()
+	now := time.Now().UnixMilli()
+	day := (24 * time.Hour).Milliseconds()
+	ms := func(v int64) *int64 { return &v }
+	if err := st.InsertUsage(ctx,
+		&store.UsageRecord{RequestModel: "m1", StatusCode: 200, PromptTokens: 100, OutputTokens: 20, CachedTokens: ms(40), TotalTokens: 120,
+			CostNanos: ms(1000), Stream: true, CreatedAt: now - 1000},
+		&store.UsageRecord{RequestModel: "m1", StatusCode: 429, CreatedAt: now - 2000},
+		&store.UsageRecord{RequestModel: "m2", StatusCode: 200, PromptTokens: 10, OutputTokens: 5, TotalTokens: 15, CreatedAt: now - 3000},
+		&store.UsageRecord{RequestModel: "m1", StatusCode: 200, TotalTokens: 7, CostNanos: ms(70), CreatedAt: now - day - 1000}, // 昨天
+	); err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		Summary store.UsageSummary `json:"summary"`
+		Totals  store.UsageTotals  `json:"totals"`
+	}
+	since := now - time.Hour.Milliseconds()
+	decode(t, doReq(t, srv, http.MethodGet, fmt.Sprintf("/api/admin/usage/summary?since=%d", since), nil, ""), &v)
+	if s := v.Summary; s.Requests != 3 || s.Successes != 2 || s.PromptTokens != 110 || s.OutputTokens != 25 || s.CachedTokens != 40 ||
+		s.TotalTokens != 135 || s.CostNanos != 1000 || s.Unpriced != 1 {
+		t.Fatalf("summary = %+v", s)
+	}
+	if v.Totals.Requests != 4 || v.Totals.TotalTokens != 142 || v.Totals.Since != now-day-1000 {
+		t.Fatalf("totals = %+v", v.Totals)
+	}
+	// 筛选：模型、类型、时间段（昨天）；累计不变。
+	decode(t, doReq(t, srv, http.MethodGet, fmt.Sprintf("/api/admin/usage/summary?since=%d&model=m1&stream=stream", since), nil, ""), &v)
+	if v.Summary.Requests != 1 || v.Summary.TotalTokens != 120 || v.Totals.Requests != 4 {
+		t.Fatalf("filtered = %+v %+v", v.Summary, v.Totals)
+	}
+	decode(t, doReq(t, srv, http.MethodGet, fmt.Sprintf("/api/admin/usage/summary?since=%d&until=%d", now-2*day, since), nil, ""), &v)
+	if v.Summary.Requests != 1 || v.Summary.CostNanos != 70 {
+		t.Fatalf("yesterday = %+v", v.Summary)
+	}
+	if resp := doReq(t, srv, http.MethodGet, "/api/admin/usage/summary?status=bad", nil, ""); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("bad status: %d", resp.StatusCode)
+	}
+}

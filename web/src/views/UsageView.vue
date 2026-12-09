@@ -2,8 +2,8 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { RefreshCw, X, Database, FileText } from '@lucide/vue'
-import { api, errorMessage, type UsageLog } from '@/api/client'
-import { cn, fmtDuration, fmtNum, fmtShortTime, fmtTime, fmtTokens, todayStart } from '@/lib/utils'
+import { api, errorMessage, type UsageLog, type UsageStats } from '@/api/client'
+import { cn, fmtDuration, fmtNum, fmtShortTime, fmtTime, fmtTokens, todayStart, yesterdayStart } from '@/lib/utils'
 import { fmtCost, tierLabel } from '@/lib/cost'
 import { stickyActionCell, stickyActionHead, useColumnPrefs, type ColumnDef } from '@/lib/columns'
 import { Badge } from '@/components/ui/badge'
@@ -27,14 +27,17 @@ import UpstreamWSIcon from '@/components/usage/UpstreamWSIcon.vue'
 import UsageDetailDialog from '@/components/usage/UsageDetailDialog.vue'
 import UsageStatus from '@/components/usage/UsageStatus.vue'
 import UsageSearch from '@/components/usage/UsageSearch.vue'
+import UsageStatCards from '@/components/usage/UsageStatCards.vue'
 import { clientWS, PROBE_KEY_ID, PROBE_KEY_LABEL, rateOf, reasoningClass, reasoningText, uaShort } from '@/lib/usage'
 
-type RangeKey = '1h' | 'today' | '24h' | '7d' | '30d'
+type RangeKey = 'today' | 'yesterday' | '1h' | '24h' | '7d' | '30d'
 type Dimension = 'model' | 'account' | 'apiKey'
 
-// 时间范围：今日（默认，放最前）和概览页一样从浏览器时区的今天零点算起；其余按时长往前推，从短到长。
+// 时间范围：今日（默认，放最前）、昨日和概览页一样按浏览器时区的自然日算（昨日是昨天零点到今天零点）；其余按时长
+// 往前推，从短到长。
 const ranges: { value: RangeKey; label: string; ms?: number }[] = [
   { value: 'today', label: '今日' },
+  { value: 'yesterday', label: '昨日' },
   { value: '1h', label: '1 小时', ms: 3600_000 },
   { value: '24h', label: '24 小时', ms: 24 * 3600_000 },
   { value: '7d', label: '7 天', ms: 7 * 86400_000 },
@@ -76,6 +79,8 @@ const labelOf = Object.fromEntries(columnDefs.map((d) => [d.key, d.label]))
 const route = useRoute()
 const range = ref<RangeKey>('today')
 const logs = ref<UsageLog[]>([])
+// 统计卡片的数据：换时间范围、筛选或刷新时重算，翻页、改每页条数不重算。
+const stats = ref<UsageStats | null>(null)
 const total = ref(0)
 const page = ref(1)
 const loading = ref(false)
@@ -95,8 +100,9 @@ const protocol = ref<'all' | 'anthropic' | 'openai' | 'openai_responses'>('all')
 const dimFilters = ref<Partial<Record<Dimension, DimFilter>>>({})
 const activeDims = computed(() => (['model', 'account', 'apiKey'] as const).filter((d) => dimFilters.value[d]))
 const requestId = ref('')
-// 本次查询的起点：换时间范围或刷新时更新，翻页、筛选沿用，保证分页结果稳定。
+// 本次查询的起点和终点（0 是到现在）：换时间范围或刷新时更新，翻页、筛选沿用，保证分页结果稳定。
 const since = ref(0)
+const until = ref(0)
 
 // 详情弹窗当前显示的记录 ID，null 表示关闭。
 const detailId = ref<number | null>(null)
@@ -136,12 +142,10 @@ function optTokens(v: number | null): string {
 
 // --- 数据 ---
 
-function logsQuery(): string {
-  const q = new URLSearchParams({
-    since: String(since.value),
-    limit: String(pageSize.value),
-    offset: String((page.value - 1) * pageSize.value),
-  })
+// filterQuery 是记录列表和统计共用的条件：时间范围和各项筛选。
+function filterQuery(): URLSearchParams {
+  const q = new URLSearchParams({ since: String(since.value) })
+  if (until.value) q.set('until', String(until.value))
   if (status.value !== 'all') q.set('status', status.value)
   if (stream.value !== 'all') q.set('stream', stream.value)
   if (protocol.value !== 'all') q.set('protocol', protocol.value)
@@ -150,6 +154,12 @@ function logsQuery(): string {
   if (f.model) q.set('model', f.model.value)
   if (f.account) q.set('account_id', String(f.account.id))
   if (f.apiKey) q.set('api_key_id', String(f.apiKey.id))
+  return q
+}
+function logsQuery(): string {
+  const q = filterQuery()
+  q.set('limit', String(pageSize.value))
+  q.set('offset', String((page.value - 1) * pageSize.value))
   return q.toString()
 }
 
@@ -168,11 +178,20 @@ async function loadLogs() {
   }
 }
 
+async function loadStats() {
+  try {
+    stats.value = await api.get<UsageStats>(`/api/admin/usage/summary?${filterQuery()}`)
+  } catch (e) {
+    handle(e)
+  }
+}
+
 // 刷新：按当前时间范围重新取起点再查。
 function reload() {
   const ms = ranges.find((r) => r.value === range.value)?.ms
-  since.value = ms ? Date.now() - ms : todayStart()
-  return loadLogs()
+  since.value = ms ? Date.now() - ms : range.value === 'yesterday' ? yesterdayStart() : todayStart()
+  until.value = range.value === 'yesterday' ? todayStart() : 0
+  return Promise.all([loadLogs(), loadStats()])
 }
 // 从别的页面跳过来时带的筛选（如 Key 详情的"在用量页查看"、被拒上下文的"查看首次被拒的用量"）：range、
 // api_key_id 和显示用的 key_label、request_id。
@@ -224,6 +243,7 @@ function setProtocol(v: typeof protocol.value) {
 function applyFilters() {
   page.value = 1
   loadLogs()
+  loadStats()
 }
 function filterBy(dim: Dimension, id: number, value: string, label: string) {
   const f = dimFilters.value[dim]
@@ -269,7 +289,8 @@ function goPage(p: number) {
 }
 function setPageSize(n: number) {
   pageSize.value = n
-  applyFilters()
+  page.value = 1
+  loadLogs()
 }
 
 const clickable = 'cursor-pointer decoration-dotted underline-offset-2 hover:underline'
@@ -343,6 +364,9 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
         </Badge>
         <Button variant="link" size="xs" class="h-6 px-1 text-muted-foreground" @click="clearFilters">清除全部筛选</Button>
       </div>
+
+      <!-- 统计：当前时间范围和筛选条件下的合计，右格是全部累计 -->
+      <UsageStatCards :summary="stats?.summary ?? null" :totals="stats?.totals ?? null" />
 
       <!-- 内容区窄于 56rem（@4xl，按内容区宽度切换）：记录卡片，字段固定。默认列实测约需 100rem，宽屏也常放不下，
            表格靠横向滚动、操作列固定在最右 -->

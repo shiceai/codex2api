@@ -58,14 +58,12 @@ func (s *Service) adminUsageModels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"models": out})
 }
 
-// adminUsageLogs 按条件分页返回用量记录：status=success|error，stream=stream|sync，
-// model、account_id、api_key_id、request_id 精确匹配，limit 最大 200。
-func (s *Service) adminUsageLogs(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
+// usageFilter 解析用量页的筛选条件（记录列表和统计共用）：since、until，status=success|error|upstream|local，
+// stream=stream|sync，protocol，model、account_id、api_key_id、request_id 精确匹配。
+func (s *Service) usageFilter(q url.Values) (store.UsageFilter, error) {
 	since, until, err := usageRange(q)
 	if err != nil {
-		adminError(w, http.StatusBadRequest, err.Error())
-		return
+		return store.UsageFilter{}, err
 	}
 	f := store.UsageFilter{
 		Since:     since,
@@ -84,34 +82,40 @@ func (s *Service) adminUsageLogs(w http.ResponseWriter, r *http.Request) {
 	case "local":
 		f.Status, f.ErrorKinds = "error", s.relay.FailureKinds(relay.SourceGateway, relay.SourceNetwork, relay.SourceClient)
 	default:
-		adminError(w, http.StatusBadRequest, "status must be success, error, upstream or local")
-		return
+		return f, errors.New("status must be success, error, upstream or local")
 	}
 	// 接口筛选：用量页的选项。
 	switch f.Protocol {
 	case "", store.ProtocolAnthropic, store.ProtocolOpenAI, store.ProtocolOpenAIResponses:
 	default:
-		adminError(w, http.StatusBadRequest, "protocol must be anthropic, openai or openai_responses")
-		return
+		return f, errors.New("protocol must be anthropic, openai or openai_responses")
 	}
 	if f.Stream != "" && f.Stream != "stream" && f.Stream != "sync" {
-		adminError(w, http.StatusBadRequest, "stream must be stream or sync")
-		return
+		return f, errors.New("stream must be stream or sync")
 	}
 	if raw := q.Get("account_id"); raw != "" {
 		if f.AccountID, err = strconv.ParseInt(raw, 10, 64); err != nil {
-			adminError(w, http.StatusBadRequest, "invalid account_id")
-			return
+			return f, errors.New("invalid account_id")
 		}
 	}
 	// api_key_id=0 筛选管理端的账号检测，所以不能用 0 表示不筛选。
 	if raw := q.Get("api_key_id"); raw != "" {
 		id, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil {
-			adminError(w, http.StatusBadRequest, "invalid api_key_id")
-			return
+			return f, errors.New("invalid api_key_id")
 		}
 		f.APIKeyID = &id
+	}
+	return f, nil
+}
+
+// adminUsageLogs 按条件（见 usageFilter）分页返回用量记录，limit 最大 200。
+func (s *Service) adminUsageLogs(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	f, err := s.usageFilter(q)
+	if err != nil {
+		adminError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	offset, _ := strconv.Atoi(q.Get("offset"))
@@ -124,6 +128,27 @@ func (s *Service) adminUsageLogs(w http.ResponseWriter, r *http.Request) {
 		s.fillFailureSource(l)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"records": logs, "total": total})
+}
+
+// adminUsageSummary 返回用量页统计卡片的数据：summary 是符合条件（同记录列表，见 usageFilter）的记录的合计，
+// totals 是全部用量的累计（含已按保留期清理掉的，不随筛选变化）。
+func (s *Service) adminUsageSummary(w http.ResponseWriter, r *http.Request) {
+	f, err := s.usageFilter(r.URL.Query())
+	if err != nil {
+		adminError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	summary, err := s.store.UsageSummaryOf(r.Context(), f)
+	if err != nil {
+		adminError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	totals, err := s.store.UsageTotals(r.Context())
+	if err != nil {
+		adminError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"summary": summary, "totals": totals})
 }
 
 // fillFailureSource 按用量详情里的失败分类填失败来源（成功的、没有分类的老记录不填）。

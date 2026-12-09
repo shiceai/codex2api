@@ -42,6 +42,14 @@ func (u *UsageSummary) add(o UsageSummary) {
 	u.Unpriced += o.Unpriced
 }
 
+// UsageSummaryOf 返回符合条件的用量记录的合计（用量页的统计卡片，条件和 UsageLogs 相同）。
+func (s *Store) UsageSummaryOf(ctx context.Context, f UsageFilter) (UsageSummary, error) {
+	var u UsageSummary
+	where, args := f.where()
+	err := s.reader.QueryRowContext(ctx, `SELECT `+summaryColumns+` FROM usage_records u`+where, args...).Scan(u.scanArgs()...)
+	return u, err
+}
+
 // UsageSummaryBetween 返回 [from, to)（Unix 毫秒）内的用量合计；to 为 0 时不设上限。
 func (s *Store) UsageSummaryBetween(ctx context.Context, from, to int64) (UsageSummary, error) {
 	var u UsageSummary

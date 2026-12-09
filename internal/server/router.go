@@ -116,6 +116,7 @@ func (s *Service) Router() http.Handler {
 		r.Delete("/prices/{model}", s.adminDeletePrice)
 
 		r.Get("/usage/logs", s.adminUsageLogs)
+		r.Get("/usage/summary", s.adminUsageSummary)
 		r.Get("/usage/models", s.adminUsageModels)
 		r.Get("/usage/logs/{id}", s.adminUsageLog)
 		r.Get("/usage/logs/{id}/request-body", s.adminUsageRequestBody)

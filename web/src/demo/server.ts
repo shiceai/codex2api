@@ -51,6 +51,7 @@ import type {
   RetentionView,
   UsageRequestSummary,
   UsageSummary,
+  UsageTotals,
   Scheduling,
   SchedulingResponse,
   SystemView,
@@ -691,6 +692,12 @@ const demoArchived: UsageSummary = {
 // callerKinds 同服务端 relay.CallerFailure：调用方自己造成的失败，不算进可用率；localKinds 是网关和网络的失败。
 const callerKinds = new Set(['client_error', 'invalid_request', 'request_too_large', 'canceled', 'key_quota', 'key_concurrency', 'key_rate', 'model_not_allowed', 'model_not_found'])
 const localKinds = new Set(['no_account', 'pool_paused', 'stream_idle', 'transport', 'proxy'])
+// demoTotals 是全部用量的累计：内存里的记录加上假装已清理掉的那批。
+function demoTotals(): UsageTotals {
+  const totals = summarize(usage)
+  for (const k of Object.keys(demoArchived) as (keyof UsageSummary)[]) totals[k] += demoArchived[k]
+  return { ...totals, since: start - 64 * DAY }
+}
 function summarize(rs: typeof usage): UsageSummary {
   const u: UsageSummary = { requests: 0, successes: 0, prompt_tokens: 0, output_tokens: 0, cached_tokens: 0, total_tokens: 0, cost_nanos: 0, unpriced: 0 }
   for (const r of rs) {
@@ -795,12 +802,10 @@ function overview(since: number): Overview {
     const w = demoWarmup(a, now)
     pool.slots += w ? w.limit : a.max_concurrency || defaultLimit(a)
   }
-  const totals = summarize(usage)
-  for (const k of Object.keys(demoArchived) as (keyof UsageSummary)[]) totals[k] += demoArchived[k]
   return {
     today: summarize(day),
     yesterday: summarize(usage.filter((r) => r.created_at >= first - DAY && r.created_at < now - DAY)),
-    totals: { ...totals, since: start - 64 * DAY },
+    totals: demoTotals(),
     hourly,
     health,
     usage_by_model: [...byModel.values()].sort((a, b) => b.requests - a.requests),
@@ -1316,8 +1321,10 @@ on('GET', '/usage/models', (_m, q) => {
   for (const r of usage) if (r.created_at >= since && r.request_model) counts.set(r.request_model, (counts.get(r.request_model) ?? 0) + 1)
   return { models: [...counts].sort((a, b) => b[1] - a[1]).map(([model, requests]) => ({ model, requests })) }
 })
-on('GET', '/usage/logs', (_m, q) => {
+// filterUsage 按用量页的条件筛选记录（记录列表和统计共用），同服务端：since、until，状态、类型、接口、请求 ID、模型、账号、Key。
+function filterUsage(q: URLSearchParams): UsageRecord[] {
   const since = Number(q.get('since')) || 0
+  const until = Number(q.get('until')) || 0
   const status = q.get('status')
   const stream = q.get('stream')
   const protocol = q.get('protocol')
@@ -1325,8 +1332,8 @@ on('GET', '/usage/logs', (_m, q) => {
   const model = q.get('model')
   const accountId = Number(q.get('account_id')) || 0
   const keyId = Number(q.get('api_key_id')) || 0
-  const list = usage
-    .filter((r) => r.created_at >= since)
+  return usage
+    .filter((r) => r.created_at >= since && (!until || r.created_at < until))
     .filter((r) => {
       const ok = r.status_code >= 200 && r.status_code < 300
       const src = failureSource(r)
@@ -1349,11 +1356,15 @@ on('GET', '/usage/logs', (_m, q) => {
     .filter((r) => !model || r.request_model === model || r.resolved_model === model)
     .filter((r) => !accountId || r.account_id === accountId)
     .filter((r) => !keyId || r.api_key_id === keyId)
-    .sort((a, b) => b.created_at - a.created_at)
+}
+on('GET', '/usage/logs', (_m, q) => {
+  const list = filterUsage(q).sort((a, b) => b.created_at - a.created_at)
   const offset = Number(q.get('offset')) || 0
   const limit = Number(q.get('limit')) || 50
   return { records: list.slice(offset, offset + limit).map(logView), total: list.length }
 })
+// 统计卡片：筛选后的合计和全部累计（含演示的已清理部分）。
+on('GET', '/usage/summary', (_m, q) => ({ summary: summarize(filterUsage(q)), totals: demoTotals() }))
 on('GET', '/usage/logs/(\\d+)', (m) => ({ record: logView(usage.find((r) => r.id === Number(m[1])) ?? fail(404, 'record not found')) }))
 // 被拒上下文拦截：开关和两条示例记录，只在内存里。
 

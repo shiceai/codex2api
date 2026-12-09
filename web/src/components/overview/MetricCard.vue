@@ -5,7 +5,7 @@ import { TrendingDown, TrendingUp } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 
-// 概览的指标卡：浅色色块里的图标和名称、主数字和较昨日的涨跌胶囊，右上是最近 12 个整小时的小趋势线（只看走向，
+// 指标卡（概览、用量页的统计）：浅色色块里的图标和名称、主数字和较昨日的涨跌胶囊，右上是最近 12 个整小时的小趋势线（只看走向，
 // 不带坐标；账号卡换成可用比例的小环形图），底部两格次级信息（见模板里的说明）。
 // 涨跌用描边胶囊（正文色、加粗）、趋势图标和带正负号的百分比，不着红绿：请求、Token、费用变多变少本身没有好坏，
 // 红绿在国内还有"红涨绿跌"的相反读法。手机上卡片窄，小趋势线不显示。
@@ -20,7 +20,7 @@ export interface MetricDelta {
   title: string
 }
 // 卡片的颜色：图标色块和小趋势线同色，取校验过的分类色（浅色、深色各有一组）。
-export type MetricTone = 'blue' | 'green' | 'amber'
+export type MetricTone = 'blue' | 'green' | 'amber' | 'orange'
 const props = defineProps<{
   title: string
   icon: Component
@@ -49,6 +49,7 @@ const tones: Record<MetricTone, { chip: string; line: string; dot: string; color
   blue: { chip: 'bg-cat-1/12 text-cat-1', line: 'stroke-cat-1', dot: 'fill-cat-1', color: 'var(--cat-1)' },
   green: { chip: 'bg-cat-3/12 text-cat-3', line: 'stroke-cat-3', dot: 'fill-cat-3', color: 'var(--cat-3)' },
   amber: { chip: 'bg-cat-4/15 text-cat-4', line: 'stroke-cat-4', dot: 'fill-cat-4', color: 'var(--cat-4)' },
+  orange: { chip: 'bg-cat-2/12 text-cat-2', line: 'stroke-cat-2', dot: 'fill-cat-2', color: 'var(--cat-2)' },
 }
 const detailTones = { good: 'text-emerald-700 dark:text-emerald-400', bad: 'text-destructive' }
 

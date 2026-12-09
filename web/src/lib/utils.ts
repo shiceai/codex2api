@@ -47,6 +47,15 @@ export function todayStart(): number {
   return d.getTime()
 }
 
+// 昨天零点（浏览器本地时区）的 Unix 毫秒：用量页的"昨日"从这里到今天零点。按日期往前推一天，
+// 夏令时切换那天（一天 23 或 25 小时）也是零点。
+export function yesterdayStart(): number {
+  const d = new Date()
+  d.setHours(0, 0, 0, 0)
+  d.setDate(d.getDate() - 1)
+  return d.getTime()
+}
+
 // fmtBytes 把字节数写成 KB、MB、GB（至少 1 KB）。
 export function fmtBytes(n: number): string {
   if (n >= 1 << 30) return `${(n / (1 << 30)).toFixed(1)} GB`

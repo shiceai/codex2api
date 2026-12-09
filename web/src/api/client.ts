@@ -614,12 +614,19 @@ export interface PoolStatus {
   in_flight: number
   concurrency_defaults: TierConcurrency // 账号没有单独设置时按套餐档次的并发上限
 }
+// UsageTotals 是全部用量的累计（含已按保留期清理掉的），since 是统计起点。
+export type UsageTotals = UsageSummary & { since: number }
+// UsageStats 是用量页的统计：summary 是当前时间范围和筛选条件下的合计（同记录列表），totals 是全部用量的累计。
+export interface UsageStats {
+  summary: UsageSummary
+  totals: UsageTotals
+}
 // Overview 是概览：today 从请求里的 since（管理端传本地今天零点）起到现在，yesterday 是昨天同一时段（算较昨日），
 // totals 是全部用量（含已按保留期清理掉的，since 是统计起点）；hourly 是从起点起的 24 个小时，health 是 96 格。
 export interface Overview {
   today: UsageSummary
   yesterday: UsageSummary
-  totals: UsageSummary & { since: number }
+  totals: UsageTotals
   hourly: HourlyUsage[]
   health: HealthBucket[]
   usage_by_model: ModelStat[]
