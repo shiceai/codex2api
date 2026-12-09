@@ -101,7 +101,8 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("client_version") != clientVersion {
 			f.t.Errorf("模型目录没带 client_version：%s", r.URL.RawQuery)
 		}
-		_, _ = io.WriteString(w, `{"models":[{"slug":"gpt-5.5","display_name":"GPT-5.5","priority":1,"context_window":272000},
+		_, _ = io.WriteString(w, `{"models":[{"slug":"gpt-5.5","display_name":"GPT-5.5","priority":1,"context_window":272000,
+			"supported_reasoning_levels":[{"effort":"low","description":"x"},{"effort":"medium"},{"effort":"high"},{"effort":"xhigh"}]},
 			{"slug":"gpt-5.5-codex-mini","display_name":"GPT-5.5-Codex-Mini","priority":5},
 			{"slug":"gpt-5.3-codex-spark","display_name":"GPT-5.3-Codex-Spark","priority":3}]}`)
 	case "/backend-api/wham/usage":
@@ -214,7 +215,8 @@ func TestImportWithRefreshToken(t *testing.T) {
 	if s.Email != "alice@example.com" || s.Plan != "Pro" || s.Tier != upstream.TierUltra {
 		t.Fatalf("快照不对（额度接口的套餐优先）：%+v", s)
 	}
-	if len(s.Models) != 3 || s.Models[0].ID != "gpt-5.5-codex-mini" || s.Models[1].ID != "gpt-5.5" || s.Models[1].MaxInputTokens != 272000 {
+	if len(s.Models) != 3 || s.Models[0].ID != "gpt-5.5-codex-mini" || s.Models[1].ID != "gpt-5.5" || s.Models[1].MaxInputTokens != 272000 ||
+		strings.Join(s.Models[1].Efforts, ",") != "low,medium,high,xhigh" || s.Models[0].Efforts != nil {
 		t.Fatalf("目录不对：%+v", s.Models)
 	}
 	if len(s.Quota) != 3 {

@@ -11,7 +11,8 @@ import (
 	"github.com/shiceai/codex2api/internal/upstream"
 )
 
-// modelsResponse 是 /codex/models 的响应：{"models":[{slug, display_name, priority, visibility, context_window, …}]}。
+// modelsResponse 是 /codex/models 的响应：{"models":[{slug, display_name, priority, visibility, context_window,
+// supported_reasoning_levels, …}]}。
 // 只用这几个字段，目录里的模型都列出：visibility 为 hide 的（官方 CLI 的模型选择里不显示）能调用；available_in_plans
 // 不限制调用（Free 账号能调用列表里没有 free 的 codex-auto-review，2026-12 实测），不按它过滤。未实抓核对。
 type modelsResponse struct {
@@ -21,6 +22,10 @@ type modelsResponse struct {
 		Priority      *int   `json:"priority"`
 		Visibility    string `json:"visibility"`
 		ContextWindow int    `json:"context_window"`
+		// ReasoningLevels 是支持的推理强度，从低到高：[{"effort":"low","description":"…"}, …]。
+		ReasoningLevels []struct {
+			Effort string `json:"effort"`
+		} `json:"supported_reasoning_levels"`
 	} `json:"models"`
 }
 
@@ -43,7 +48,13 @@ func (r modelsResponse) catalog() []upstream.Model {
 		if m.Priority != nil {
 			p = *m.Priority
 		}
-		items = append(items, item{upstream.Model{ID: slug, Name: m.DisplayName, MaxInputTokens: m.ContextWindow}, p})
+		var efforts []string
+		for _, l := range m.ReasoningLevels {
+			if e := strings.TrimSpace(l.Effort); e != "" && !slices.Contains(efforts, e) {
+				efforts = append(efforts, e)
+			}
+		}
+		items = append(items, item{upstream.Model{ID: slug, Name: m.DisplayName, MaxInputTokens: m.ContextWindow, Efforts: efforts}, p})
 	}
 	slices.SortStableFunc(items, func(a, b item) int { return cmp.Compare(a.priority, b.priority) })
 	out := make([]upstream.Model, 0, len(items))
