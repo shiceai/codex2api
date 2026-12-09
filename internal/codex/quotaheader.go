@@ -10,12 +10,15 @@ import (
 	"github.com/shiceai/codex2api/internal/upstream"
 )
 
-// 生成请求的响应头里带着主额度（未实抓核对）：
+// 生成请求的响应头里带着主额度（真实账号的响应里核对过头名）：
 //
 //	x-codex-primary-used-percent: 25
 //	x-codex-primary-window-minutes: 300
 //	x-codex-primary-reset-at: 1800000000（Unix 秒）
 //	x-codex-secondary-…（同上，一般是每周）
+//
+// 没有的窗口也给头，窗口长度是 0、重置时间为空（Free 套餐只有一个 30 天窗口，secondary 就是这样，额度接口给的是
+// null），不算一个窗口。
 //
 // 单独计额度的模型另有一组 x-<计量项>-primary-… 等；请求的是这种模型时，x-codex-primary-* 可能只是它那组的镜像，
 // 这时不当主额度用。单独计额度的模型的窗口只靠后台刷新（对上模型要用模型目录）。
@@ -47,15 +50,20 @@ func (a *Adapter) QuotaFromHeader(h http.Header, current []upstream.QuotaWindow,
 	return out, true
 }
 
-// headerWindow 读 prefix-used-percent、prefix-window-minutes、prefix-reset-at 三个头；没有已用比例时 ok 为 false。
+// headerWindow 读 prefix-used-percent、prefix-window-minutes、prefix-reset-at 三个头；没有已用比例或窗口长度是 0 时
+// ok 为 false。
 func headerWindow(h http.Header, prefix string) (w usageWindow, ok bool) {
 	used, err := strconv.ParseFloat(strings.TrimSpace(h.Get(prefix+"-used-percent")), 64)
 	if err != nil || math.IsNaN(used) || math.IsInf(used, 0) {
 		return w, false
 	}
 	w.UsedPercent = used
-	if mins, err := strconv.ParseInt(strings.TrimSpace(h.Get(prefix+"-window-minutes")), 10, 64); err == nil && mins > 0 {
+	mins, err := strconv.ParseInt(strings.TrimSpace(h.Get(prefix+"-window-minutes")), 10, 64)
+	switch {
+	case err == nil && mins > 0:
 		w.LimitWindowSecs = mins * 60
+	case err == nil:
+		return w, false
 	}
 	if at, err := strconv.ParseInt(strings.TrimSpace(h.Get(prefix+"-reset-at")), 10, 64); err == nil && at > 0 {
 		w.ResetAt = at

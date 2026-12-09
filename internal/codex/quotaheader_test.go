@@ -37,6 +37,18 @@ func TestQuotaFromHeader(t *testing.T) {
 		t.Fatalf("单独计额度的窗口应保留：%+v", w)
 	}
 
+	// Free 套餐：没有的 secondary 也给头，窗口长度 0、重置时间为空，不算窗口。
+	free := http.Header{}
+	free.Set("X-Codex-Primary-Used-Percent", "2")
+	free.Set("X-Codex-Primary-Window-Minutes", "43200")
+	free.Set("X-Codex-Primary-Reset-At", "1800003600")
+	free.Set("X-Codex-Secondary-Used-Percent", "0")
+	free.Set("X-Codex-Secondary-Window-Minutes", "0")
+	free.Set("X-Codex-Secondary-Reset-At", "")
+	if got, ok := a.QuotaFromHeader(free, nil, now); !ok || len(got) != 1 || got[0].Name != "30 天" || got[0].Remaining != 0.98 {
+		t.Fatalf("Free 套餐只有一个 30 天窗口：%v %+v", ok, got)
+	}
+
 	if _, ok := a.QuotaFromHeader(http.Header{"X-Request-Id": {"x"}}, current, now); ok {
 		t.Fatal("没有额度头时 ok 应为 false")
 	}
