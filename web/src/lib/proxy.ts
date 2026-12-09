@@ -31,7 +31,7 @@ export function countryName(code: string): string {
 }
 
 // regionText 是出口地区：国家中文名加城市（没有城市时用地区），如"美国 · New York City"。
-export function regionText(p: Proxy): string {
+export function regionText(p: Pick<Proxy, 'egress_country' | 'egress_region' | 'egress_city'>): string {
   const country = countryName(p.egress_country)
   const place = p.egress_city || p.egress_region
   return [country, place].filter(Boolean).join(' · ')

@@ -72,12 +72,14 @@ type modelView struct {
 	MaxOutputTokens int    `json:"max_output_tokens"`
 }
 
-// accountProxyView 是账号绑定的代理。
+// accountProxyView 是账号绑定的代理：账号页显示代理名，悬停看出口 IP 和地区（取自最近一次测试）。
 type accountProxyView struct {
 	ID            int64  `json:"id"`
 	Name          string `json:"name"`
 	EgressIP      string `json:"egress_ip"`
 	EgressCountry string `json:"egress_country"`
+	EgressRegion  string `json:"egress_region"`
+	EgressCity    string `json:"egress_city"`
 	CheckError    string `json:"check_error,omitempty"`
 	// Status 是代理的启停：停用时这个账号暂停调度。
 	Status string `json:"status"`
@@ -180,7 +182,7 @@ func accountProxy(p *store.Proxy) *accountProxyView {
 		return nil
 	}
 	return &accountProxyView{ID: p.ID, Name: p.Name, EgressIP: p.EgressIP, EgressCountry: p.EgressCountry,
-		CheckError: p.CheckError, Status: p.Status}
+		EgressRegion: p.EgressRegion, EgressCity: p.EgressCity, CheckError: p.CheckError, Status: p.Status}
 }
 
 func (s *Service) adminListAccounts(w http.ResponseWriter, r *http.Request) {

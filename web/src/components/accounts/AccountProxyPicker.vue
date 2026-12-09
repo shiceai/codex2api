@@ -7,7 +7,7 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import AccountProxy from './AccountProxy.vue'
 
-// 账号绑定的代理：显示出口（见 AccountProxy，悬停出浅灰底），点击弹出可搜索的代理列表（shadcn Popover + Command），
+// 账号绑定的代理：显示代理名（见 AccountProxy，悬停出浅灰底），点击弹出可搜索的代理列表（shadcn Popover + Command），
 // 选一个就立即改绑，也可以选直连。停用的代理不能选（选了账号也会暂停调度），先在代理页启用。
 // 账号列表的代理列、手机卡片、账号详情共用。
 const props = defineProps<{ account: Account; proxies: Proxy[] }>()

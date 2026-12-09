@@ -798,6 +798,8 @@ export interface AccountProxy {
   name: string
   egress_ip: string
   egress_country: string
+  egress_region: string
+  egress_city: string
   check_error?: string
   // status 为 disabled 时这个账号暂停调度。
   status: 'enabled' | 'disabled'

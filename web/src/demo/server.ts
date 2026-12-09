@@ -584,7 +584,18 @@ function accountView(a: DemoAccount): Account {
   return {
     ...rest, cooldowns, model_count: a.models.length, in_flight: live.in_flight[String(a.id)] ?? 0, warmup: demoWarmup(a, now),
     state: demoStates[demoClass(a, now)], quota_capped: demoCapped(a, now),
-    proxy: p ? { id: p.id, name: p.name, egress_ip: p.egress_ip, egress_country: p.egress_country, check_error: p.check_error, status: p.status } : null,
+    proxy: p
+      ? {
+          id: p.id,
+          name: p.name,
+          egress_ip: p.egress_ip,
+          egress_country: p.egress_country,
+          egress_region: p.egress_region,
+          egress_city: p.egress_city,
+          check_error: p.check_error,
+          status: p.status,
+        }
+      : null,
   }
 }
 function proxyView(p: DemoProxy): Proxy {
