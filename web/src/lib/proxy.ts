@@ -1,7 +1,7 @@
 import type { Proxy, ProxyChoice } from '@/api/client'
 import { fmtAgo } from '@/lib/utils'
 
-// egressText 是出口的简写，如 203.0.113.9 · JP；还没测试成功过为空串。账号页、选代理的下拉框用。
+// egressText 是出口的简写，如 203.0.113.9 · JP；还没测试成功过为空串。选代理的下拉框用。
 export function egressText(ip: string, country: string): string {
   if (!ip) return ''
   return country ? `${ip} · ${country}` : ip
