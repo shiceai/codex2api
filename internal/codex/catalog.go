@@ -11,9 +11,9 @@ import (
 	"github.com/shiceai/codex2api/internal/upstream"
 )
 
-// modelsResponse 是 /codex/models 的响应：{"models":[{slug, display_name, priority, visibility, context_window,
-// available_in_plans, …}]}。只用这几个字段。visibility 是官方 CLI 的模型选择里显示（list）还是不显示（hide），
-// 不显示的也能调用，照常列出。
+// modelsResponse 是 /codex/models 的响应：{"models":[{slug, display_name, priority, visibility, context_window, …}]}。
+// 只用这几个字段，目录里的模型都列出：visibility 为 hide 的（官方 CLI 的模型选择里不显示）能调用；available_in_plans
+// 不限制调用（Free 账号能调用列表里没有 free 的 codex-auto-review，2026-12 实测），不按它过滤。未实抓核对。
 type modelsResponse struct {
 	Models []struct {
 		Slug          string `json:"slug"`
@@ -21,15 +21,12 @@ type modelsResponse struct {
 		Priority      *int   `json:"priority"`
 		Visibility    string `json:"visibility"`
 		ContextWindow int    `json:"context_window"`
-		// AvailableInPlans 是能用这个模型的套餐（如 free、plus），没给时不限。
-		AvailableInPlans []string `json:"available_in_plans"`
 	} `json:"models"`
 }
 
-// catalog 把目录换成通用的模型列表：去掉账号的套餐（plan，小写，空为不知道）用不了的，按 priority 排（没有的排
-// 后面），名字里带 mini 的最便宜，挪到最前面（账号检测默认用第一个）。目录会列出套餐用不了的模型（如 Free 账号的
-// codex-auto-review），不去掉时号池会把这个模型的请求派给它。
-func (r modelsResponse) catalog(plan string) []upstream.Model {
+// catalog 把目录换成通用的模型列表：按 priority 排（没有的排后面），名字里带 mini 的最便宜，挪到最前面（账号检测
+// 默认用第一个）。
+func (r modelsResponse) catalog() []upstream.Model {
 	type item struct {
 		m        upstream.Model
 		priority int
@@ -38,7 +35,7 @@ func (r modelsResponse) catalog(plan string) []upstream.Model {
 	seen := map[string]bool{}
 	for _, m := range r.Models {
 		slug := strings.TrimSpace(m.Slug)
-		if slug == "" || seen[slug] || !planAllowed(m.AvailableInPlans, plan) {
+		if slug == "" || seen[slug] {
 			continue
 		}
 		seen[slug] = true
@@ -58,14 +55,6 @@ func (r modelsResponse) catalog(plan string) []upstream.Model {
 		out = slices.Insert(slices.Delete(out, i, i+1), 0, m)
 	}
 	return out
-}
-
-// planAllowed 判断套餐 plan 能不能用 available_in_plans 是 plans 的模型：没给 plans 或不知道套餐时算能用。
-func planAllowed(plans []string, plan string) bool {
-	if len(plans) == 0 || plan == "" {
-		return true
-	}
-	return slices.ContainsFunc(plans, func(p string) bool { return strings.EqualFold(strings.TrimSpace(p), plan) })
 }
 
 // usageResponse 是 /wham/usage 的响应（未实抓核对）：

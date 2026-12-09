@@ -101,8 +101,7 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("client_version") != clientVersion {
 			f.t.Errorf("模型目录没带 client_version：%s", r.URL.RawQuery)
 		}
-		_, _ = io.WriteString(w, `{"models":[{"slug":"gpt-5.5","display_name":"GPT-5.5","priority":1,"context_window":272000,"available_in_plans":["free","pro"]},
-			{"slug":"codex-auto-review","priority":9,"available_in_plans":["plus","team"]},
+		_, _ = io.WriteString(w, `{"models":[{"slug":"gpt-5.5","display_name":"GPT-5.5","priority":1,"context_window":272000},
 			{"slug":"gpt-5.5-codex-mini","display_name":"GPT-5.5-Codex-Mini","priority":5},
 			{"slug":"gpt-5.3-codex-spark","display_name":"GPT-5.3-Codex-Spark","priority":3}]}`)
 	case "/backend-api/wham/usage":
@@ -216,7 +215,7 @@ func TestImportWithRefreshToken(t *testing.T) {
 		t.Fatalf("快照不对（额度接口的套餐优先）：%+v", s)
 	}
 	if len(s.Models) != 3 || s.Models[0].ID != "gpt-5.5-codex-mini" || s.Models[1].ID != "gpt-5.5" || s.Models[1].MaxInputTokens != 272000 {
-		t.Fatalf("目录不对（按额度接口的套餐 pro 去掉用不了的，不按令牌里的 plus）：%+v", s.Models)
+		t.Fatalf("目录不对：%+v", s.Models)
 	}
 	if len(s.Quota) != 3 {
 		t.Fatalf("额度窗口应有 3 个（未知模型的跳过）：%+v", s.Quota)
