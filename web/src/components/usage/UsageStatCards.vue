@@ -66,7 +66,13 @@ const cards = computed(() => {
         rate > 0
           ? { label: '下游计费', value: s ? fmtCost(downstreamCost(s.cost_nanos, rate)) : dash, title: `费用 × ${fmtMultiplier(rate)}（设置 → 价格）` }
           : { label: '平均每次', value: s && s.requests ? fmtCost(Math.round(s.cost_nanos / s.requests)) : dash, title: '费用 ÷ 请求数' },
-        total((u) => fmtCost(u.cost_nanos), '总费用'),
+        {
+          ...total((u) => fmtCost(u.cost_nanos), '总费用'),
+          // 下游计费合计按当前倍率乘全部费用，中途改过倍率时和当时实际计的有出入。
+          ...(rate > 0 && t
+            ? { title: `${totalTip}\n下游计费合计 ${fmtCost(downstreamCost(t.cost_nanos, rate))}（总费用 × ${fmtMultiplier(rate)}，按当前倍率）` }
+            : {}),
+        },
       ] as [MetricDetail, MetricDetail],
     },
   ]
