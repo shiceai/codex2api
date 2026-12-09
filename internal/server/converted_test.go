@@ -167,11 +167,34 @@ func TestMessagesNonStream(t *testing.T) {
 		t.Fatalf("usage = %v", m.Usage)
 	}
 	sent := up.LastBody(testToken)
-	if sent["prompt_cache_key"] != "cc-sess" || sent["reasoning"].(map[string]any)["effort"] != "low" {
+	if sent["prompt_cache_key"] != "cc-sess" || sent["reasoning"].(map[string]any)["effort"] != "medium" {
 		t.Fatalf("sent body = %v", sent)
 	}
 	rec := waitUsage(t, st, 1)[0]
-	if rec.Protocol != store.ProtocolAnthropic || rec.Reasoning != "low" {
+	if rec.Protocol != store.ProtocolAnthropic || rec.Reasoning != "medium" {
+		t.Fatalf("usage record = %+v", rec)
+	}
+}
+
+// Messages 要的推理强度模型不支持时，按模型目录里的档位往下取最近的一档（mock-standard 只到 high）。
+func TestMessagesEffortFollowsModelLevels(t *testing.T) {
+	up := mockupstream.NewServer()
+	svc, st := newTestServiceWith(t, up)
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	importTestAccount(t, srv, testToken)
+	h := map[string]string{"x-api-key": createTestKey(t, srv, `{"name":"cc"}`), "anthropic-version": "2023-06-01"}
+
+	resp := doReq(t, srv, http.MethodPost, "/v1/messages", h, `{"model":"mock-standard","max_tokens":1024,
+		"thinking":{"type":"adaptive"},"output_config":{"effort":"max"},"messages":[{"role":"user","content":"hi"}]}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d: %s", resp.StatusCode, readBody(resp))
+	}
+	_ = readBody(resp)
+	if sent := up.LastBody(testToken); sent["reasoning"].(map[string]any)["effort"] != "high" {
+		t.Fatalf("sent body = %v", sent)
+	}
+	if rec := waitUsage(t, st, 1)[0]; rec.Reasoning != "high" {
 		t.Fatalf("usage record = %+v", rec)
 	}
 }

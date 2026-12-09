@@ -54,7 +54,7 @@ func TestConvertRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Model != "claude-sonnet-4-5" || !c.Stream || !c.Thinking || c.Effort != "high" {
+	if c.Model != "claude-sonnet-4-5" || !c.Stream || !c.Thinking || c.Effort != "xhigh" {
 		t.Fatalf("meta: %+v", c)
 	}
 	if strings.Join(c.Skipped, ",") != "tool bash_20250124" {
@@ -86,7 +86,7 @@ func TestConvertRequest(t *testing.T) {
 	checks := map[string]string{
 		"tool_choice":         `"auto"`,
 		"parallel_tool_calls": `false`,
-		"reasoning":           `{"effort":"high","summary":"auto"}`,
+		"reasoning":           `{"effort":"xhigh","summary":"auto"}`,
 		"include":             `["reasoning.encrypted_content"]`,
 		"max_output_tokens":   `32000`,
 		"prompt_cache_key":    `"sess-1"`,
@@ -104,10 +104,14 @@ func TestEffortOf(t *testing.T) {
 	for in, want := range map[string]string{
 		`{}`: "|false",
 		`{"thinking":{"type":"enabled","budget_tokens":1024}}`:                                   "low|true",
-		`{"thinking":{"type":"enabled","budget_tokens":10000}}`:                                  "medium|true",
-		`{"thinking":{"type":"enabled","budget_tokens":31999}}`:                                  "high|true",
+		`{"thinking":{"type":"enabled","budget_tokens":4000}}`:                                   "medium|true",
+		`{"thinking":{"type":"enabled","budget_tokens":10000}}`:                                  "high|true",
+		`{"thinking":{"type":"enabled","budget_tokens":31999}}`:                                  "xhigh|true",
+		`{"thinking":{"type":"enabled","budget_tokens":63999}}`:                                  "max|true",
 		`{"thinking":{"type":"adaptive"}}`:                                                       "|true",
-		`{"thinking":{"type":"adaptive"},"output_config":{"effort":"max"}}`:                      "high|true",
+		`{"thinking":{"type":"adaptive"},"output_config":{"effort":"xhigh"}}`:                    "xhigh|true",
+		`{"thinking":{"type":"adaptive"},"output_config":{"effort":"max"}}`:                      "max|true",
+		`{"thinking":{"type":"adaptive"},"output_config":{"effort":"ultra"}}`:                    "|true",
 		`{"thinking":{"type":"disabled"}}`:                                                       "low|false",
 		`{"output_config":{"effort":"medium"}}`:                                                  "medium|false",
 		`{"thinking":{"type":"enabled","budget_tokens":1024},"output_config":{"effort":"high"}}`: "high|true",
@@ -118,6 +122,33 @@ func TestEffortOf(t *testing.T) {
 		if got := e + "|" + map[bool]string{true: "true", false: "false"}[th]; got != want {
 			t.Errorf("%s: got %s want %s", in, got, want)
 		}
+	}
+}
+
+// 模型不支持要的强度时往下取最近的一档，没有更低的再往上取；不知道档位或没有认得的档位时原样给。
+func TestSupportedEffort(t *testing.T) {
+	full := []string{"low", "medium", "high", "xhigh", "max", "ultra"}
+	for _, c := range []struct {
+		effort    string
+		supported []string
+		want      string
+	}{
+		{"max", full, "max"},
+		{"max", []string{"low", "medium", "high"}, "high"},
+		{"xhigh", []string{"low", "medium", "high", "max"}, "high"},
+		{"low", []string{"medium", "high"}, "medium"},
+		{"max", nil, "max"},
+		{"high", []string{"minimal", "turbo"}, "high"},
+		{"", []string{"low"}, ""},
+	} {
+		if got := supportedEffort(c.effort, c.supported); got != c.want {
+			t.Errorf("%q in %v: got %q want %q", c.effort, c.supported, got, c.want)
+		}
+	}
+	c, err := ConvertRequest([]byte(`{"model":"m","max_tokens":10,"output_config":{"effort":"max"},"messages":[{"role":"user","content":"hi"}]}`),
+		Options{Efforts: []string{"low", "medium", "high", "xhigh"}})
+	if err != nil || c.Effort != "xhigh" || !strings.Contains(string(c.Body), `"effort":"xhigh"`) {
+		t.Fatalf("转换时按模型档位取：%v %q %s", err, c.Effort, c.Body)
 	}
 }
 

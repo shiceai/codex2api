@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/shiceai/codex2api/internal/convert"
@@ -33,6 +34,9 @@ type Converted struct {
 type Options struct {
 	// PromptCacheKey 是缓存路由键（一般是会话标识），同一对话的请求带同一个，上游能命中之前的缓存。为空时不带。
 	PromptCacheKey string
+	// Efforts 是目标模型支持的推理强度档位（从低到高，见 upstream.Model.Efforts），为空时不知道、要什么给什么。
+	// 客户端要的强度模型不支持时往下取最近的一档，没有更低的再往上取。
+	Efforts []string
 }
 
 type request struct {
@@ -130,6 +134,7 @@ func ConvertRequest(raw []byte, opts Options) (*Converted, error) {
 	}
 	c := &Converted{Model: in.Model, Stream: in.Stream, names: map[string]string{}}
 	c.Effort, c.Thinking = effortOf(&in)
+	c.Effort = supportedEffort(c.Effort, opts.Efforts)
 
 	items := make([]any, 0, len(in.Messages)+1)
 	system, err := systemParts(in.System)
@@ -199,18 +204,19 @@ func ConvertRequest(raw []byte, opts Options) (*Converted, error) {
 	return c, nil
 }
 
+// efforts 是 Anthropic 的推理强度档位，从低到高；和上游（Codex）的档位同名。
+var efforts = []string{"low", "medium", "high", "xhigh", "max"}
+
 // effortOf 把思考设置转成推理强度，并返回客户端要不要思考内容：
-//   - output_config.effort（low、medium、high、max）直接用，max 按 high；
-//   - thinking.type 是 enabled 时按预算：不超过 2048 是 low，不超过 16384 是 medium，更多是 high；
-//   - adaptive 没给 effort 时用上游的默认强度；disabled 用 low（不能完全不思考，取最低的通用档）；
+//   - output_config.effort（low、medium、high、xhigh、max）同名直通；
+//   - thinking.type 是 enabled 时按预算（只有旧模型用）：不超过 1024 是 low，不超过 8192 是 medium，不超过 24576
+//     是 high，不超过 32768 是 xhigh，更多是 max；
+//   - adaptive 没给 effort 时用上游的默认强度；disabled 用 low（上游没有不思考的档位，取最低的）；
 //   - 都没给时用上游的默认强度，也不要思考内容。
 func effortOf(in *request) (effort string, thinking bool) {
 	if in.OutputConfig != nil {
-		switch e := strings.ToLower(strings.TrimSpace(in.OutputConfig.Effort)); e {
-		case "low", "medium", "high":
+		if e := strings.ToLower(strings.TrimSpace(in.OutputConfig.Effort)); slices.Contains(efforts, e) {
 			effort = e
-		case "max":
-			effort = "high"
 		}
 	}
 	if in.Thinking == nil {
@@ -220,12 +226,16 @@ func effortOf(in *request) (effort string, thinking bool) {
 	case "enabled":
 		if effort == "" {
 			switch b := in.Thinking.BudgetTokens; {
-			case b <= 2048:
+			case b <= 1024:
 				effort = "low"
-			case b <= 16384:
+			case b <= 8192:
 				effort = "medium"
-			default:
+			case b <= 24576:
 				effort = "high"
+			case b <= 32768:
+				effort = "xhigh"
+			default:
+				effort = "max"
 			}
 		}
 		return effort, true
@@ -237,6 +247,26 @@ func effortOf(in *request) (effort string, thinking bool) {
 		}
 	}
 	return effort, false
+}
+
+// supportedEffort 把强度换成模型支持的档位（supported 从低到高）：支持或不知道（supported 为空、没有认得的档位）
+// 时原样返回；不支持时往下取最近的一档，没有更低的再往上取。只在 efforts 的档位里取，不会换成 ultra 这类特殊档位。
+func supportedEffort(effort string, supported []string) string {
+	i := slices.Index(efforts, effort)
+	if i < 0 || len(supported) == 0 || slices.Contains(supported, effort) {
+		return effort
+	}
+	for j := i - 1; j >= 0; j-- {
+		if slices.Contains(supported, efforts[j]) {
+			return efforts[j]
+		}
+	}
+	for j := i + 1; j < len(efforts); j++ {
+		if slices.Contains(supported, efforts[j]) {
+			return efforts[j]
+		}
+	}
+	return effort
 }
 
 // systemParts 把 system（字符串或文字块数组）转成 input_text，去掉 Claude Code 的归属行。

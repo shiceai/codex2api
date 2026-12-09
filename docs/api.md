@@ -68,7 +68,9 @@
     其它服务端工具（`bash`、`text_editor`、`code_execution` 等）上游没有，去掉。
   - `tool_choice` 照转（`any` 是必须调用工具），`disable_parallel_tool_use` 关掉并行调用。
 - **思考**：`thinking` 或 `output_config.effort` 换成推理强度：
-  - 给了 `effort` 直接用（`max` 按 `high`）；只给了 `budget_tokens` 时，≤2048 为 low、≤16384 为 medium，更多为 high。
+  - 给了 `effort`（low、medium、high、xhigh、max）按同名档位用；只给了 `budget_tokens` 时，≤1024 为 low、≤8192 为 medium、
+    ≤24576 为 high、≤32768 为 xhigh，更多为 max。
+  - 模型不支持这一档时（按模型目录里的档位）往下取最近的一档，没有更低的再往上取，例如只到 high 的模型收到 max 时用 high。
   - `adaptive` 没给 `effort` 时用上游的默认强度；`disabled` 用 low（上游不能完全不思考）；都没写时用上游的默认强度。
   - 开了思考（`enabled`、`adaptive`）时回思考摘要，作为 `thinking` 块返回，签名是上游的加密思考内容。客户端下一轮带回
     思考块时上游接着之前的思考；别处来的思考块（如官方 Claude 的签名）上游认不了，去掉。

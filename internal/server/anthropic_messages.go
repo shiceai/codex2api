@@ -26,7 +26,10 @@ func (s *Service) handleMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	session, _ := clientSession(r)
-	c, err := anthropic2responses.ConvertRequest(body, anthropic2responses.Options{PromptCacheKey: session})
+	// 客户端要的推理强度按目标模型支持的档位换，档位来自号池里的模型目录（目录还没有这个模型时不换）
+	model := s.resolveModel(strings.TrimSpace(gjson.GetBytes(body, "model").String()))
+	info, _ := s.relay.ModelInfo(model)
+	c, err := anthropic2responses.ConvertRequest(body, anthropic2responses.Options{PromptCacheKey: session, Efforts: info.Efforts})
 	if err != nil {
 		inboundError(w, r, http.StatusBadRequest, err.Error())
 		return
@@ -35,7 +38,7 @@ func (s *Service) handleMessages(w http.ResponseWriter, r *http.Request) {
 		slog.DebugContext(r.Context(), "Messages 请求里有上游没有对应的内容，已去掉", "skipped", c.Skipped)
 	}
 	req := inboundRequest(r, c.Model, c.Stream)
-	req.Body, req.Model, req.Reasoning = c.Body, s.resolveModel(c.Model), c.Effort
+	req.Body, req.Model, req.Reasoning = c.Body, model, c.Effort
 	s.generateConverted(w, r, req, start, c.ConvertResponse,
 		func(out io.Writer) streamConverter { return c.NewStreamer(out) }, anthropicPing)
 }
