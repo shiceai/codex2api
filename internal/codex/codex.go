@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
@@ -166,22 +167,26 @@ func (a *Adapter) Refresh(ctx context.Context, hc *http.Client, acc upstream.Acc
 func (a *Adapter) snapshot(ctx context.Context, hc *http.Client, c *credential, what upstream.Parts) (upstream.Snapshot, error) {
 	snap := upstream.Snapshot{Email: c.Email}
 	plan := c.PlanType
+	// 先取额度：它给的套餐比令牌里的新，目录按它去掉套餐用不了的模型。
+	var u *usageResponse
+	if what&upstream.PartQuota != 0 {
+		var err error
+		if u, err = a.fetchUsage(ctx, hc, c); err != nil {
+			return snap, err
+		}
+		if u.PlanType != "" {
+			plan = strings.ToLower(u.PlanType)
+		}
+	}
 	if what&upstream.PartModels != 0 {
-		models, err := a.fetchModels(ctx, hc, c)
+		models, err := a.fetchModels(ctx, hc, c, plan)
 		if err != nil {
 			return snap, err
 		}
 		snap.Models = models
 	}
-	if what&upstream.PartQuota != 0 {
-		u, err := a.fetchUsage(ctx, hc, c)
-		if err != nil {
-			return snap, err
-		}
+	if u != nil {
 		snap.Quota = u.windows(snap.Models)
-		if u.PlanType != "" {
-			plan = u.PlanType
-		}
 	}
 	snap.Plan, snap.Tier = planName(plan), planTier(plan)
 	return snap, nil
@@ -297,14 +302,14 @@ func compress(b []byte) ([]byte, error) {
 	return zstdEncoder.EncodeAll(b, make([]byte, 0, len(b)/3)), nil
 }
 
-// fetchModels 取账号的模型目录。
-func (a *Adapter) fetchModels(ctx context.Context, hc *http.Client, c *credential) ([]upstream.Model, error) {
+// fetchModels 取账号的模型目录，去掉套餐 plan 用不了的模型。
+func (a *Adapter) fetchModels(ctx context.Context, hc *http.Client, c *credential, plan string) ([]upstream.Model, error) {
 	var out modelsResponse
 	u := a.backendURL(modelsPath) + "?" + url.Values{"client_version": {clientVersion}}.Encode()
 	if err := a.getJSON(ctx, hc, u, func(h http.Header) { modelHeaders(h, c) }, &out); err != nil {
 		return nil, err
 	}
-	return out.catalog(), nil
+	return out.catalog(plan), nil
 }
 
 // fetchUsage 取账号的额度。
