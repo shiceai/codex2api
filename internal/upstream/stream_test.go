@@ -49,6 +49,26 @@ func TestStreamCompleted(t *testing.T) {
 	}
 }
 
+// 改写钩子：返回非 nil 的事件按新的 data 重新编码，返回 nil 的原样交出；用量照常取。
+func TestStreamRewrite(t *testing.T) {
+	evMeta := `{"type":"response.metadata","headers":{"secret":"x"}}`
+	s := newTestStream(sse(evCreated, evMeta, evCompleted))
+	s.SetRewrite(func(typ string, data []byte) []byte {
+		if typ != "response.metadata" {
+			return nil
+		}
+		return []byte(`{"type":"response.metadata","headers":{}}`)
+	})
+	out, err := io.ReadAll(s)
+	want := sse(evCreated, `{"type":"response.metadata","headers":{}}`, evCompleted)
+	if err != nil || string(out) != want {
+		t.Fatalf("read: %v\n%s", err, out)
+	}
+	if s.Usage() == nil {
+		t.Fatal("没取到用量")
+	}
+}
+
 // 非流式：读完整个流，返回最终的响应对象。最后一个事件没有空行结尾也能认出。
 func TestCollect(t *testing.T) {
 	body := strings.TrimSuffix(sse(evCreated, evCompleted), "\n\n")

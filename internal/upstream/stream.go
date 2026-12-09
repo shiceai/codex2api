@@ -35,6 +35,7 @@ type Stream struct {
 	src      io.ReadCloser
 	br       *bufio.Reader
 	classify func(data []byte) Failure
+	rewrite  func(typ string, data []byte) []byte
 	out      bytes.Buffer
 	err      error
 	done     bool // 收到了 response.completed 或 response.incomplete
@@ -56,6 +57,10 @@ func NewStream(src io.ReadCloser, headerAt time.Time, classify func(data []byte)
 	s.br = bufio.NewReaderSize(readFunc(s.readSrc), 64<<10)
 	return s
 }
+
+// SetRewrite 设置改写事件的钩子（适配用，如去掉事件里不该交给客户端的字段）：f 收到事件类型和 data，返回 nil 时
+// 原样交出，否则用返回的 data（单行 JSON）重新编码这个事件。错误事件不经过它。在第一次读之前设置。
+func (s *Stream) SetRewrite(f func(typ string, data []byte) []byte) { s.rewrite = f }
 
 type readFunc func([]byte) (int, error)
 
@@ -124,7 +129,8 @@ func (s *Stream) next() {
 	}
 }
 
-// handle 处理一个事件：错误事件转成 StreamError（不交出原文），其余原样交出，顺带取用量和第一个输出的时间。
+// handle 处理一个事件：错误事件转成 StreamError（不交出原文），其余原样交出（设了改写钩子时按它改写），顺带取
+// 用量和第一个输出的时间。
 func (s *Stream) handle(raw []byte, event string, data []byte) {
 	var head struct {
 		Type        string          `json:"type"`
@@ -160,7 +166,24 @@ func (s *Stream) handle(raw []byte, event string, data []byte) {
 	case s.firstAt.IsZero() && strings.HasSuffix(typ, ".delta"):
 		s.firstAt = time.Now()
 	}
+	if s.rewrite != nil {
+		if d := s.rewrite(typ, data); d != nil {
+			raw = encodeEvent(event, d)
+		}
+	}
 	s.out.Write(raw)
+}
+
+// encodeEvent 把一个事件编码成 SSE：有事件名时先写 event 行，data 是单行 JSON。
+func encodeEvent(event string, data []byte) []byte {
+	var b bytes.Buffer
+	if event != "" {
+		b.WriteString("event: " + event + "\n")
+	}
+	b.WriteString("data: ")
+	b.Write(data)
+	b.WriteString("\n\n")
+	return b.Bytes()
 }
 
 // parseUsage 取 Responses 响应对象里的用量和结束状态。
