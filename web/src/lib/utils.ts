@@ -25,10 +25,11 @@ export function fmtNum(n: number): string {
   return (n ?? 0).toLocaleString()
 }
 
-// 格式化 token 数：大数用 K、M 缩写，保留一位小数。
+// 格式化 token 数：大数用 K、M、B 缩写，保留一位小数。按舍入后的值换档，不出现 1000.0M 这种写法。
 export function fmtTokens(n: number): string {
   const v = n ?? 0
-  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`
+  if (v >= 999_950_000) return `${(v / 1_000_000_000).toFixed(1)}B`
+  if (v >= 999_950) return `${(v / 1_000_000).toFixed(1)}M`
   if (v >= 10_000) return `${(v / 1000).toFixed(1)}K`
   return v.toLocaleString()
 }
