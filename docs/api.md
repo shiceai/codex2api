@@ -108,7 +108,8 @@ Responses 是上游的格式，请求体基本原样发出，只按 Codex 的要
   字符串 `input` 展开成一条用户消息，`system` 角色的消息改成 `developer`；联网搜索工具的旧名字 `web_search_preview`
   改成 `web_search`。
 - 网关不保存响应，只支持无状态的用法：客户端每轮带上完整对话（Codex 就是这样，`store: false`）。
-- 上游总是流式返回：客户端要非流式时网关收完整个事件流再回响应对象，流式时事件原样转发。
+- 上游总是流式返回：客户端要非流式时网关收完整个事件流再回响应对象，流式时事件原样转发。上游的 `response.metadata`
+  事件（内容审核元数据等）也转发，其中带的响应头去掉凭据、Cookie、账号身份和逐跳头；Chat、Anthropic 接口忽略这个事件。
 - **会话**：`prompt_cache_key` 当作会话标识（Codex 填会话 ID）。
 
 ## 用量和费用

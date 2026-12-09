@@ -266,6 +266,7 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Accoun
 		RequestID: requestID(resp.Header), Body: resp.Body, Sent: sent}
 	if resp.StatusCode/100 == 2 {
 		call.Stream = upstream.NewStream(resp.Body, call.HeaderAt, a.classifyEvent)
+		call.Stream.SetRewrite(stripMetadataHeaders)
 		call.Body = call.Stream
 	}
 	return call, nil

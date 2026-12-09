@@ -1,0 +1,100 @@
+package codex
+
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+)
+
+// Codex 的事件流里有 response.metadata（或 codex.response.metadata）事件：内容审核的元数据、路由状态等，原样交给
+// Responses 客户端（Chat、Anthropic 入站转换时忽略）。事件带 headers（上游的响应头，如 x-codex-turn-state）时，
+// 去掉不该给客户端的：逐跳头和 Connection 里点名的头、内容头、凭据和 Cookie、账号和组织身份、安装身份和轮次元数据。
+
+// hiddenHeaders 是 response.metadata 的 headers 里不交给客户端的头（小写）。
+var hiddenHeaders = map[string]bool{
+	// 逐跳头、内容头
+	"connection": true, "keep-alive": true, "proxy-connection": true, "te": true, "trailer": true,
+	"transfer-encoding": true, "upgrade": true, "content-length": true, "content-type": true, "content-encoding": true,
+	// 凭据和 Cookie
+	"authorization": true, "x-api-key": true, "www-authenticate": true, "authentication-info": true,
+	"proxy-authenticate": true, "proxy-authorization": true, "proxy-authentication-info": true,
+	"cookie": true, "cookie2": true, "set-cookie": true, "set-cookie2": true,
+	// 账号和组织身份、安装身份、轮次元数据
+	"chatgpt-account-id": true, "chatgpt-organization-id": true, "chatgpt-org-id": true, "chatgpt-project-id": true,
+	"openai-organization": true, "openai-project": true, "x-openai-organization": true, "x-openai-project": true,
+	"x-codex-installation-id": true, "x-codex-turn-metadata": true,
+}
+
+// stripMetadataHeaders 是事件流的改写钩子（见 upstream.Stream.SetRewrite）：去掉 response.metadata 的 headers 里
+// 不该给客户端的头，其余字段不动。不是这类事件、没有 headers 或没有要去掉的时返回 nil（原样交出）。
+func stripMetadataHeaders(typ string, data []byte) []byte {
+	if typ != "response.metadata" && typ != "codex.response.metadata" {
+		return nil
+	}
+	var ev map[string]json.RawMessage
+	if json.Unmarshal(data, &ev) != nil {
+		return nil
+	}
+	var headers map[string]json.RawMessage
+	if json.Unmarshal(ev["headers"], &headers) != nil || len(headers) == 0 {
+		return nil
+	}
+	named := connectionOptions(headers)
+	removed := false
+	for name := range headers {
+		n := strings.ToLower(strings.TrimSpace(name))
+		if hiddenHeaders[n] || named[n] || strings.HasPrefix(n, "sec-websocket-") {
+			delete(headers, name)
+			removed = true
+		}
+	}
+	if !removed {
+		return nil
+	}
+	h, err := marshalJSON(headers)
+	if err != nil {
+		return nil
+	}
+	ev["headers"] = h
+	out, err := marshalJSON(ev)
+	if err != nil {
+		return nil
+	}
+	return out
+}
+
+// connectionOptions 取 Connection 头里点名的逐跳头（小写），值可以是字符串或字符串数组。
+func connectionOptions(headers map[string]json.RawMessage) map[string]bool {
+	out := map[string]bool{}
+	for name, raw := range headers {
+		if !strings.EqualFold(strings.TrimSpace(name), "connection") {
+			continue
+		}
+		var values []string
+		var one string
+		if json.Unmarshal(raw, &one) == nil {
+			values = []string{one}
+		} else {
+			_ = json.Unmarshal(raw, &values)
+		}
+		for _, v := range values {
+			for _, opt := range strings.Split(v, ",") {
+				if opt = strings.ToLower(strings.TrimSpace(opt)); opt != "" {
+					out[opt] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
+// marshalJSON 编码成单行 JSON，不转义 <、>、&（和上游原文一致）。
+func marshalJSON(v any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimRight(b.Bytes(), "\n"), nil
+}
