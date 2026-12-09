@@ -178,6 +178,11 @@ func (r *Relay) HasModel(scope pool.Scope, requested string) bool {
 	return ok
 }
 
+// ModelInfo 在整个号池的账号目录里找模型，返回模型信息（推理强度档位等），只查内存、不刷新目录。
+func (r *Relay) ModelInfo(requested string) (upstream.Model, bool) {
+	return r.pool.Lookup(nil, strings.TrimSpace(requested))
+}
+
 // LookupModel 在 scope 里的账号目录中找请求的模型，返回模型信息。找不到时先刷新模型目录（限频）再试一次。
 func (r *Relay) LookupModel(ctx context.Context, scope pool.Scope, requested string) (upstream.Model, bool) {
 	id := strings.TrimSpace(requested)

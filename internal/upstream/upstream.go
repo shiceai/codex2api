@@ -89,6 +89,8 @@ type Model struct {
 	Name            string `json:"name,omitempty"`
 	MaxInputTokens  int    `json:"max_input_tokens,omitempty"`
 	MaxOutputTokens int    `json:"max_output_tokens,omitempty"`
+	// Efforts 是模型支持的推理强度档位，按从低到高排；上游没给时为空。入站转换把客户端要的强度换成模型支持的档位时用。
+	Efforts []string `json:"efforts,omitempty"`
 }
 
 // Request 是一次生成请求。Body 是客户端的 Responses 请求体（入站已转好），Model 是要用的模型（别名解析后，

@@ -255,7 +255,11 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 	}
 	models := make([]any, 0, len(ids))
 	for _, id := range ids {
-		models = append(models, map[string]any{"id": id, "name": id, "max_input_tokens": 200000, "max_output_tokens": 64000})
+		m := map[string]any{"id": id, "name": id, "max_input_tokens": 200000, "max_output_tokens": 64000}
+		if id == "mock-standard" { // 只有它声明推理强度档位（测按档位换强度）
+			m["efforts"] = []string{"low", "medium", "high"}
+		}
+		models = append(models, m)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"models": models})
 }
