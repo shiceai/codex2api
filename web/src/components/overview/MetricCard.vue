@@ -13,6 +13,8 @@ export interface MetricDetail {
   label: string
   value: string
   tone?: 'good' | 'bad' // 可用为绿、不可用（大于 0 时）为红；其余用正文色
+  // parts 是分段上色的数值（如成功数绿、失败数红），段间用灰色的"/"隔开，有时代替 value 显示；value 仍要给出整格文字。
+  parts?: { text: string; tone?: 'good' | 'bad' }[]
   title?: string // 悬停说明
 }
 export interface MetricDelta {
@@ -244,7 +246,15 @@ const ringFrac = computed(() => (props.ring && props.ring.total ? props.ring.par
           :title="d.title"
         >
           <dt class="shrink-0 truncate text-muted-foreground">{{ d.label }}</dt>
-          <dd :class="['min-w-0 truncate font-semibold tabular-nums @xl/main:text-sm', d.tone && detailTones[d.tone]]">{{ d.value }}</dd>
+          <dd :class="['min-w-0 truncate font-semibold tabular-nums @xl/main:text-sm', d.tone && detailTones[d.tone]]">
+            <template v-if="d.parts">
+              <template v-for="(p, i) in d.parts" :key="i">
+                <span v-if="i" class="font-normal text-muted-foreground"> / </span>
+                <span :class="p.tone && detailTones[p.tone]">{{ p.text }}</span>
+              </template>
+            </template>
+            <template v-else>{{ d.value }}</template>
+          </dd>
         </div>
       </dl>
     </CardContent>

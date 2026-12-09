@@ -7,8 +7,8 @@ import { downstreamCost, fmtMultiplier, useDownstreamRate } from '@/lib/metering
 import { fmtNum, fmtTokens } from '@/lib/utils'
 import MetricCard, { type MetricCramped, type MetricDetail } from '@/components/overview/MetricCard.vue'
 
-// 用量页的统计卡片：请求、Token、费用三张，大数字是当前时间范围和筛选条件下的合计（和下面的记录对得上），
-// 底部右格是全部用量的累计（含已按保留期清理掉的，不随筛选变化，和概览的"总请求"等同一口径）。
+// 用量页的统计卡片：请求（成功、失败各多少，成功率在悬停里）、Token、费用三张，大数字是当前时间范围和筛选条件下的合计
+// （和下面的记录对得上），底部右格是全部用量的累计（含已按保留期清理掉的，不随筛选变化，和概览的"总请求"等同一口径）。
 // 还没加载到时数字显示"—"。
 const props = defineProps<{ summary: UsageSummary | null; totals: UsageTotals | null }>()
 
@@ -31,7 +31,17 @@ const cards = computed(() => {
       tone: 'blue' as const,
       value: s ? fmtNum(s.requests) : dash,
       details: [
-        { label: '成功率', value: s ? pct(s.successes, s.requests) : dash, title: '2xx 请求的比例' },
+        s
+          ? {
+              label: '成功 / 失败',
+              value: `${fmtNum(s.successes)} / ${fmtNum(s.requests - s.successes)}`,
+              parts: [
+                { text: fmtNum(s.successes), tone: s.successes > 0 ? 'good' : undefined },
+                { text: fmtNum(s.requests - s.successes), tone: s.requests > s.successes ? 'bad' : undefined },
+              ],
+              title: `成功率 ${pct(s.successes, s.requests)}；失败是非 2xx 的请求，含客户端断开、请求本身有错`,
+            }
+          : { label: '成功 / 失败', value: dash },
         total((u) => fmtNum(u.requests), '总请求'),
       ] as [MetricDetail, MetricDetail],
     },
