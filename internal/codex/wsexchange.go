@@ -39,7 +39,7 @@ func (a *Adapter) sendWS(ctx context.Context, hc *http.Client, acc upstream.Acco
 	hs.Set("OpenAI-Beta", wsBeta)
 	hs.Set("Sec-WebSocket-Extensions", wsExtensions)
 	key := wsKey{account: acc.ID, conversation: req.Conversation, model: req.Model}
-	conn, reused, why := a.ws.acquire(ctx, key, hc, handshakeDigest(hs), func(dctx context.Context) (*wsConn, bool, error) {
+	conn, reused, why := a.ws.acquire(ctx, key, hc, handshakeDigest(hs), req.WebSocketWait, func(dctx context.Context) (*wsConn, bool, error) {
 		return a.dialWS(dctx, hc, hs, acc.ID)
 	})
 	if conn == nil {

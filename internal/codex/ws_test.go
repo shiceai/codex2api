@@ -147,7 +147,7 @@ var wsAccount = upstream.Account{ID: 7, Credential: (&credential{AccessToken: "a
 
 func wsRequest(conv string, input string, h http.Header) *upstream.Request {
 	return &upstream.Request{Model: "gpt-5.5", Body: []byte(`{"model":"m","input":` + input + `,"prompt_cache_key":"pk"}`),
-		Header: h, Conversation: conv, WebSocket: true}
+		Header: h, Conversation: conv, WebSocket: true, WebSocketWait: 5 * time.Second}
 }
 
 // readAll 读完事件流，返回交出的事件类型。
@@ -248,7 +248,7 @@ func TestSendWebSocket(t *testing.T) {
 }
 
 // 不能或不该用 WebSocket 时走 HTTP：没开、没有对话、握手被拒、帧超过上限、连接在用、
-// 上游不让开请求、续接被拒。
+// 上游不让开请求、续接被拒、不等建连。
 func TestSendWebSocketFallback(t *testing.T) {
 	ctx := context.Background()
 	run := func(t *testing.T, f *wsBackend, a *Adapter, hc *http.Client, req *upstream.Request) {
@@ -296,6 +296,35 @@ func TestSendWebSocketFallback(t *testing.T) {
 		run(t, f, a, hc, wsRequest("c", "[]", nil))
 		if len(f.posts) != 1 || len(f.handshakes) != 1 || len(f.frames) != 2 {
 			t.Fatalf("用完后应复用连接：posts=%d handshakes=%d frames=%d", len(f.posts), len(f.handshakes), len(f.frames))
+		}
+	})
+
+	// 不等建连：这次走 HTTP，连接在后台建好后留给同一对话的下一个请求。
+	t.Run("not waiting", func(t *testing.T) {
+		f := &wsBackend{}
+		a, hc := newWSAdapter(t, f)
+		req := wsRequest("c", "[]", nil)
+		req.WebSocketWait = 0
+		run(t, f, a, hc, req)
+		if len(f.posts) != 1 {
+			t.Fatalf("不等建连时应走 HTTP：posts=%d", len(f.posts))
+		}
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			a.ws.mu.Lock()
+			n := len(a.ws.conns)
+			a.ws.mu.Unlock()
+			if n == 1 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("连接没有留在池里")
+			}
+		}
+		req = wsRequest("c", "[]", nil)
+		req.WebSocketWait = 0
+		run(t, f, a, hc, req)
+		if len(f.posts) != 1 || len(f.handshakes) != 1 || len(f.frames) != 1 {
+			t.Fatalf("下一个请求应用建好的连接：posts=%d handshakes=%d frames=%d", len(f.posts), len(f.handshakes), len(f.frames))
 		}
 	})
 

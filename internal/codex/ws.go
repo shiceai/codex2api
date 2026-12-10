@@ -21,7 +21,8 @@ import (
 // 握手带 OpenAI-Beta: responses_websockets=2026-02-06，之后每个请求发一个 response.create 帧，上游的事件一条消息一个。
 //
 // 连接按账号、对话、模型复用，一条连接同时只跑一个请求。连接在用、正在建连、出口熔断时这次走 HTTP；没有连接时建连，
-// wsFastPath 内连上就用，连不上这么快的这次走 HTTP、连接建好后留给下一次。闲置 wsIdleTimeout 或用了 wsMaxAge 的连接
+// 在调度设置的建连等待（upstream.Request.WebSocketWait）内连上就用，连不上这么快的这次走 HTTP、连接建好后留给下一次。
+// 官方 CLI 在会话开始时就建连（实抓），网关要等对话的第一个请求到了才能建。闲置 wsIdleTimeout 或用了 wsMaxAge 的连接
 // 关掉（多久后上游会断开未实抓核对）。
 
 const (
@@ -33,7 +34,6 @@ const (
 
 	wsIdleTimeout = 5 * time.Minute
 	wsMaxAge      = 55 * time.Minute
-	wsFastPath    = 800 * time.Millisecond
 	wsDialTimeout = 30 * time.Second
 	// wsReadLimit 是上游没给单条消息上限（x-codex-websocket-max-message-bytes，实抓是 128 MiB）时读消息的上限。
 	wsReadLimit = 128 << 20
@@ -185,8 +185,8 @@ type wsPool struct {
 type wsDialer func(ctx context.Context) (c *wsConn, origin bool, err error)
 
 // acquire 取 key 的连接，取到时连接归调用方独占，用完调 release 或 discard。reused 表示连接之前用过（可以续接）。
-// 返回 nil 时这次走 HTTP，why 是原因。
-func (p *wsPool) acquire(ctx context.Context, key wsKey, hc *http.Client, fp [32]byte, dial wsDialer) (conn *wsConn, reused bool, why string) {
+// 没有连接时建连，最多等 wait，等不到的连接建好后留在池里。返回 nil 时这次走 HTTP，why 是原因。
+func (p *wsPool) acquire(ctx context.Context, key wsKey, hc *http.Client, fp [32]byte, wait time.Duration, dial wsDialer) (conn *wsConn, reused bool, why string) {
 	now := time.Now()
 	p.mu.Lock()
 	if p.conns == nil {
@@ -234,7 +234,10 @@ func (p *wsPool) acquire(ctx context.Context, key wsKey, hc *http.Client, fp [32
 		p.mu.Unlock()
 		ready <- err
 	}()
-	t := time.NewTimer(wsFastPath)
+	if wait <= 0 {
+		return nil, false, "not waiting"
+	}
+	t := time.NewTimer(wait)
 	defer t.Stop()
 	select {
 	case err := <-ready:
