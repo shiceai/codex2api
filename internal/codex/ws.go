@@ -1,0 +1,409 @@
+package codex
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+// 上游 WebSocket 的连接池。官方 CLI 默认经 WebSocket 发生成请求（实抓，2026-12-09）：GET 生成地址升级成 WebSocket，
+// 握手带 OpenAI-Beta: responses_websockets=2026-02-06，之后每个请求发一个 response.create 帧，上游的事件一条消息一个。
+//
+// 连接按账号、对话、模型复用，一条连接同时只跑一个请求。连接在用、正在建连、出口熔断时这次走 HTTP；没有连接时建连，
+// wsFastPath 内连上就用，连不上这么快的这次走 HTTP、连接建好后留给下一次。闲置 wsIdleTimeout 或用了 wsMaxAge 的连接
+// 关掉（多久后上游会断开未实抓核对）。
+
+const (
+	wsBeta = "responses_websockets=2026-02-06"
+	// wsExtensions 是握手带的压缩扩展，照官方 CLI 的写法（实抓）。上游接受时回 permessage-deflate（不带参数），它发的
+	// 消息压缩、沿用上文（每条连接记 32 KB 的上文来解压）；我们发的帧不压缩：实抓里扩展没谈成，CLI 的帧没压缩，
+	// 谈成后 CLI 压不压未实抓核对，压缩的一端每条连接要常驻几百 KB。上游回了别的参数时握手失败，这次走 HTTP。
+	wsExtensions = "permessage-deflate; client_max_window_bits"
+
+	wsIdleTimeout = 5 * time.Minute
+	wsMaxAge      = 55 * time.Minute
+	wsFastPath    = 800 * time.Millisecond
+	wsDialTimeout = 30 * time.Second
+	// wsReadLimit 是上游没给单条消息上限（x-codex-websocket-max-message-bytes，实抓是 128 MiB）时读消息的上限。
+	wsReadLimit = 128 << 20
+	// wsQueue 是连接上读到、还没交出的消息数上限，读得慢时不再从连接读。
+	wsQueue = 64
+
+	// 出口熔断：同一出口 wsBreakerWindow 内建连失败 wsBreakerFailures 次（连不上、5xx、协议错误），之后 wsBreakerOpen
+	// 内这个出口的请求都走 HTTP。上游回了 4xx 的不算（出口是通的，是账号或请求的问题）。
+	wsBreakerFailures = 3
+	wsBreakerWindow   = 30 * time.Second
+	wsBreakerOpen     = 30 * time.Second
+)
+
+// perRequestHeaders 是握手头里每个请求各不相同的部分，不算进连接的建连条件：复用连接时这些值以第一个请求的为准，
+// 后面的请求在 client_metadata 里另带（请求 ID、轮次元数据、窗口 ID 官方 CLI 都写在请求体里）；轮次状态只在建连时带
+// （实抓：同一条连接上的后续请求不再带）。
+var perRequestHeaders = map[string]bool{
+	"Cookie": true, "X-Client-Request-Id": true, headerTurnMetadata: true, headerTurnState: true, "X-Codex-Window-Id": true,
+}
+
+// handshakeDigest 是握手头里决定连接能不能复用的部分（令牌、身份、会话、模型路由等）的摘要。
+func handshakeDigest(h http.Header) [32]byte {
+	keys := make([]string, 0, len(h))
+	for k := range h {
+		if !perRequestHeaders[k] {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	s := sha256.New()
+	for _, k := range keys {
+		s.Write([]byte(k))
+		s.Write([]byte{0})
+		s.Write([]byte(strings.Join(h[k], "\x01")))
+		s.Write([]byte{0})
+	}
+	var out [32]byte
+	s.Sum(out[:0])
+	return out
+}
+
+type wsKey struct {
+	account      int64
+	conversation string
+	model        string
+}
+
+// wsConn 是一条上游 WebSocket 连接。读协程（pump）一直读，回应 ping、发现断开；读到的消息交给持有连接的请求。
+type wsConn struct {
+	key       wsKey
+	ws        *websocket.Conn
+	hc        *http.Client
+	fp        [32]byte
+	created   time.Time
+	maxMsg    int64  // 上游给的单条消息上限，0 是没给
+	requestID string // 握手响应的 x-oai-request-id
+
+	msgs     chan []byte
+	done     chan struct{} // 读协程退出时关闭，之后 err 可读
+	err      error
+	stop     chan struct{}
+	stopOnce sync.Once
+
+	// busy、idle 由 wsPool.mu 保护。
+	busy bool
+	idle *time.Timer
+	// cont 只由持有连接的一方读写。
+	cont continuation
+}
+
+var errWSClosed = errors.New("websocket connection closed")
+
+func (c *wsConn) pump(onExit func(*wsConn)) {
+	defer func() {
+		close(c.done)
+		onExit(c)
+	}()
+	for {
+		typ, data, err := c.ws.Read(context.Background())
+		if err != nil {
+			c.err = err
+			return
+		}
+		if typ != websocket.MessageText {
+			continue
+		}
+		select {
+		case c.msgs <- data:
+		case <-c.stop:
+			c.err = errWSClosed
+			return
+		}
+	}
+}
+
+func (c *wsConn) closed() bool {
+	select {
+	case <-c.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// next 取下一条消息：连接断开时先交完已读到的，再返回断开的原因；ctx 取消或 cancel 关闭时提前返回。
+func (c *wsConn) next(ctx context.Context, cancel <-chan struct{}) ([]byte, error) {
+	select {
+	case m := <-c.msgs:
+		return m, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-cancel:
+		return nil, errWSClosed
+	case <-c.done:
+		select {
+		case m := <-c.msgs:
+			return m, nil
+		default:
+		}
+		return nil, fmt.Errorf("codex: upstream websocket closed: %w", c.err)
+	}
+}
+
+// kill 立即断开，不等关闭握手（请求中途放弃、出错时）。
+func (c *wsConn) kill() {
+	c.stopOnce.Do(func() {
+		close(c.stop)
+		_ = c.ws.CloseNow()
+	})
+}
+
+// shut 正常关闭（闲置、到期时），关闭握手在后台等。
+func (c *wsConn) shut() {
+	c.stopOnce.Do(func() {
+		close(c.stop)
+		go func() { _ = c.ws.Close(websocket.StatusNormalClosure, "") }()
+	})
+}
+
+// wsPool 是连接池，零值可用，可并发使用。
+type wsPool struct {
+	mu       sync.Mutex
+	conns    map[wsKey]*wsConn
+	dialing  map[wsKey]bool
+	breakers map[*http.Client]*wsBreaker
+}
+
+// wsDialer 建一条连接；origin 为 true 表示失败算出口的（连不上、5xx、协议错误），计入熔断。
+type wsDialer func(ctx context.Context) (c *wsConn, origin bool, err error)
+
+// acquire 取 key 的连接，取到时连接归调用方独占，用完调 release 或 discard。reused 表示连接之前用过（可以续接）。
+// 返回 nil 时这次走 HTTP，why 是原因。
+func (p *wsPool) acquire(ctx context.Context, key wsKey, hc *http.Client, fp [32]byte, dial wsDialer) (conn *wsConn, reused bool, why string) {
+	now := time.Now()
+	p.mu.Lock()
+	if p.conns == nil {
+		p.conns, p.dialing, p.breakers = map[wsKey]*wsConn{}, map[wsKey]bool{}, map[*http.Client]*wsBreaker{}
+	}
+	if c := p.conns[key]; c != nil {
+		switch {
+		case c.busy:
+			p.mu.Unlock()
+			return nil, false, "busy"
+		case c.closed() || c.hc != hc || c.fp != fp || now.Sub(c.created) > wsMaxAge:
+			p.removeLocked(c)
+			c.shut()
+		default:
+			p.takeLocked(c)
+			p.mu.Unlock()
+			return c, true, ""
+		}
+	}
+	if p.dialing[key] {
+		p.mu.Unlock()
+		return nil, false, "dialing"
+	}
+	if b := p.breakers[hc]; b != nil && !b.allow(now) {
+		p.mu.Unlock()
+		return nil, false, "breaker open"
+	}
+	p.dialing[key] = true
+	p.mu.Unlock()
+
+	ready := make(chan error, 1)
+	go func() {
+		dctx, cancel := context.WithTimeout(context.Background(), wsDialTimeout)
+		defer cancel()
+		c, origin, err := dial(dctx)
+		p.mu.Lock()
+		delete(p.dialing, key)
+		p.noteDialLocked(hc, err == nil || !origin, time.Now())
+		if err == nil {
+			c.key, c.hc, c.fp = key, hc, fp
+			p.conns[key] = c
+			p.armLocked(c)
+			go c.pump(p.dropClosed)
+		}
+		p.mu.Unlock()
+		ready <- err
+	}()
+	t := time.NewTimer(wsFastPath)
+	defer t.Stop()
+	select {
+	case err := <-ready:
+		if err != nil {
+			return nil, false, "dial failed: " + err.Error()
+		}
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if c := p.conns[key]; c != nil && !c.busy && !c.closed() {
+			p.takeLocked(c)
+			return c, false, ""
+		}
+		return nil, false, "taken"
+	case <-t.C:
+		return nil, false, "slow dial"
+	case <-ctx.Done():
+		return nil, false, "canceled"
+	}
+}
+
+func (p *wsPool) takeLocked(c *wsConn) {
+	c.busy = true
+	if c.idle != nil {
+		c.idle.Stop()
+	}
+}
+
+// armLocked 让空闲的连接 wsIdleTimeout 后关掉。
+func (p *wsPool) armLocked(c *wsConn) {
+	c.busy = false
+	if c.idle == nil {
+		c.idle = time.AfterFunc(wsIdleTimeout, func() { p.expire(c) })
+	} else {
+		c.idle.Reset(wsIdleTimeout)
+	}
+}
+
+func (p *wsPool) removeLocked(c *wsConn) {
+	if p.conns[c.key] == c {
+		delete(p.conns, c.key)
+	}
+	if c.idle != nil {
+		c.idle.Stop()
+	}
+}
+
+// release 把用完的连接放回池里；连接已断开、到期或被替换时关掉。
+func (p *wsPool) release(c *wsConn) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.conns[c.key] != c || c.closed() || time.Since(c.created) > wsMaxAge {
+		p.removeLocked(c)
+		c.shut()
+		return
+	}
+	p.armLocked(c)
+}
+
+// discard 断开连接并移出池（请求中途放弃、出错时）。
+func (p *wsPool) discard(c *wsConn) {
+	p.mu.Lock()
+	p.removeLocked(c)
+	p.mu.Unlock()
+	c.kill()
+}
+
+// expire 关掉闲置到期的连接；期间又被取走的不动。
+func (p *wsPool) expire(c *wsConn) {
+	p.mu.Lock()
+	if c.busy || p.conns[c.key] != c {
+		p.mu.Unlock()
+		return
+	}
+	p.removeLocked(c)
+	p.mu.Unlock()
+	c.shut()
+}
+
+// dropClosed 是读协程退出时的回调：空闲的连接移出池，在用的由持有方处理。
+func (p *wsPool) dropClosed(c *wsConn) {
+	p.mu.Lock()
+	if !c.busy {
+		p.removeLocked(c)
+	}
+	p.mu.Unlock()
+	c.kill()
+}
+
+func (p *wsPool) noteDialLocked(hc *http.Client, ok bool, now time.Time) {
+	b := p.breakers[hc]
+	if ok {
+		if b != nil && b.allow(now) {
+			delete(p.breakers, hc)
+		}
+		return
+	}
+	if b == nil {
+		b = &wsBreaker{}
+		p.breakers[hc] = b
+	}
+	b.fail(now)
+}
+
+// wsBreaker 是一个出口的建连熔断。
+type wsBreaker struct {
+	fails     []time.Time
+	openUntil time.Time
+}
+
+func (b *wsBreaker) allow(now time.Time) bool { return !now.Before(b.openUntil) }
+
+func (b *wsBreaker) fail(now time.Time) {
+	keep := b.fails[:0]
+	for _, t := range b.fails {
+		if now.Sub(t) < wsBreakerWindow {
+			keep = append(keep, t)
+		}
+	}
+	b.fails = append(keep, now)
+	if len(b.fails) >= wsBreakerFailures {
+		b.openUntil = now.Add(wsBreakerOpen)
+		b.fails = b.fails[:0]
+	}
+}
+
+// dialWS 建一条连接：握手头是 h，经账号出口的 hc 连（HTTP/1.1 升级）。握手响应发的 Cookie 记到账号上。
+func (a *Adapter) dialWS(ctx context.Context, hc *http.Client, h http.Header, accountID int64) (*wsConn, bool, error) {
+	start := time.Now()
+	dc := *hc
+	dc.Transport = offerTransport{base: hc.Transport}
+	ws, resp, err := websocket.Dial(ctx, a.backendURL(responsesPath), &websocket.DialOptions{HTTPClient: &dc, HTTPHeader: h,
+		CompressionMode: websocket.CompressionContextTakeover, CompressionThreshold: math.MaxInt32})
+	status := 0
+	if resp != nil {
+		status = resp.StatusCode
+		a.cookies.note(accountID, resp.Header, a.clock())
+	}
+	if err != nil {
+		ext := ""
+		if resp != nil {
+			ext = resp.Header.Get("Sec-WebSocket-Extensions")
+		}
+		slog.Debug("上游 WebSocket 建连失败", "account_id", accountID, "status", status, "ext", ext, "ms", time.Since(start).Milliseconds(), "err", err)
+		origin := resp == nil || status == http.StatusSwitchingProtocols || status >= 500
+		return nil, origin, err
+	}
+	slog.Debug("上游 WebSocket 已连上", "account_id", accountID, "ms", time.Since(start).Milliseconds())
+	maxMsg, _ := strconv.ParseInt(strings.TrimSpace(resp.Header.Get("X-Codex-Websocket-Max-Message-Bytes")), 10, 64)
+	maxMsg = max(maxMsg, 0)
+	limit := maxMsg
+	if limit == 0 {
+		limit = wsReadLimit
+	}
+	ws.SetReadLimit(limit)
+	return &wsConn{ws: ws, created: time.Now(), maxMsg: maxMsg, requestID: requestID(resp.Header),
+		msgs: make(chan []byte, wsQueue), done: make(chan struct{}), stop: make(chan struct{})}, false, nil
+}
+
+// offerTransport 把握手请求的压缩扩展换回官方 CLI 的写法（库只会写 permessage-deflate）。
+type offerTransport struct{ base http.RoundTripper }
+
+func (t offerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	if r.Header.Get("Sec-WebSocket-Extensions") != wsExtensions {
+		r = r.Clone(r.Context())
+		r.Header.Set("Sec-WebSocket-Extensions", wsExtensions)
+	}
+	return base.RoundTrip(r)
+}

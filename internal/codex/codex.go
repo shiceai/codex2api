@@ -58,6 +58,9 @@ type Adapter struct {
 	turns turnStates
 	// version 是查到（或从库里恢复）的官方客户端版本，没有时为 nil（用 baseClientVersion），见 version.go。
 	version atomic.Pointer[string]
+	// ws 是上游 WebSocket 的连接池（见 ws.go），cookies 是各账号生成请求带的 Cookie（见 cookies.go）。
+	ws      wsPool
+	cookies cookieJar
 }
 
 func (a *Adapter) backendURL(path string) string {
@@ -238,8 +241,9 @@ func (a *Adapter) getJSON(ctx context.Context, hc *http.Client, u string, header
 	return nil
 }
 
-// Send 按 Codex 的要求改写请求体（见 prepareBody），zstd 压缩后流式发出。客户端请求头里 Codex 协议的部分按账号映射后
-// 一起发（见 forwardHeaders），上游签发的轮次状态回给客户端。
+// Send 按 Codex 的要求改写请求体（见 prepareBody）后发出：允许 WebSocket 且认得出对话时先试 WebSocket（见
+// sendWS），没发出去的走 HTTP（zstd 压缩、SSE）。客户端请求头里 Codex 协议的部分按账号映射后一起发（见
+// forwardHeaders），上游签发的轮次状态回给客户端。
 func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Account, token string, req *upstream.Request) (*upstream.Call, error) {
 	c, err := parseCredential(acc.Credential)
 	if err != nil {
@@ -250,36 +254,29 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Accoun
 	if err != nil {
 		return nil, err
 	}
+	h := http.Header{}
+	a.generationHeaders(h, c, req, sent, acc.ID)
+	if req.WebSocket && req.Conversation != "" {
+		if call, ok, err := a.sendWS(ctx, hc, acc, req, sent, h); ok {
+			return call, err
+		}
+	}
 	compressed, err := compress(sent)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := outbound.Post(ctx, hc, a.backendURL(responsesPath), compressed, func(h http.Header) {
-		a.modelHeaders(h, c)
-		a.forwardHeaders(h, req.Header, c.InstallationID, acc.ID)
-		h.Set("Accept", "text/event-stream")
-		h.Set("Content-Type", "application/json")
-		h.Set("Content-Encoding", "zstd")
-		// 官方 CLI 的请求 ID 就是会话 ID（实抓）；客户端没给时依次用线程 ID、会话 ID（都已映射），再没有就随机生成。
-		if h.Get("X-Client-Request-Id") == "" {
-			id := h.Get("Thread-Id")
-			if id == "" {
-				id = h.Get("Session-Id")
-			}
-			if id == "" {
-				id = newInstallationID()
-			}
-			h.Set("X-Client-Request-Id", id)
+	resp, err := outbound.Post(ctx, hc, a.backendURL(responsesPath), compressed, func(rh http.Header) {
+		for k, v := range h {
+			rh[k] = v
 		}
-		h.Set(headerInstallationID, c.InstallationID)
-		// 自动审核的请求（带 x-codex-guardian）不带路由提示。未实抓核对。
-		if req.Header.Get("X-Codex-Guardian") == "" {
-			h.Set(headerRoutingHint, routingHint(sent, req.Model))
-		}
+		rh.Set("Accept", "text/event-stream")
+		rh.Set("Content-Type", "application/json")
+		rh.Set("Content-Encoding", "zstd")
 	})
 	if err != nil {
 		return nil, err
 	}
+	a.cookies.note(acc.ID, resp.Header, a.clock())
 	call := &upstream.Call{Status: resp.StatusCode, Proto: resp.Proto, Header: resp.Header, HeaderAt: time.Now(),
 		RequestID: requestID(resp.Header), Body: resp.Body, Sent: sent}
 	if ts := resp.Header.Get(headerTurnState); ts != "" {
@@ -292,6 +289,32 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Accoun
 		call.Body = call.Stream
 	}
 	return call, nil
+}
+
+// generationHeaders 是生成请求（HTTP 和 WebSocket 握手）共有的请求头：客户端身份、令牌和账号，客户端的 Codex 协议头
+// （按账号映射），请求 ID、安装身份、路由提示，账号的 Cookie。
+func (a *Adapter) generationHeaders(h http.Header, c *credential, req *upstream.Request, sent []byte, accountID int64) {
+	a.modelHeaders(h, c)
+	a.forwardHeaders(h, req.Header, c.InstallationID, accountID)
+	// 官方 CLI 的请求 ID 就是会话 ID（实抓）；客户端没给时依次用线程 ID、会话 ID（都已映射），再没有就随机生成。
+	if h.Get("X-Client-Request-Id") == "" {
+		id := h.Get("Thread-Id")
+		if id == "" {
+			id = h.Get("Session-Id")
+		}
+		if id == "" {
+			id = newInstallationID()
+		}
+		h.Set("X-Client-Request-Id", id)
+	}
+	h.Set(headerInstallationID, c.InstallationID)
+	// 自动审核的请求（带 x-codex-guardian）不带路由提示。未实抓核对。
+	if req.Header.Get("X-Codex-Guardian") == "" {
+		h.Set(headerRoutingHint, routingHint(sent, req.Model))
+	}
+	if ck := a.cookies.header(accountID, a.clock()); ck != "" {
+		h.Set("Cookie", ck)
+	}
 }
 
 // requestID 取上游给的请求 ID：x-oai-request-id（实抓里生成请求的响应头带它），没有时依次用 x-request-id、

@@ -1,0 +1,415 @@
+package codex
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/shiceai/codex2api/internal/outbound"
+	"github.com/shiceai/codex2api/internal/upstream"
+)
+
+// wsBackend 是假的 Codex 生成接口：GET 升级成 WebSocket，按帧回事件；POST 是 HTTP 的回落。
+type wsBackend struct {
+	t          *testing.T
+	mu         sync.Mutex
+	handshakes []http.Header
+	frames     []map[string]any
+	posts      []http.Header
+	// handshakeStatus 非 0 时握手回这个状态码；compress 为真时接受压缩扩展（压缩发出的消息，沿用上文）。
+	handshakeStatus int
+	compress        bool
+	maxMsg          string
+	// drop 为真时收到帧后直接断开；limit 为真时回连接数已满的错误；rejectPrev 为真时带 previous_response_id 的帧回 400。
+	drop       bool
+	limit      bool
+	rejectPrev bool
+	setCookie  string
+}
+
+func (f *wsBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/backend-api"+responsesPath {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	if f.setCookie != "" {
+		w.Header().Add("Set-Cookie", f.setCookie)
+	}
+	if r.Method == http.MethodPost {
+		f.mu.Lock()
+		f.posts = append(f.posts, r.Header.Clone())
+		f.mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_http\",\"output\":[]}}\n\n")
+		return
+	}
+	f.mu.Lock()
+	f.handshakes = append(f.handshakes, r.Header.Clone())
+	status, maxMsg := f.handshakeStatus, f.maxMsg
+	f.mu.Unlock()
+	if status != 0 {
+		w.WriteHeader(status)
+		return
+	}
+	if maxMsg != "" {
+		w.Header().Set("X-Codex-Websocket-Max-Message-Bytes", maxMsg)
+	}
+	w.Header().Set("X-Oai-Request-Id", "ws-req-1")
+	mode := websocket.CompressionDisabled
+	if f.compress {
+		mode = websocket.CompressionContextTakeover
+	}
+	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{CompressionMode: mode})
+	if err != nil {
+		return
+	}
+	defer c.CloseNow()
+	ctx := context.Background()
+	for {
+		_, data, err := c.Read(ctx)
+		if err != nil {
+			return
+		}
+		var frame map[string]any
+		if err := json.Unmarshal(data, &frame); err != nil {
+			f.t.Errorf("帧不是 JSON：%s", data)
+			return
+		}
+		f.mu.Lock()
+		f.frames = append(f.frames, frame)
+		n := len(f.frames)
+		drop, limit, rejectPrev := f.drop, f.limit, f.rejectPrev
+		f.mu.Unlock()
+		var events []string
+		switch {
+		case drop:
+			return
+		case limit:
+			events = []string{`{"type":"error","status":400,"error":{"type":"invalid_request_error","code":"websocket_connection_limit_reached","message":"limit"}}`}
+		case rejectPrev && frame["previous_response_id"] != nil:
+			events = []string{`{"type":"error","status":400,"error":{"type":"invalid_request_error","code":"previous_response_not_found","message":"no such response"}}`}
+		default:
+			events = wsEvents(n)
+		}
+		for _, ev := range events {
+			if err := c.Write(ctx, websocket.MessageText, []byte(ev)); err != nil {
+				return
+			}
+		}
+	}
+}
+
+// wsEvents 是第 n 个请求的一组正常事件（顺序照实抓）：额度、轮次状态、创建、一条输出、计时、完成。
+func wsEvents(n int) []string {
+	item := fmt.Sprintf(`{"type":"message","id":"msg_%d","role":"assistant","status":"completed","server_only":1,`+
+		`"content":[{"type":"output_text","text":"hi %d","annotations":[],"logprobs":[]}]}`, n, n)
+	return []string{
+		`{"type":"codex.rate_limits","additional_rate_limits":null,"plan_type":"free","rate_limits":{"allowed":true,"limit_reached":false,` +
+			`"primary":{"reset_after_seconds":100,"reset_at":1800000100,"used_percent":2,"window_minutes":43200},"secondary":null}}`,
+		fmt.Sprintf(`{"type":"codex.response.metadata","headers":{"x-codex-turn-state":"ts-%d","x-models-etag":"e"}}`, n),
+		fmt.Sprintf(`{"type":"response.created","response":{"id":"resp_%d"}}`, n),
+		`{"type":"response.output_item.added","output_index":0,"item":{"type":"message"}}`,
+		fmt.Sprintf(`{"type":"response.output_text.delta","output_index":0,"delta":"hi %d"}`, n),
+		fmt.Sprintf(`{"type":"response.output_item.done","output_index":0,"item":%s}`, item),
+		`{"type":"responsesapi.websocket_timing","timing_metrics":{}}`,
+		fmt.Sprintf(`{"type":"response.completed","response":{"id":"resp_%d","status":"completed","output":[%s],`+
+			`"usage":{"input_tokens":5,"output_tokens":2}}}`, n, item),
+	}
+}
+
+func newWSAdapter(t *testing.T, f *wsBackend) (*Adapter, *http.Client) {
+	t.Helper()
+	f.t = t
+	srv := httptest.NewServer(f)
+	a := &Adapter{backend: srv.URL + "/backend-api"}
+	t.Cleanup(func() {
+		a.ws.mu.Lock()
+		for _, c := range a.ws.conns {
+			c.kill()
+		}
+		a.ws.mu.Unlock()
+		srv.Close()
+	})
+	return a, srv.Client()
+}
+
+var wsAccount = upstream.Account{ID: 7, Credential: (&credential{AccessToken: "at", AccountID: "acct-1", InstallationID: "inst-1"}).encode()}
+
+func wsRequest(conv string, input string, h http.Header) *upstream.Request {
+	return &upstream.Request{Model: "gpt-5.5", Body: []byte(`{"model":"m","input":` + input + `,"prompt_cache_key":"pk"}`),
+		Header: h, Conversation: conv, WebSocket: true}
+}
+
+// readAll 读完事件流，返回交出的事件类型。
+func readAll(t *testing.T, call *upstream.Call) []string {
+	t.Helper()
+	raw, err := io.ReadAll(call.Stream)
+	if err != nil && !errors.Is(err, io.EOF) {
+		t.Fatalf("读事件流：%v", err)
+	}
+	var types []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		if typ, ok := strings.CutPrefix(line, "event: "); ok {
+			types = append(types, typ)
+		}
+	}
+	return types
+}
+
+const (
+	user1 = `{"type":"message","role":"user","content":[{"type":"input_text","text":"q1"}]}`
+	user2 = `{"type":"message","role":"user","content":[{"type":"input_text","text":"q2"}]}`
+	// echo1 是客户端回传的第一次输出：键的顺序不同，没有上游独有的字段。
+	echo1 = `{"content":[{"logprobs":[],"annotations":[],"text":"hi 1","type":"output_text"}],"status":"completed","role":"assistant","id":"msg_1","type":"message"}`
+)
+
+// 同一对话的请求走同一条 WebSocket 连接：握手照实抓的形态，事件转成和 HTTP 一样的事件流（内部事件不交出），额度和
+// 轮次状态照响应头给；第二次请求的历史以上一次的输入加输出开头时只发新增的部分，带 previous_response_id。
+func TestSendWebSocket(t *testing.T) {
+	f := &wsBackend{compress: true}
+	a, hc := newWSAdapter(t, f)
+	ctx := context.Background()
+	client := http.Header{headerLite: {"true"}, "Session-Id": {"01a259a5-7930-7590-92fe-2a10aef5cb60"}}
+
+	call, err := a.Send(ctx, hc, wsAccount, "at-live", wsRequest("conv-1", "["+user1+"]", client))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if call.Proto != "websocket" || call.RequestID != "resp_1" || call.ClientHeader.Get(headerTurnState) != "ts-1" {
+		t.Fatalf("响应不对：proto=%s id=%s header=%v", call.Proto, call.RequestID, call.ClientHeader)
+	}
+	if got := readAll(t, call); strings.Join(got, ",") != "response.created,response.output_item.added,response.output_text.delta,"+
+		"response.output_item.done,response.completed" {
+		t.Fatalf("交出的事件不对：%v", got)
+	}
+	if u := call.Stream.Usage(); u == nil || u.InputTokens != 5 || u.OutputTokens != 2 {
+		t.Fatalf("用量不对：%+v", u)
+	}
+	ws, ok := a.QuotaFromHeader(call.Header, nil, time.Unix(1_800_000_000, 0))
+	if !ok || len(ws) != 1 || ws[0].Remaining != 0.98 || ws[0].Period != 30*24*time.Hour {
+		t.Fatalf("额度应取自 codex.rate_limits：%+v %v", ws, ok)
+	}
+	if owner, ok := a.turns.owner("ts-1", a.clock()); !ok || owner != wsAccount.ID {
+		t.Errorf("轮次状态应记在这个账号上")
+	}
+	h := f.handshakes[0]
+	for k, want := range map[string]string{"Authorization": "Bearer at-live", "Openai-Beta": wsBeta, "Sec-Websocket-Extensions": wsExtensions,
+		"Originator": clientOriginator, "Version": baseClientVersion, "X-Codex-Installation-Id": "inst-1", "X-Codex-Routing-Hint": "model=gpt-5.5"} {
+		if got := h.Get(k); got != want {
+			t.Errorf("握手头 %s = %q，应为 %q", k, got, want)
+		}
+	}
+	if h.Get(headerLite) != "" || h.Get("Session-Id") == "" || h.Get("Session-Id") == client.Get("Session-Id") {
+		t.Errorf("Lite 不放握手头、会话 ID 应按账号映射：%v", h)
+	}
+	frame := f.frames[0]
+	meta, _ := frame["client_metadata"].(map[string]any)
+	if frame["type"] != "response.create" || frame["model"] != "gpt-5.5" || frame["previous_response_id"] != nil ||
+		meta["ws_request_header_x_openai_internal_codex_responses_lite"] != "true" || meta["x-codex-ws-stream-request-start-ms"] == nil {
+		t.Fatalf("第一个帧不对：%v", frame)
+	}
+
+	call, err = a.Send(ctx, hc, wsAccount, "at-live", wsRequest("conv-1", "["+user1+","+echo1+","+user2+"]", client))
+	if err != nil {
+		t.Fatal(err)
+	}
+	readAll(t, call)
+	if len(f.handshakes) != 1 {
+		t.Fatalf("应复用连接，握手了 %d 次", len(f.handshakes))
+	}
+	frame = f.frames[1]
+	if input, _ := frame["input"].([]any); frame["previous_response_id"] != "resp_1" || len(input) != 1 {
+		t.Fatalf("第二个帧应只带新增的条目和 previous_response_id：%v", frame)
+	}
+
+	// 历史改过（第一条换了内容）：不续接，发完整历史。
+	call, err = a.Send(ctx, hc, wsAccount, "at-live", wsRequest("conv-1", "["+user2+","+echo1+","+user2+"]", client))
+	if err != nil {
+		t.Fatal(err)
+	}
+	readAll(t, call)
+	frame = f.frames[2]
+	if input, _ := frame["input"].([]any); frame["previous_response_id"] != nil || len(input) != 3 {
+		t.Fatalf("历史对不上时应发完整历史：%v", frame)
+	}
+	if len(f.posts) != 0 {
+		t.Fatalf("不应走 HTTP：%d", len(f.posts))
+	}
+}
+
+// 不能或不该用 WebSocket 时走 HTTP：没开、没有对话、握手被拒、帧超过上限、连接在用、
+// 上游不让开请求、续接被拒。
+func TestSendWebSocketFallback(t *testing.T) {
+	ctx := context.Background()
+	run := func(t *testing.T, f *wsBackend, a *Adapter, hc *http.Client, req *upstream.Request) {
+		t.Helper()
+		call, err := a.Send(ctx, hc, wsAccount, "at", req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		readAll(t, call)
+	}
+	cases := []struct {
+		name       string
+		f          *wsBackend
+		req        *upstream.Request
+		handshakes int
+	}{
+		{"off", &wsBackend{}, &upstream.Request{Model: "m", Body: []byte(`{"input":[]}`), Conversation: "c"}, 0},
+		{"no conversation", &wsBackend{}, &upstream.Request{Model: "m", Body: []byte(`{"input":[]}`), WebSocket: true}, 0},
+		{"rejected", &wsBackend{handshakeStatus: http.StatusUnauthorized}, wsRequest("c", "[]", nil), 1},
+		{"too big", &wsBackend{maxMsg: "100"}, wsRequest("c", "["+user1+"]", nil), 1},
+		{"limit", &wsBackend{limit: true}, wsRequest("c", "[]", nil), 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a, hc := newWSAdapter(t, tc.f)
+			run(t, tc.f, a, hc, tc.req)
+			if len(tc.f.posts) != 1 || len(tc.f.handshakes) != tc.handshakes {
+				t.Fatalf("应走 HTTP：posts=%d handshakes=%d", len(tc.f.posts), len(tc.f.handshakes))
+			}
+		})
+	}
+
+	t.Run("busy", func(t *testing.T) {
+		f := &wsBackend{}
+		a, hc := newWSAdapter(t, f)
+		first, err := a.Send(ctx, hc, wsAccount, "at", wsRequest("c", "[]", nil))
+		if err != nil || first.Proto != "websocket" {
+			t.Fatalf("第一个请求应走 WebSocket：%v %v", first, err)
+		}
+		run(t, f, a, hc, wsRequest("c", "[]", nil))
+		if len(f.posts) != 1 {
+			t.Fatalf("连接在用时应走 HTTP")
+		}
+		readAll(t, first)
+		run(t, f, a, hc, wsRequest("c", "[]", nil))
+		if len(f.posts) != 1 || len(f.handshakes) != 1 || len(f.frames) != 2 {
+			t.Fatalf("用完后应复用连接：posts=%d handshakes=%d frames=%d", len(f.posts), len(f.handshakes), len(f.frames))
+		}
+	})
+
+	t.Run("continuation rejected", func(t *testing.T) {
+		f := &wsBackend{rejectPrev: true}
+		a, hc := newWSAdapter(t, f)
+		run(t, f, a, hc, wsRequest("c", "["+user1+"]", nil))
+		run(t, f, a, hc, wsRequest("c", "["+user1+","+echo1+","+user2+"]", nil))
+		if len(f.posts) != 1 || len(f.frames) != 2 || f.frames[1]["previous_response_id"] != "resp_1" {
+			t.Fatalf("续接被拒后应带完整历史走 HTTP：posts=%d frames=%d", len(f.posts), len(f.frames))
+		}
+	})
+
+	t.Run("breaker", func(t *testing.T) {
+		f := &wsBackend{handshakeStatus: http.StatusBadGateway}
+		a, hc := newWSAdapter(t, f)
+		for i := range wsBreakerFailures + 2 {
+			run(t, f, a, hc, wsRequest(fmt.Sprint("c", i), "[]", nil))
+		}
+		if len(f.handshakes) != wsBreakerFailures || len(f.posts) != wsBreakerFailures+2 {
+			t.Fatalf("连续建连失败后应暂停 WebSocket：handshakes=%d posts=%d", len(f.handshakes), len(f.posts))
+		}
+	})
+}
+
+// 帧发出后连接断开、没收到事件：上游可能已经在处理，不回落 HTTP，交给执行层按连接失败处理（不当成没发出）。
+func TestSendWebSocketDropped(t *testing.T) {
+	f := &wsBackend{drop: true}
+	a, hc := newWSAdapter(t, f)
+	_, err := a.Send(context.Background(), hc, wsAccount, "at", wsRequest("c", "[]", nil))
+	if err == nil || outbound.IsNotSent(err) || len(f.posts) != 0 {
+		t.Fatalf("应返回连接失败：%v posts=%d", err, len(f.posts))
+	}
+	a.ws.mu.Lock()
+	n := len(a.ws.conns)
+	a.ws.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("断开的连接应移出池")
+	}
+}
+
+// 上游发的 Cookie 只记要带回的几个，生成请求（HTTP 和握手）带上，过期的不带。
+func TestCookies(t *testing.T) {
+	f := &wsBackend{setCookie: "__cf_bm=bm1; Path=/; Max-Age=1800"}
+	a, hc := newWSAdapter(t, f)
+	now := time.Unix(1_800_000_000, 0)
+	a.now = func() time.Time { return now }
+	req := &upstream.Request{Model: "m", Body: []byte(`{"input":[]}`)}
+	for range 2 {
+		call, err := a.Send(context.Background(), hc, wsAccount, "at", req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		readAll(t, call)
+	}
+	if f.posts[0].Get("Cookie") != "" || f.posts[1].Get("Cookie") != "__cf_bm=bm1" {
+		t.Fatalf("第二个请求应带上记下的 Cookie：%q %q", f.posts[0].Get("Cookie"), f.posts[1].Get("Cookie"))
+	}
+	var j cookieJar
+	j.note(1, http.Header{"Set-Cookie": {"__oailb=x; Max-Age=3600", "_cfuvid=u; Path=/", "oai-did=d; Expires=Thu, 01 Jan 1970 00:00:00 GMT"}}, now)
+	if got := j.header(1, now); got != "_cfuvid=u" {
+		t.Fatalf("只记要带回的、没过期的：%q", got)
+	}
+	now = now.Add(time.Hour)
+	if got := a.cookies.header(wsAccount.ID, now); got != "" {
+		t.Fatalf("过期的 Cookie 不带：%q", got)
+	}
+}
+
+// 续接的摘要按官方客户端保留的字段比较：键的顺序、上游独有的字段不影响，内容、宿主记下的工具结果不同时不一样。
+func TestContinuationDigest(t *testing.T) {
+	parse := func(s string) any {
+		var v any
+		if err := decodeNumbers([]byte(s), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	sum := func(s string, input bool) [32]byte {
+		var p prefix
+		p.push(parse(s), input)
+		return p.digest
+	}
+	out := `{"type":"message","id":"msg_1","role":"assistant","status":"completed","server_only":1,"content":[{"type":"output_text","text":"hi 1","annotations":[],"logprobs":[]}]}`
+	if sum(out, false) != sum(echo1, true) {
+		t.Errorf("上游的输出和客户端回传的应当一样")
+	}
+	if sum(out, false) == sum(strings.Replace(echo1, "hi 1", "hi 2", 1), true) {
+		t.Errorf("内容不同应当不一样")
+	}
+	call := `{"type":"function_call","call_id":"c1","name":"f","arguments":"{}"}`
+	withResult := `{"type":"function_call","call_id":"c1","name":"f","arguments":"{}","internal_chat_message_metadata_passthrough":` +
+		`{"executed_tool_calls":[{"name":"f","arguments":"{}","tool_result_metadata":{"ok":true}}]}}`
+	if sum(call, false) != sum(call, true) || sum(withResult, true) == sum(call, true) {
+		t.Errorf("宿主记下的工具结果只在客户端回传的条目里比较")
+	}
+	if sum(`{"type":"reasoning","id":"r","summary":[]}`, true) != sum(`{"type":"reasoning","id":"r","summary":[],"content":[]}`, true) {
+		t.Errorf("空的 reasoning.content 和没有一样")
+	}
+	if sum(`{"type":"unknown","a":1}`, true) == sum(`{"type":"unknown","a":2}`, true) {
+		t.Errorf("不认识的类型按原值比较")
+	}
+}
+
+// WebSocket 上的错误事件在顶层带状态码和响应头时照非 2xx 的响应分类。
+func TestClassifyWebSocketError(t *testing.T) {
+	a := &Adapter{}
+	f := a.classifyEvent([]byte(`{"type":"error","status":429,"error":{"type":"usage_limit_reached","message":"limit"},` +
+		`"headers":{"x-codex-primary-reset-at":"1800000100"}}`))
+	if f.Status != http.StatusTooManyRequests || f.Kind != upstream.KindQuotaExhausted {
+		t.Fatalf("分类不对：%+v", f)
+	}
+	f = a.classifyEvent([]byte(`{"type":"error","status":429,"error":{"type":"rate_limit_exceeded","message":"slow"}}`))
+	if f.Status != http.StatusTooManyRequests || f.Kind != upstream.KindRateLimit {
+		t.Fatalf("分类不对：%+v", f)
+	}
+}

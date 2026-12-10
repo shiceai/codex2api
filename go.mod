@@ -3,6 +3,7 @@ module github.com/shiceai/codex2api
 go 1.27.4
 
 require (
+	github.com/coder/websocket v1.8.16
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/klauspost/compress v1.20.4
 	github.com/tidwall/gjson v1.20.6

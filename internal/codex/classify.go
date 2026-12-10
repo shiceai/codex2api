@@ -128,13 +128,16 @@ func (a *Adapter) Classify(status int, h http.Header, body []byte, now time.Time
 }
 
 // classifyEvent 给流里的错误事件分类：response.failed 的错误在 response.error，error 事件的在 error 或顶层
-// （顶层的 type 是事件名，不是错误类型）。
+// （顶层的 type 是事件名，不是错误类型）。WebSocket 上的错误事件可能在顶层带上游的状态码（status）和响应头
+// （headers），带了状态码时照非 2xx 的响应分类。未实抓核对。
 func (a *Adapter) classifyEvent(data []byte) upstream.Failure {
 	var v struct {
-		Code     string    `json:"code"`
-		Message  string    `json:"message"`
-		Error    *apiError `json:"error"`
-		Response struct {
+		Code       string    `json:"code"`
+		Message    string    `json:"message"`
+		Status     int       `json:"status"`
+		StatusCode int       `json:"status_code"`
+		Error      *apiError `json:"error"`
+		Response   struct {
 			Error *apiError `json:"error"`
 		} `json:"response"`
 	}
@@ -146,18 +149,26 @@ func (a *Adapter) classifyEvent(data []byte) upstream.Failure {
 	if v.Response.Error != nil {
 		e = mergeError(e, *v.Response.Error)
 	}
-	kind := classify(0, e, "", true)
-	status := map[upstream.Kind]int{
-		upstream.KindQuotaExhausted: http.StatusTooManyRequests, upstream.KindRateLimit: http.StatusTooManyRequests,
-		upstream.KindModelCapacity: http.StatusServiceUnavailable, upstream.KindClientError: http.StatusBadRequest,
-		upstream.KindUnauthorized: http.StatusUnauthorized, upstream.KindTOSViolation: http.StatusForbidden,
-		upstream.KindForbidden: http.StatusForbidden, KindModelUnsupported: http.StatusNotFound,
-		KindVerification: http.StatusForbidden,
-	}[kind]
-	if status == 0 {
-		status = http.StatusBadGateway
+	status, kind, msg := max(v.Status, v.StatusCode), upstream.Kind(""), e.Message
+	if status >= 400 && status <= 599 {
+		kind = classify(status, e, string(data), false)
+		if msg == "" {
+			msg = http.StatusText(status)
+		}
+	} else {
+		kind = classify(0, e, "", true)
+		status = map[upstream.Kind]int{
+			upstream.KindQuotaExhausted: http.StatusTooManyRequests, upstream.KindRateLimit: http.StatusTooManyRequests,
+			upstream.KindModelCapacity: http.StatusServiceUnavailable, upstream.KindClientError: http.StatusBadRequest,
+			upstream.KindUnauthorized: http.StatusUnauthorized, upstream.KindTOSViolation: http.StatusForbidden,
+			upstream.KindForbidden: http.StatusForbidden, KindModelUnsupported: http.StatusNotFound,
+			KindVerification: http.StatusForbidden,
+		}[kind]
+		if status == 0 {
+			status = http.StatusBadGateway
+		}
 	}
-	f := upstream.NewFailure(status, kind, e.Message, data)
+	f := upstream.NewFailure(status, kind, msg, data)
 	f.Reason, f.Type = e.Code, e.Type
 	if f.Reason == "" {
 		f.Reason = e.Type
@@ -169,10 +180,10 @@ func (a *Adapter) classifyEvent(data []byte) upstream.Failure {
 	return f
 }
 
-// errorHeaders 取错误对象里带的响应头（error.headers，流里的错误事件也可能在 response.error.headers），没有时为 nil。
-// 未实抓核对。
+// errorHeaders 取错误对象里带的响应头（error.headers，流里的错误事件也可能在 response.error.headers，WebSocket 上的
+// 错误事件在顶层 headers），没有时为 nil。未实抓核对。
 func errorHeaders(body []byte) http.Header {
-	for _, p := range []string{"error.headers", "response.error.headers"} {
+	for _, p := range []string{"error.headers", "response.error.headers", "headers"} {
 		if v := gjson.GetBytes(body, p); v.IsObject() {
 			h := http.Header{}
 			v.ForEach(func(k, val gjson.Result) bool {
