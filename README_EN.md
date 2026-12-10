@@ -9,9 +9,9 @@
 > place; the documents under `docs/` are not fully updated yet.
 
 Goal: manage multiple Codex accounts (signed in with ChatGPT), handling account selection, cooldown recovery, failover
-and quota avoidance, and expose the OpenAI Responses, Chat Completions and Anthropic Messages APIs (Codex, Claude Code,
-the OpenAI SDK and similar clients connect directly), with a built-in admin console. Part of the same series as
-[AGY2API](https://github.com/shiceai/agy2api) and Kiro2API, with the same admin console and deployment.
+and quota avoidance, and expose the OpenAI Responses (also over WebSocket), Chat Completions and Anthropic Messages
+APIs (Codex, Claude Code, the OpenAI SDK and similar clients connect directly), with a built-in admin console. Part of
+the same series as [AGY2API](https://github.com/shiceai/agy2api) and Kiro2API, with the same admin console and deployment.
 
 > **Risk notice**: this project reaches OpenAI's Codex API through ChatGPT accounts. This kind of use may violate
 > OpenAI's terms of service, and accounts may be restricted or banned. For learning and technical research only; use at

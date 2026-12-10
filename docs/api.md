@@ -18,6 +18,7 @@
 - **OpenAI Responses**：Codex 和用 Responses 接口的客户端（Base URL 填接口地址加 `/v1`），见
   [OpenAI Responses](#openai-responses)。
   - `POST /v1/responses`：流式和非流式，只支持无状态的用法（每轮带上完整对话）。
+  - `GET /v1/responses`：升级成 WebSocket，一条连接上逐个发请求，见[客户端经 WebSocket 连接](#客户端经-websocket-连接)。
 - `GET /v1/models`、`GET /v1/models/{id}`：模型列表和单个模型，各接口共用。带 `anthropic-version` 或 `x-api-key` 头
   （Anthropic SDK、Claude Code 都带）时返回 Anthropic 格式，否则返回 OpenAI 格式。
 - API Key 放在 `x-api-key` 或 `Authorization: Bearer` 里。请求体最大 32 MiB（和官方一样），超过时返回 413，用量里记一条
@@ -111,7 +112,8 @@ Responses 是上游的格式，请求体基本原样发出，只按 Codex 的要
 - 去掉上游不收的字段（`max_output_tokens`、`temperature`、`top_p`、`user`、`metadata` 等），没写 `store` 时补 `false`；
   字符串 `input` 展开成一条用户消息，`system` 角色的消息改成 `developer`；联网搜索工具的旧名字 `web_search_preview`
   改成 `web_search`。
-- 网关不保存响应，只支持无状态的用法：客户端每轮带上完整对话（Codex 就是这样，`store: false`）。
+- 网关不保存响应，只支持无状态的用法：客户端每轮带上完整对话（Codex 就是这样，`store: false`）。经 WebSocket 连接时
+  可以用 `previous_response_id` 接着这条连接上的上一个响应，见[客户端经 WebSocket 连接](#客户端经-websocket-连接)。
 - 上游总是流式返回：客户端要非流式时网关收完整个事件流再回响应对象，流式时事件原样转发。上游的 `response.metadata`
   事件（内容审核元数据等）也转发，其中带的响应头去掉凭据、Cookie、账号身份和逐跳头；Chat、Anthropic 接口忽略这个事件。
 - **会话**：`prompt_cache_key` 当作会话标识（Codex 填会话 ID）。
@@ -124,7 +126,7 @@ Responses 是上游的格式，请求体基本原样发出，只按 Codex 的要
   turn metadata 里的都算，三种接口都一样）发给上游前换成账号专用的值：同一账号得到同一个值，缓存照常命中；不同账号的值
   不同，号池里的账号不会因为同一个会话被关联起来。Codex 的 UUIDv7 保留创建时间，轮次 ID 不变。
 - **轮次状态**：上游在响应头 `x-codex-turn-state` 里给的轮次状态回给客户端，Codex 在同一轮的下一个请求里带回来时转给
-  上游；这一轮中途换了账号时不转给新账号。
+  上游；这一轮中途换了账号时不转给新账号。经 WebSocket 连接的客户端收到的是 `codex.response.metadata` 事件。
 
 ## 用量和费用
 
@@ -242,6 +244,36 @@ Plus、Team 等为 5，Pro、Business、Enterprise 为 10（设置里分别是 F
   连接被上游拒绝（同一出口 30 秒内连续 3 次连不上时，之后 30 秒都直接走 HTTP）；请求超过上游的单条消息上限；上游不让
   在这条连接上开新请求。这些情况下请求还没交给上游，改走 HTTP 不会重复消耗额度。
 - 请求发出后、收到任何回复之前连接断开时，上游可能已经在处理，网关不在这个账号上重发，按连接失败换号。
+
+## 客户端经 WebSocket 连接
+
+`/v1/responses` 也能用 WebSocket 连：`GET` 升级，API Key 和 POST 一样放在请求头里。官方 Codex CLI 在服务商配置里写
+`supports_websockets = true` 后就这样连，不写时每个请求单独 POST：
+
+```toml
+model_provider = "codex2api"
+
+[model_providers.codex2api]
+name = "Codex2API"
+base_url = "https://api.example.com/v1"
+env_key = "CODEX2API_KEY"
+wire_api = "responses"
+supports_websockets = true
+```
+
+- **请求**：客户端每发一条 `{"type":"response.create", ...}`（后面是 Responses 请求体），网关当作一个流式请求处理：检查、
+  选号、重试、用量都和 POST 一样，事件一条消息一个发回。一条连接上的请求逐个处理，前一个没完时发来的先排队。出错时回
+  `{"type":"error","status":...}`，连接不断。其他类型的消息（如中断 `response.interrupt`）不支持，回错误事件。
+- **增量续接**：客户端用 `previous_response_id` 指这条连接上一个正常完成的响应、只发新增的内容时，网关拼回完整对话再
+  处理，所以换号、改走 HTTP 都不受影响；发给上游时再按[上游 WebSocket](#上游-websocket)的规则压回增量。指别的响应时
+  原样转给上游。
+- **预热**：`generate: false` 的预热请求经上游 WebSocket 发，顺带建好上游连接；走不了 WebSocket 时网关直接回一个空响应
+  （上游的 HTTP 接口不收预热），不消耗额度。
+- **断开**：连接空闲 5 分钟后断开；所有连接记着的对话合计超过 256 MB 时，先断开空闲最久的。关服务、在线升级重启时，
+  空闲的连接马上断开，正在生成的响应发完再断开（最多等 10 秒）。客户端重连后在新连接上发完整对话。
+- 单条消息最大 32 MiB，握手响应头 `x-codex-websocket-max-message-bytes` 告诉客户端。消息不压缩。
+- 网关每 30 秒 ping 一次客户端，反代不会按空闲断开；反代要转发 WebSocket 的升级，见[部署说明](deploy.md#反向代理)。
+- 用量详情的"连接"一行显示客户端和上游各用的 HTTP 还是 WebSocket。
 
 ## 新号预热与请求节奏
 

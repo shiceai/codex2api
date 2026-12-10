@@ -106,8 +106,10 @@ journalctl -u codex2api -f
 ## 反向代理
 
 网关有流式响应（SSE），反代要关掉缓冲；非流式请求最长 10 分钟，读超时要比它长；入站请求体上限 32 MiB，反代的上限不要比它小。
+Codex CLI 等客户端会用 WebSocket 连 `/v1/responses`（见[接口说明](api.md#客户端经-websocket-连接)），反代要转发升级请求；
+网关每 30 秒 ping 一次，读超时不用为它调长。
 
-Caddy（自动申请 HTTPS 证书，SSE 会自动逐块转发）：
+Caddy（自动申请 HTTPS 证书，SSE 会自动逐块转发，WebSocket 自动转发）：
 
 ```
 api.example.com {
@@ -118,6 +120,12 @@ api.example.com {
 nginx：
 
 ```nginx
+# 放在 http 块里：WebSocket 的升级请求带上 Connection: upgrade，普通请求不带。
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
 server {
     listen 443 ssl;
     server_name api.example.com;
@@ -131,6 +139,8 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;          # WebSocket
+        proxy_set_header Connection $connection_upgrade;
         proxy_buffering off;          # 流式响应逐块转发
         proxy_read_timeout 660s;      # 非流式最长 10 分钟
     }
@@ -217,7 +227,7 @@ CODEX2API_ADDR=127.0.0.1:8251,10.8.0.1:8251   # 10.8.0.1 换成本机的内网�
   有新版本时侧边栏的版本号变成绿色并带向上箭头，手机顶栏出现升级图标。只看正式版，不看预发布版本。
 - 升级时下载当前平台的压缩包，按 `SHA256SUMS.txt` 校验，再运行一次新程序核对版本号；把数据库备份到数据目录的
   `backups/codex2api-before-<版本>.db`（只留最近一份），然后把新程序放进数据目录的 `upgrade/`，服务原地重启换成它：
-  进程号不变，中断几秒，进行中的请求先完成。
+  进程号不变，中断几秒，进行中的请求先完成；WebSocket 连接在当前的响应发完后断开，客户端重连后继续。
 - 新程序放在数据目录，不替换镜像或安装的程序，启动时在两者中选版本较新的运行。所以 Docker 容器重建（改了 `.env` 后
   `docker compose up -d`、`down` 再 `up`）、systemd 重启之后都还是新版本，`.env` 里固定的镜像版本不用跟着改。
 - 之后换上同版本或更新的镜像、安装包（改 `CODEX2API_IMAGE` 后 `docker compose pull && docker compose up -d`，或重新运行安装

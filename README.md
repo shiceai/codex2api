@@ -7,8 +7,9 @@
 > **开发中，还不能正式使用。** 代码从同系列的 [Kiro2API](https://github.com/shiceai/kiro2api) 起步，上游已换成 Codex，
 > OpenAI Responses、Chat Completions 和 Anthropic Messages 入站已接上；`docs/` 里的说明还没改完。
 
-目标：管理多个 Codex 账号（ChatGPT 账号登录），负责选号、冷却恢复、失败换号和额度避让，对外提供 OpenAI Responses、
-Chat Completions 和 Anthropic Messages 接口（Codex、Claude Code、OpenAI SDK 等客户端可直接接入），自带管理端。
+目标：管理多个 Codex 账号（ChatGPT 账号登录），负责选号、冷却恢复、失败换号和额度避让，对外提供 OpenAI Responses
+（也能用 WebSocket 连）、Chat Completions 和 Anthropic Messages 接口（Codex、Claude Code、OpenAI SDK 等客户端可直接
+接入），自带管理端。
 和 [AGY2API](https://github.com/shiceai/agy2api)、Kiro2API 同系列，管理端和部署方式一致。
 
 > **风险提示**：本项目经 ChatGPT 账号访问 OpenAI 的 Codex 接口，这种用法可能违反 OpenAI 的服务条款，
