@@ -53,7 +53,7 @@ func errRateLimited(retryAfter time.Duration, err error) *Error {
 
 // errFromUpstream 把不再换号的上游错误改写成给客户端的错误。
 // 403 改写成 503：客户端收到 403 常以为要重新登录，而这类问题对它来说只是暂时不可用。
-// 请求本身的问题（4xx）保留状态码和上游的错误说明，去掉其余细节。
+// 请求本身的问题（4xx）保留状态码和上游的错误说明，去掉其余细节；429（适配建议不换号的限流）带上上游给的恢复时间。
 func errFromUpstream(e upstream.Failure) *Error {
 	cause := upstreamCause(e)
 	if e.Status == http.StatusForbidden || e.Status >= 500 {
@@ -63,7 +63,14 @@ func errFromUpstream(e upstream.Failure) *Error {
 	if msg == "" {
 		msg = http.StatusText(e.Status)
 	}
-	return &Error{Status: e.Status, Code: code, Message: msg, Err: cause}
+	err := &Error{Status: e.Status, Code: code, Message: msg, Err: cause}
+	if e.Status == http.StatusTooManyRequests {
+		err.Code = "RESOURCE_EXHAUSTED"
+		if d := time.Until(e.ResetAt); !e.ResetAt.IsZero() && d > 0 {
+			err.RetryAfter = retryAfter(d)
+		}
+	}
+	return err
 }
 
 // upstreamCause 是上游错误的内部描述，只进日志。

@@ -41,18 +41,33 @@ type Failure struct {
 	ResetAt time.Time
 	// Raw 是上游错误的原文，截到 RawLimit 字节，记进失败请求的详情供排查，不发给客户端。
 	Raw string
-	// Advice 是上游特有的失败的处理建议，非 nil 时执行层照它做，不看 Kind 的默认处理。
+	// Advice 是适配的处理建议（上游特有的失败，或适配要改通用分类的默认处理时），非 nil 时执行层照它做，
+	// 不看 Kind 的默认处理。
 	Advice *Advice
 }
 
-// Advice 是适配对上游特有失败的处理建议，执行层只认这几种通用动作。
+// Advice 是适配对一次失败的处理建议，执行层只认这几种通用动作。
 type Advice struct {
+	// Backoff 非 nil 时先在同一账号上退避重试，重试用完（或上游要等的时间超过上限）后再按下面的处理。
+	Backoff *Backoff
 	// Retry 为真时换号重试，否则把错误返回给客户端。
 	Retry bool
 	// Cooldown > 0 时让账号的这个模型冷却这么久。
 	Cooldown time.Duration
 	// Disable 非空时停用账号，值是停用原因（管理端显示）。
 	Disable string
+}
+
+// Backoff 是同号退避重试：上游暂时忙（过载、偶发的服务端错误）时等一下在同一账号上再试，不换号（换号会丢掉这个账号
+// 上的缓存）。同一次请求里每个账号最多重试 Max 次。
+type Backoff struct {
+	Max int
+	// Base 是第一次重试前的等待，之后每次翻倍，单次不超过 Cap；JitterMax > JitterMin 时每次另加 [JitterMin, JitterMax)
+	// 的随机等待。
+	Base, Cap            time.Duration
+	JitterMin, JitterMax time.Duration
+	// MaxWait 是接受上游建议等待（Failure.ResetAt）的上限：给了且不超过它就按它等（不加随机），超过就不同号重试。
+	MaxWait time.Duration
 }
 
 func (f *Failure) Error() string {

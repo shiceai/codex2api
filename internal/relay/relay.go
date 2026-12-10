@@ -446,6 +446,11 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 	unsent := map[int64]bool{}
 	// reauthed 记这次请求里因上游拒绝访问令牌而强制刷新过的账号：每个账号只刷新重试一次。
 	reauthed := map[int64]bool{}
+	// held 非 nil 时下一轮沿用这个账号（同号退避重试，见 sameAccountWait；等待期间并发名额不归还），backoffs 记各账号
+	// 在这次请求里同号重试了几次。同号重试不算在 MaxAttempts 里（try 不加），n 是尝试的序号（用量详情、日志用）。
+	var held *pool.Lease
+	backoffs := map[int64]int{}
+	n := 0
 	fail := func(err *Error) (*Response, error) {
 		if lastUpstream != nil {
 			r.recordFailure(ctx, req, tr, lastUpstream, lastErr)
@@ -461,6 +466,7 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 		return nil, err
 	}
 	for try := 1; try <= p.MaxAttempts; try++ {
+		n++
 		if delayNext > 0 {
 			if !sleepCtx(ctx, delayNext) {
 				return canceled()
@@ -468,13 +474,19 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 			delayNext = 0
 		}
 		attemptStart := time.Now()
-		lease, err := r.acquire(ctx, scope, model, tried, prefer, p.Sticky == StickyStrict, &refreshed, p.SlotWait)
-		// 选不到账号、而最早恢复的账号很快就能用：等到那时再选一轮，试过的账号也重新参与。
-		for err != nil && waitCooldown(ctx, err, readyAt, &waitLeft, tr, model) {
-			clear(tried)
-			readyAt = time.Time{}
-			attemptStart = time.Now()
+		var lease *pool.Lease
+		var err error
+		if held != nil {
+			lease, held = held, nil
+		} else {
 			lease, err = r.acquire(ctx, scope, model, tried, prefer, p.Sticky == StickyStrict, &refreshed, p.SlotWait)
+			// 选不到账号、而最早恢复的账号很快就能用：等到那时再选一轮，试过的账号也重新参与。
+			for err != nil && waitCooldown(ctx, err, readyAt, &waitLeft, tr, model) {
+				clear(tried)
+				readyAt = time.Time{}
+				attemptStart = time.Now()
+				lease, err = r.acquire(ctx, scope, model, tried, prefer, p.Sticky == StickyStrict, &refreshed, p.SlotWait)
+			}
 		}
 		acquireDur := time.Since(attemptStart)
 		if err != nil {
@@ -485,7 +497,7 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 			if ctx.Err() != nil {
 				return canceled()
 			}
-			slog.WarnContext(ctx, "没有可用账号", "model", model, "try", try, "err", err)
+			slog.WarnContext(ctx, "没有可用账号", "model", model, "try", n, "err", err)
 			r.noteNoAccount(req.requestModel(), req.Groups, err, readyAt)
 			return fail(exhaustedError(err, last, minCooldown))
 		}
@@ -493,7 +505,7 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 		if stickyKey != "" {
 			tr.affinity = r.affinityDetail(scope, prefer, lease, stickySource, model)
 		}
-		log := slog.With("account_id", lease.Account.ID, "model", model, "stream", req.Stream, "try", try)
+		log := slog.With("account_id", lease.Account.ID, "model", model, "stream", req.Stream, "try", n)
 		log.DebugContext(ctx, "选号", "affinity", lease.Affinity)
 
 		up, err := r.callAccount(ctx, cfg, lease, req)
@@ -502,7 +514,7 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 			if ctx.Err() != nil {
 				// 客户端断开不是账号的问题：不暂停账号（连代理时被取消也报 proxyconnect），不换号。
 				log.InfoContext(ctx, "客户端已取消，停止尝试", "err", err)
-				tr.add(try, lease, attemptStart, 0, KindCanceled, err.Error(), 0)
+				tr.add(n, lease, attemptStart, 0, KindCanceled, err.Error(), 0)
 				return canceled()
 			}
 			id := lease.Account.ID
@@ -513,7 +525,7 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 				cooldown, _ := r.applyDecision(ctx, lease.Account, lease.Model, *tf, d, p)
 				log.WarnContext(ctx, "取访问令牌失败", "status", tf.Status, "kind", tf.Kind, "reason", tf.Reason,
 					"cooldown", cooldown, "disable", d.disable, "message", tf.Message)
-				tr.add(try, lease, attemptStart, tf.Status, string(tf.Kind), tf.Message, cooldown)
+				tr.add(n, lease, attemptStart, tf.Status, string(tf.Kind), tf.Message, cooldown)
 				last = &failure{kind: tf.Kind, err: fmt.Errorf("upstream HTTP %d %s", tf.Status, tf.Kind), cooldown: cooldown}
 				continue
 			}
@@ -530,15 +542,15 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 					kind = KindProxy
 				}
 				log.WarnContext(ctx, "请求没发到上游，稍后重试", "kind", kind, "delay", unsentRetryDelay, "err", err)
-				tr.add(try, lease, attemptStart, 0, kind, err.Error(), 0)
+				tr.add(n, lease, attemptStart, 0, kind, err.Error(), 0)
 				continue
 			}
 			kind := r.transportFailure(ctx, id, err)
 			log.WarnContext(ctx, "上游调用失败，换号重试", "kind", kind, "err", err)
-			tr.add(try, lease, attemptStart, 0, kind, err.Error(), 0)
+			tr.add(n, lease, attemptStart, 0, kind, err.Error(), 0)
 			continue
 		}
-		c := &call{try: try, started: attemptStart, lease: lease, up: up, acquireDur: acquireDur}
+		c := &call{try: n, started: attemptStart, lease: lease, up: up, acquireDur: acquireDur}
 		var ue upstream.Failure
 		if up.Stream != nil {
 			body, err := firstFrame(up, req.Stream)
@@ -569,7 +581,7 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 				lease.Release()
 				if ctx.Err() != nil {
 					log.InfoContext(ctx, "客户端已取消，停止尝试", "err", err)
-					tr.add(try, lease, attemptStart, 0, KindCanceled, err.Error(), 0)
+					tr.add(n, lease, attemptStart, 0, KindCanceled, err.Error(), 0)
 					return canceled()
 				}
 				kind := KindStreamIdle
@@ -578,7 +590,7 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 				}
 				r.pool.NoteFailure(lease.Account.ID)
 				log.WarnContext(ctx, "流式第一个事件之前读取失败，换号重试", "kind", kind, "err", err)
-				tr.add(try, lease, attemptStart, up.Status, kind, err.Error(), 0)
+				tr.add(n, lease, attemptStart, up.Status, kind, err.Error(), 0)
 				last = &failure{err: err}
 				continue
 			}
@@ -596,7 +608,7 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 			if rerr == nil {
 				lease.Release()
 				log.WarnContext(ctx, "上游拒绝了访问令牌，已刷新，重试", "status", ue.Status, "reason", ue.Reason)
-				tr.add(try, lease, attemptStart, ue.Status, string(ue.Kind), ue.Message, 0)
+				tr.add(n, lease, attemptStart, ue.Status, string(ue.Kind), ue.Message, 0)
 				delete(tried, lease.Account.ID)
 				continue
 			}
@@ -608,6 +620,21 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 		}
 		now := time.Now()
 		d := decide(ue, p, now)
+		if wait, ok := sameAccountWait(d.retrySame, ue, backoffs[lease.Account.ID], now); ok {
+			// 上游暂时忙（过载、偶发 5xx）：先等一下在同一账号上再试，换号会丢掉这个账号上的缓存。不冷却、不换号。
+			backoffs[lease.Account.ID]++
+			log.WarnContext(ctx, "上游暂时忙，同号重试", "status", ue.Status, "kind", ue.Kind, "reason", ue.Reason,
+				"wait", wait, "retry", backoffs[lease.Account.ID], "message", ue.Message)
+			tr.add(n, lease, attemptStart, ue.Status, string(ue.Kind), ue.Message, 0)
+			lastUpstream, lastErr = c, ue
+			if !sleepCtx(ctx, wait) {
+				lease.Release()
+				return canceled()
+			}
+			held = lease
+			try--
+			continue
+		}
 		cooldown, until := r.applyDecision(ctx, lease.Account, lease.Model, ue, d, p)
 		if ue.Kind == upstream.KindServerError || ue.Kind == upstream.KindRateLimit {
 			r.pool.NoteFailure(lease.Account.ID) // 账号近期的失败率，智能选号用
@@ -616,7 +643,7 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 		log.WarnContext(ctx, "上游返回错误",
 			"status", ue.Status, "kind", ue.Kind, "reason", ue.Reason, "type", ue.Type, "action", d.action,
 			"cooldown", cooldown, "disable", d.disable, "message", ue.Message)
-		tr.add(try, lease, attemptStart, ue.Status, string(ue.Kind), ue.Message, cooldown)
+		tr.add(n, lease, attemptStart, ue.Status, string(ue.Kind), ue.Message, cooldown)
 		if d.action == actionReturn {
 			r.recordFailure(ctx, req, tr, c, ue)
 			return nil, errFromUpstream(ue)

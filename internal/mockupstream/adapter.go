@@ -282,11 +282,19 @@ func (a *Adapter) Classify(status int, h http.Header, body []byte, now time.Time
 	if d, ok := upstream.RetryAfter(h, now); ok {
 		f.ResetAt = now.Add(d)
 	}
-	if f.Kind == KindUnsupported {
+	switch {
+	case f.Kind == KindUnsupported:
 		f.Advice = &upstream.Advice{Retry: true}
+	case f.Reason == "busy":
+		f.Advice = &upstream.Advice{Backoff: &BusyBackoff, Retry: true}
+	case f.Reason == "busy_return":
+		f.Advice = &upstream.Advice{Backoff: &BusyBackoff}
 	}
 	return f
 }
+
+// BusyBackoff 是假上游暂时忙（Busy 等）时建议的同号退避重试：最多 2 次，10、20 毫秒，上游建议的等待最多接受 2 秒。
+var BusyBackoff = upstream.Backoff{Max: 2, Base: 10 * time.Millisecond, Cap: 40 * time.Millisecond, MaxWait: 2 * time.Second}
 
 func classify(status int, code string) upstream.Kind {
 	switch {

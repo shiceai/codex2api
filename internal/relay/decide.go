@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"math/rand/v2"
 	"time"
 
 	"github.com/shiceai/codex2api/internal/upstream"
@@ -45,6 +46,8 @@ type decision struct {
 	backoff bool
 	// disable 非空时停用账号，值为停用原因。
 	disable string
+	// retrySame 非 nil 时先同号退避重试（见 sameAccountWait），用完才按上面的处理。
+	retrySame *upstream.Backoff
 }
 
 // decide 把上游失败的分类换成下一步动作。纯函数，不读写任何状态。
@@ -55,7 +58,7 @@ type decision struct {
 // 限流按连续次数退避；容量不足短暂冷却后换号。
 func decide(e upstream.Failure, p Policy, now time.Time) decision {
 	if a := e.Advice; a != nil {
-		d := decision{action: actionReturn, cooldown: a.Cooldown, disable: a.Disable}
+		d := decision{action: actionReturn, cooldown: a.Cooldown, disable: a.Disable, retrySame: a.Backoff}
 		if a.Retry {
 			d.action = actionRetry
 		}
@@ -88,6 +91,31 @@ func decide(e upstream.Failure, p Policy, now time.Time) decision {
 	default: // 请求本身的问题，换号也一样
 		return decision{action: actionReturn}
 	}
+}
+
+// sameAccountWait 返回同号重试前要等多久。适配建议了同号重试（b 非 nil）、这个账号在这次请求里重试了 done 次还没到
+// b.Max 时 ok 为真：上游给了恢复时间就按它等，超过 b.MaxWait 不重试；没给时从 b.Base 起每次翻倍、不超过 b.Cap，另加
+// 随机等待。
+func sameAccountWait(b *upstream.Backoff, e upstream.Failure, done int, now time.Time) (time.Duration, bool) {
+	if b == nil || done >= b.Max {
+		return 0, false
+	}
+	if !e.ResetAt.IsZero() {
+		d := e.ResetAt.Sub(now)
+		if d > b.MaxWait {
+			return 0, false
+		}
+		return max(d, 0), true
+	}
+	d := b.Base
+	for i := 0; i < done && d < b.Cap; i++ {
+		d *= 2
+	}
+	d = min(d, b.Cap)
+	if b.JitterMax > b.JitterMin {
+		d += b.JitterMin + rand.N(b.JitterMax-b.JitterMin)
+	}
+	return d, true
 }
 
 // untilReset 返回到上游恢复时间的时长，限制在 [1 秒, maxResetCooldown]。

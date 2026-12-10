@@ -28,6 +28,10 @@ const (
 	Capacity         = 4293 // 429 模型容量不足
 	BadRequest       = 4001 // 400 请求格式不对
 	Unsupported      = 4002 // 400 上游特有的失败：适配建议换号重试、不冷却（见 Adapter.Classify）
+	Busy             = 5031 // 503 暂时忙：适配建议同号退避重试（见 BusyBackoff），用完换号、不冷却
+	BusyReturn       = 5032 // 503 暂时忙：适配建议同号退避重试，用完把错误返回给客户端、不换号
+	BusyRetryAfter   = 5033 // 同 Busy，带 Retry-After: 1（同号按它等）
+	BusyLongWait     = 5034 // 同 Busy，带 Retry-After: 600（超过等待上限，不同号重试）
 	StallStream      = 2001 // 回一个正文事件后不再发数据，直到请求被取消
 	MidStreamError   = 2002 // 回一个正文事件后推来限流错误事件
 	FirstFrameError  = 2003 // 回 200，第一个事件就是限流错误事件
@@ -484,6 +488,15 @@ func writeError(w http.ResponseWriter, status int) {
 		status, code, msg = http.StatusBadRequest, "invalid_request", "Improperly formed request."
 	case Unsupported:
 		status, code, msg = http.StatusBadRequest, "unsupported_feature", "This account does not support the feature."
+	case Busy, BusyRetryAfter, BusyLongWait:
+		if status == BusyRetryAfter {
+			w.Header().Set("Retry-After", "1")
+		} else if status == BusyLongWait {
+			w.Header().Set("Retry-After", "600")
+		}
+		status, code, msg = http.StatusServiceUnavailable, "busy", "The upstream is busy."
+	case BusyReturn:
+		status, code, msg = http.StatusServiceUnavailable, "busy_return", "The upstream is busy."
 	}
 	writeJSON(w, status, map[string]any{"error": map[string]any{"code": code, "message": msg}})
 }
