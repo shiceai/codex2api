@@ -1,4 +1,4 @@
-import type { FailureSource, UsageAffinity, UsageRecord } from '@/api/client'
+import type { FailureSource, UsageAffinity, UsageRecord, UsageTransport } from '@/api/client'
 
 // 用量和冷却里的结果分类对应的中文名：后端 upstream.Kind（上游错误的通用分类），加上 success、transport，
 // 以及没拿到上游响应的失败（relay 的 Kind* 常量）和流式中途断开，最后是 Codex 适配特有的分类（codex.Kind*）。
@@ -137,6 +137,16 @@ const affinitySources: Record<string, string> = {
   claude_code_agent: '按 Claude Code 子代理',
   header: '按 X-Session-Id',
   prompt_cache_key: '按 prompt_cache_key',
+}
+
+// clientWS 表示客户端经 WebSocket 连进来（这样的请求都是流式的，列表里用"WS"代替"流"标签）。
+export function clientWS(r: UsageRecord): boolean {
+  return r.detail?.transport?.client === 'websocket'
+}
+
+// upstreamWSText 是上游走 WebSocket 时的补充说明：连接是复用的还是新建的，发的是新增内容还是完整对话。
+export function upstreamWSText(t: UsageTransport): string {
+  return `${t.reused ? '复用连接' : '新建连接'} · ${t.incremental ? '只发新增内容' : '发完整对话'}`
 }
 
 // affinityText 是用量详情里"会话"一行：沿用绑定的账号、临时借号或改绑（原因）、新对话；灰色补充原账号和认对话的依据。

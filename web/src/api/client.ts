@@ -453,9 +453,16 @@ export interface UsageDetail {
   // 原因（如 max_output_tokens、content_filter），没有时没有。
   stop_reason?: string
   upstream_stop_reason?: string
-  // transport 是连接方式：client 是客户端的（http、websocket），upstream 是和上游的（HTTP 的版本如 HTTP/2.0，或
-  // websocket，没发到上游时没有）。老记录没有。
-  transport?: { client?: string; upstream?: string }
+  // transport 是连接方式，老记录没有。
+  transport?: UsageTransport
+}
+// UsageTransport 是一次请求的连接方式：client 是客户端的（http、websocket），upstream 是和上游的（HTTP 的版本如
+// HTTP/2.0，或 websocket，没发到上游时没有）；reused 表示在已建好的长连接上发出，incremental 表示只发了新增的输入。
+export interface UsageTransport {
+  client?: string
+  upstream?: string
+  reused?: boolean
+  incremental?: boolean
 }
 // UsageRequestSummary 是客户端请求的结构摘要：bytes 发给上游的请求体字节数，turns 消息条数、roles 按角色，
 // text_chars、system_chars 文字字符数，media 按媒体类型的 base64 内容（count、bytes）和按 URL、文件引用的内容（files），

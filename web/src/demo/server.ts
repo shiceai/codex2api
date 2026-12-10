@@ -386,6 +386,16 @@ function fakeRecord(at: number): UsageRecord {
     : client === 'codex' ? weighted([['medium', 3], ['high', 2]])
     : client === 'sdk' && m !== demoModels.haiku55 ? weighted([['', 2], ['adaptive', 2], ['budget:4096', 1]])
     : client === 'openai' && m !== demoModels.haiku55 ? weighted([['', 3], ['medium', 1], ['high', 1]]) : ''
+  // 连接方式：Codex 多数经 WebSocket 连进来；认得出对话的请求上游多走 WebSocket，多数复用连接，Codex 的历史带条目 ID，
+  // 复用时多数只发新增内容；其余走 HTTP/2
+  const upWS = !!affinitySource && rand() < 0.9
+  const reused = upWS && rand() < 0.8
+  const transport = {
+    client: client === 'codex' && rand() < 0.7 ? 'websocket' : 'http',
+    upstream: last?.status ? (upWS ? 'websocket' : 'HTTP/2.0') : undefined,
+    reused: reused || undefined,
+    incremental: (reused && client === 'codex' && rand() < 0.85) || undefined,
+  }
   const limit = (a: DemoAccount | undefined) => (a ? a.max_concurrency || defaultLimit(a) : 0)
   const okAccount = ok && last ? accounts.find((a) => a.id === last.account_id) : undefined
   // 结束原因：大多完整返回；少数到了输出上限被截断，偶尔被内容过滤
@@ -411,6 +421,7 @@ function fakeRecord(at: number): UsageRecord {
       cost,
       stop_reason: ok ? (incomplete ? 'incomplete' : 'completed') : undefined,
       upstream_stop_reason: incomplete || undefined,
+      transport,
     },
     cost_nanos: cost?.nanos ?? null,
   }
