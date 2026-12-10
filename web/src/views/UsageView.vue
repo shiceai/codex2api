@@ -354,7 +354,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
                 {{ r.request_model }}
               </button>
               <Badge v-if="r.reasoning" variant="outline" :class="reasoningClass(r.reasoning)">{{ reasoningText(r.reasoning) }}</Badge>
-              <Badge v-if="r.stream" variant="outline" class="text-muted-foreground">{{ clientWS(r) ? 'WS' : '流' }}</Badge>
+              <Badge v-if="r.stream" variant="outline" class="text-muted-foreground">{{ clientWS(r) ? 'ws' : '流' }}</Badge>
               <Badge v-if="r.protocol !== 'anthropic'" variant="outline" class="text-muted-foreground">{{ protocolLabel(r.protocol) }}</Badge>
             </div>
             <UsageStatus :record="r" inline class="shrink-0" />
@@ -433,7 +433,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
                       <div>上游返回：{{ r.upstream_model || '—' }}</div>
                     </template>
                   </FilterButton>
-                  <Badge v-if="r.stream" variant="outline" class="text-muted-foreground">{{ clientWS(r) ? 'WS' : '流' }}</Badge>
+                  <Badge v-if="r.stream" variant="outline" class="text-muted-foreground">{{ clientWS(r) ? 'ws' : '流' }}</Badge>
                 </span>
 
                 <!-- 不换行：模型列吃掉多余宽度时 OpenAI Responses 会被挤成两行 -->

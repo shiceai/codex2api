@@ -139,7 +139,7 @@ const affinitySources: Record<string, string> = {
   prompt_cache_key: '按 prompt_cache_key',
 }
 
-// clientWS 表示客户端经 WebSocket 连进来（这样的请求都是流式的，列表里用"WS"代替"流"标签）。
+// clientWS 表示客户端经 WebSocket 连进来（这样的请求都是流式的，列表里用"ws"代替"流"标签）。
 export function clientWS(r: UsageRecord): boolean {
   return r.detail?.transport?.client === 'websocket'
 }
