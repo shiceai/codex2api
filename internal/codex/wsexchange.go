@@ -71,7 +71,7 @@ func (a *Adapter) sendWS(ctx context.Context, hc *http.Client, acc upstream.Acco
 	}
 
 	hdr := http.Header{}
-	b := &wsBody{a: a, ctx: ctx, conn: conn, account: acc.ID, closed: make(chan struct{})}
+	b := &wsBody{a: a, ctx: ctx, conn: conn, account: acc.ID, clientWS: req.ClientWebSocket, closed: make(chan struct{})}
 	// 读到第一个要交给客户端的事件为止：额度、轮次状态在它之前到，连接级的错误这时还能改走 HTTP。
 	for b.buf.Len() == 0 && !b.end {
 		m, err := conn.next(ctx, nil)
@@ -159,10 +159,12 @@ func rateLimitHeaders(m []byte, h http.Header) {
 // wsBody 把一个请求在连接上收到的事件转成 SSE，交给 upstream.Stream 读。收到结束事件（response.completed、
 // response.incomplete）后连接放回池里；出错、中途关闭时断开连接。Read 和 Close 可以在不同的协程里调用。
 type wsBody struct {
-	a          *Adapter
-	ctx        context.Context
-	conn       *wsConn
-	account    int64
+	a       *Adapter
+	ctx     context.Context
+	conn    *wsConn
+	account int64
+	// clientWS 为 true 时客户端也是 WebSocket：codex.response.metadata（轮次状态）照转，响应头回不给它。
+	clientWS   bool
 	buf        bytes.Buffer
 	end        bool
 	turnState  string
@@ -215,6 +217,9 @@ func (b *wsBody) handle(m []byte, typ string) {
 			if b.turnState == "" {
 				b.turnState = ts
 			}
+		}
+		if b.clientWS {
+			writeEvent(&b.buf, typ, m)
 		}
 	case strings.HasPrefix(typ, "codex."), typ == "responsesapi.websocket_timing":
 	default:

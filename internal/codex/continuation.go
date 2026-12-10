@@ -29,6 +29,9 @@ var contProperties = []string{"model", "tools", "tool_choice", "parallel_tool_ca
 type continuation struct {
 	latest string   // 上一次完整结束的响应 ID
 	hist   *history // 上一次的输入和输出的摘要；对不上时为 nil
+	// prewarm 表示上一次是预热（generate 为 false）：下一个请求照官方 CLI 带上预热的响应 ID、输入照发完整的（实抓：
+	// 预热之后的第一个请求 previous_response_id 指向预热，input 是完整的）。
+	prewarm bool
 }
 
 type history struct {
@@ -56,12 +59,19 @@ func (p *prefix) push(item any, input bool) {
 // 写上 previous_response_id，continued 为 true。返回这次请求之后的状态（之后由 observe 更新）。
 // 客户端自己带了 previous_response_id、store 为 true 或 generate 为 false（预热）时不续接，状态清空。
 func (s continuation) begin(body map[string]any, conversation string) (next continuation, continued bool) {
-	if body["store"] == true || body["generate"] == false || body["previous_response_id"] != nil {
+	if body["store"] == true || body["previous_response_id"] != nil {
 		return continuation{}, false
+	}
+	if body["generate"] == false {
+		return continuation{prewarm: true}, false
 	}
 	items, ok := body["input"].([]any)
 	if !ok {
 		return continuation{}, false
+	}
+	if s.prewarm && s.latest != "" {
+		body["previous_response_id"] = s.latest
+		continued = true
 	}
 	input := prefix{digest: propertiesDigest(body, conversation)}
 	cut := 0

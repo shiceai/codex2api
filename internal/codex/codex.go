@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/zstd"
+	"github.com/tidwall/gjson"
 
 	"github.com/shiceai/codex2api/internal/outbound"
 	"github.com/shiceai/codex2api/internal/upstream"
@@ -242,8 +243,9 @@ func (a *Adapter) getJSON(ctx context.Context, hc *http.Client, u string, header
 }
 
 // Send 按 Codex 的要求改写请求体（见 prepareBody）后发出：允许 WebSocket 且认得出对话时先试 WebSocket（见
-// sendWS），没发出去的走 HTTP（zstd 压缩、SSE）。客户端请求头里 Codex 协议的部分按账号映射后一起发（见
-// forwardHeaders），上游签发的轮次状态回给客户端。
+// sendWS），没发出去的走 HTTP（zstd 压缩、SSE），预热走不了 WebSocket 时网关自己回（见 prewarmCall）。客户端请求头
+// 里 Codex 协议的部分按账号映射后一起发（见 forwardHeaders），上游签发的轮次状态回给客户端（客户端是 WebSocket 时
+// 写成 codex.response.metadata 事件，和上游在 WebSocket 上给的一样）。
 func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Account, token string, req *upstream.Request) (*upstream.Call, error) {
 	c, err := parseCredential(acc.Credential)
 	if err != nil {
@@ -261,6 +263,10 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Accoun
 			return call, err
 		}
 	}
+	if gjson.GetBytes(sent, "generate").Type == gjson.False {
+		return a.prewarmCall(sent), nil
+	}
+	sent = httpFrame(sent, h)
 	compressed, err := compress(sent)
 	if err != nil {
 		return nil, err
@@ -279,12 +285,16 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Accoun
 	a.cookies.note(acc.ID, resp.Header, a.clock())
 	call := &upstream.Call{Status: resp.StatusCode, Proto: resp.Proto, Header: resp.Header, HeaderAt: time.Now(),
 		RequestID: requestID(resp.Header), Body: resp.Body, Sent: sent}
+	body := resp.Body
 	if ts := resp.Header.Get(headerTurnState); ts != "" {
 		a.turns.note(ts, acc.ID, a.clock())
 		call.ClientHeader = http.Header{headerTurnState: {ts}}
+		if req.ClientWebSocket && resp.StatusCode/100 == 2 {
+			body = prepend(turnStateEvent(ts), resp.Body)
+		}
 	}
 	if resp.StatusCode/100 == 2 {
-		call.Stream = upstream.NewStream(resp.Body, call.HeaderAt, a.classifyEvent)
+		call.Stream = upstream.NewStream(body, call.HeaderAt, a.classifyEvent)
 		call.Stream.SetRewrite(stripMetadataHeaders)
 		call.Body = call.Stream
 	}

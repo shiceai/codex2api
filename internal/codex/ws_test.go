@@ -35,6 +35,8 @@ type wsBackend struct {
 	limit      bool
 	rejectPrev bool
 	setCookie  string
+	// postTurnState 非空时 HTTP 的回复带上这个轮次状态。
+	postTurnState string
 }
 
 func (f *wsBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -48,7 +50,11 @@ func (f *wsBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		f.mu.Lock()
 		f.posts = append(f.posts, r.Header.Clone())
+		ts := f.postTurnState
 		f.mu.Unlock()
+		if ts != "" {
+			w.Header().Set(headerTurnState, ts)
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_http\",\"output\":[]}}\n\n")
 		return
