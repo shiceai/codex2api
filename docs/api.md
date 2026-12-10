@@ -61,7 +61,8 @@
 - **模型名**：Claude Code 默认发 `claude-*` 模型名，要在"设置 → 模型 → 模型别名"里映射到 Codex 的模型（如
   `claude-* => gpt-5.5`），或在 Claude Code 里用 `ANTHROPIC_MODEL` 等环境变量直接写 Codex 的模型名。
 - **系统提示**：`system` 转成对话开头的一条 developer 消息；Claude Code 放在第一块的归属行（`x-anthropic-billing-header`，
-  每个请求都不同）去掉，否则上游的缓存命中不了。
+  每个请求都不同）去掉，否则上游的缓存命中不了。`messages` 里 `system` 角色的消息（Claude Code 把环境信息放在
+  对话中间）照样转成原位置的 developer 消息。
 - **内容**：文字；图片（base64 转成 data URL，图片地址、文件 ID 照传）；文档（PDF 等 base64 转成文件，纯文本文档转成文字）。
 - **工具**：
   - 自定义工具转成函数工具，参数定义整理成上游收的 JSON Schema（去掉 `$schema`、`$id` 和上游不支持的 `\p{…}` 正则）；

@@ -139,7 +139,7 @@ func ConvertRequest(raw []byte, opts Options) (*Converted, error) {
 	items := make([]any, 0, len(in.Messages)+1)
 	system, err := systemParts(in.System)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("system: %v", err)
 	}
 	if len(system) > 0 {
 		items = append(items, map[string]any{"type": "message", "role": "developer", "content": system})
@@ -269,7 +269,8 @@ func supportedEffort(effort string, supported []string) string {
 	return effort
 }
 
-// systemParts 把 system（字符串或文字块数组）转成 input_text，去掉 Claude Code 的归属行。
+// systemParts 把 system（顶层的，或 messages 里 system 角色的内容：字符串或文字块数组）转成 input_text，去掉 Claude Code
+// 的归属行。
 func systemParts(raw json.RawMessage) ([]any, error) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
@@ -279,13 +280,13 @@ func systemParts(raw json.RawMessage) ([]any, error) {
 	if raw[0] == '"' {
 		var s string
 		if err := json.Unmarshal(raw, &s); err != nil {
-			return nil, errors.New("system: invalid string")
+			return nil, errors.New("invalid string")
 		}
 		texts = []string{s}
 	} else {
 		var blocks []block
 		if err := json.Unmarshal(raw, &blocks); err != nil {
-			return nil, errors.New("system: must be a string or an array of text blocks")
+			return nil, errors.New("must be a string or an array of text blocks")
 		}
 		for _, b := range blocks {
 			texts = append(texts, b.Text)
@@ -302,10 +303,21 @@ func systemParts(raw json.RawMessage) ([]any, error) {
 }
 
 // convertMessages 把消息历史转成 Responses 的 input。一条消息里的内容块按顺序转：文字、图片等攒成一条 message，
-// 遇到工具调用、工具结果、思考时先把攒的发出去，再单独成一项。
+// 遇到工具调用、工具结果、思考时先把攒的发出去，再单独成一项。system 角色的消息（Claude Code 把环境信息这样放在
+// 对话中间）照顶层 system 转成原位置的 developer 消息。
 func (c *Converted) convertMessages(msgs []message) ([]any, error) {
 	var items []any
 	for i, m := range msgs {
+		if m.Role == "system" {
+			parts, err := systemParts(m.Content)
+			if err != nil {
+				return nil, fmt.Errorf("messages[%d].content: %v", i, err)
+			}
+			if len(parts) > 0 {
+				items = append(items, map[string]any{"type": "message", "role": "developer", "content": parts})
+			}
+			continue
+		}
 		if m.Role != "user" && m.Role != "assistant" {
 			return nil, fmt.Errorf("messages[%d].role: unknown role %q", i, m.Role)
 		}

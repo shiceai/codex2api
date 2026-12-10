@@ -156,12 +156,46 @@ func TestConvertRequestRejects(t *testing.T) {
 	for name, in := range map[string]string{
 		"no model": `{"messages":[{"role":"user","content":"hi"}]}`,
 		"no msgs":  `{"model":"m","messages":[]}`,
-		"role":     `{"model":"m","messages":[{"role":"system","content":"hi"}]}`,
+		"role":     `{"model":"m","messages":[{"role":"tool","content":"hi"}]}`,
 		"empty":    `{"model":"m","messages":[{"role":"user","content":""}]}`,
 	} {
 		if _, err := ConvertRequest([]byte(in), Options{}); err == nil {
 			t.Errorf("%s: expected error", name)
 		}
+	}
+}
+
+// messages 里 system 角色的消息（Claude Code 把环境信息放在对话中间）转成原位置的 developer 消息，归属行照样去掉。
+func TestConvertSystemMessage(t *testing.T) {
+	c := converted(t, `{"model":"m","system":"顶层",
+	"messages":[{"role":"user","content":"读 note.txt"},
+	 {"role":"system","content":[{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1"},{"type":"text","text":"# Environment"}]},
+	 {"role":"assistant","content":"好"},{"role":"system","content":"之后的提醒"}]}`)
+	var body struct {
+		Input []struct {
+			Role    string `json:"role"`
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"input"`
+	}
+	if err := json.Unmarshal(c.Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, it := range body.Input {
+		var texts []string
+		for _, p := range it.Content {
+			texts = append(texts, p.Text)
+		}
+		got = append(got, it.Role+":"+strings.Join(texts, "+"))
+	}
+	if want := "developer:顶层,user:读 note.txt,developer:# Environment,assistant:好,developer:之后的提醒"; strings.Join(got, ",") != want {
+		t.Fatalf("input = %v，应为 %s", got, want)
+	}
+	if _, err := ConvertRequest([]byte(`{"model":"m","messages":[{"role":"user","content":"hi"},{"role":"system","content":3}]}`), Options{}); err == nil ||
+		!strings.Contains(err.Error(), "messages[1].content") {
+		t.Errorf("system 消息的内容不对时应报出位置：%v", err)
 	}
 }
 
