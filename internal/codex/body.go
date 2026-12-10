@@ -16,7 +16,7 @@ var droppedFields = []string{
 
 // prepareBody 把客户端的 Responses 请求体改成 Codex 后端收的样子（未实抓核对）：
 //   - 模型换成 model，总是流式（Codex 后端只给 SSE，客户端要非流式时由执行层收成整个响应）；
-//   - 没给 store 时补 false，没给 instructions 时补空串；
+//   - 没给 store 时补 false（官方 CLI 的请求没有 instructions，不补）；
 //   - 字符串 input 展开成一条 user 消息，system 角色的消息改成 developer；
 //   - 回放的 reasoning 条目去掉 status，带加密内容时去掉明文 content；
 //   - 去掉不收的字段（droppedFields）、stream_options.include_usage 和不起作用的空配置；
@@ -33,9 +33,6 @@ func prepareBody(raw []byte, model, installationID string) ([]byte, error) {
 	body["stream"] = true
 	if _, ok := body["store"]; !ok {
 		body["store"] = false
-	}
-	if v, ok := body["instructions"]; !ok || v == nil {
-		body["instructions"] = ""
 	}
 	if text, ok := body["input"].(string); ok {
 		body["input"] = []any{map[string]any{"type": "message", "role": "user",

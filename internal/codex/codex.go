@@ -1,8 +1,8 @@
 // Package codex 是 Codex 上游的适配：ChatGPT 账号（官方 Codex CLI 登录的 OAuth 令牌）经 chatgpt.com 的 Codex 后端
 // 调用模型。
 //
-// 请求形态（端点、请求头、客户端身份、请求体改写、刷新令牌的请求）还没有用官方 Codex CLI 实抓核对
-// （标"未实抓核对"的地方）。
+// 请求形态照官方 Codex CLI 0.175.0 的实抓（2026-12-09：模型目录、生成请求的 HTTP 和 WebSocket），登录、刷新令牌、
+// 额度接口和部分请求体改写还没实抓核对（标"未实抓核对"的地方）。
 package codex
 
 import (
@@ -21,7 +21,7 @@ import (
 	"github.com/shiceai/codex2api/internal/upstream"
 )
 
-// 上游地址。未实抓核对。
+// 上游地址：生成和模型目录实抓核对过，额度、刷新令牌未实抓核对。
 const (
 	backendBase   = "https://chatgpt.com/backend-api"
 	responsesPath = "/codex/responses"
@@ -189,7 +189,8 @@ func (a *Adapter) snapshot(ctx context.Context, hc *http.Client, c *credential, 
 	return snap, nil
 }
 
-// modelHeaders 是模型接口（生成、模型目录）的请求头：客户端身份、版本、令牌和账号。未实抓核对。
+// modelHeaders 是模型接口（生成、模型目录）的请求头：客户端身份、版本、令牌和账号（模型目录实抓核对过；生成请求的
+// WebSocket 握手带 Version，连自定义服务商的 HTTP 不带，内置服务商的 HTTP 没抓到）。
 func modelHeaders(h http.Header, c *credential) {
 	h.Set("Authorization", "Bearer "+c.AccessToken)
 	h.Set("Chatgpt-Account-Id", c.AccountID)
@@ -288,16 +289,19 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Accoun
 	return call, nil
 }
 
-// requestID 取上游给的请求 ID：x-request-id，没有时用 Cloudflare 的 cf-ray。
+// requestID 取上游给的请求 ID：x-oai-request-id（实抓里生成请求的响应头带它），没有时依次用 x-request-id、
+// Cloudflare 的 cf-ray。
 func requestID(h http.Header) string {
-	if id := h.Get("X-Request-Id"); id != "" {
-		return id
+	for _, k := range []string{"X-Oai-Request-Id", "X-Request-Id"} {
+		if id := h.Get(k); id != "" {
+			return id
+		}
 	}
 	return h.Get("Cf-Ray")
 }
 
-// routingHint 是 x-codex-routing-hint 头："model=<模型>"，请求带 service_tier 时加 ";tier=<档位>"。
-// 未实抓核对（据说官方 CLI 0.155 起每个请求都带）。
+// routingHint 是 x-codex-routing-hint 头："model=<模型>"（WebSocket 握手实抓见过），请求带 service_tier 时加
+// ";tier=<档位>"（未实抓核对）。
 func routingHint(body []byte, model string) string {
 	var v struct {
 		ServiceTier string `json:"service_tier"`
@@ -311,7 +315,8 @@ func routingHint(body []byte, model string) string {
 
 var zstdEncoder, _ = zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault))
 
-// compress 用 zstd 压缩请求体（官方 CLI 默认开了请求压缩，未实抓核对）。
+// compress 用 zstd 压缩请求体。未实抓核对：连自定义服务商的 HTTP 请求体没压缩，内置服务商默认走 WebSocket，它的 HTTP
+// 没抓到。
 func compress(b []byte) ([]byte, error) {
 	if zstdEncoder == nil {
 		return nil, fmt.Errorf("codex: zstd encoder unavailable")

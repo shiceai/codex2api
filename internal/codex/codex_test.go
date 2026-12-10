@@ -325,10 +325,10 @@ func TestSend(t *testing.T) {
 		}
 	}
 	b := f.lastBody
-	if b["model"] != "gpt-5.5" || b["stream"] != true || b["store"] != false || b["instructions"] != "" {
+	if b["model"] != "gpt-5.5" || b["stream"] != true || b["store"] != false {
 		t.Fatalf("请求体基本字段不对：%v", b)
 	}
-	for _, k := range []string{"max_output_tokens", "temperature", "top_p", "stream_options"} {
+	for _, k := range []string{"max_output_tokens", "temperature", "top_p", "stream_options", "instructions"} {
 		if _, ok := b[k]; ok {
 			t.Errorf("应去掉 %s：%v", k, b)
 		}

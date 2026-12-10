@@ -198,3 +198,15 @@ func TestTurnStatesExpireAndEvict(t *testing.T) {
 		t.Fatalf("记录数 %d 超过上限", n)
 	}
 }
+
+func TestRequestID(t *testing.T) {
+	h := http.Header{"Cf-Ray": {"ray"}}
+	if got := requestID(h); got != "ray" {
+		t.Fatalf("got %q", got)
+	}
+	h.Set("X-Request-Id", "req")
+	h.Set("X-Oai-Request-Id", "oai")
+	if got := requestID(h); got != "oai" {
+		t.Fatalf("got %q", got)
+	}
+}
