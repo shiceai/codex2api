@@ -105,8 +105,8 @@ func (a *Adapter) sendWS(ctx context.Context, hc *http.Client, acc upstream.Acco
 		b.handle(m, typ)
 	}
 	log.DebugContext(ctx, "上游 WebSocket 请求", "reused", reused, "continued", continued, "bytes", len(frame))
-	call = &upstream.Call{Status: http.StatusOK, Proto: "websocket", Header: hdr, HeaderAt: time.Now(),
-		RequestID: b.responseID, Sent: frame}
+	call = &upstream.Call{Status: http.StatusOK, Proto: "websocket", Reused: reused, Incremental: continued, Header: hdr,
+		HeaderAt: time.Now(), RequestID: b.responseID, Sent: frame}
 	if call.RequestID == "" {
 		call.RequestID = conn.requestID
 	}

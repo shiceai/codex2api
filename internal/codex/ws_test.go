@@ -191,8 +191,10 @@ func TestSendWebSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if call.Proto != "websocket" || call.RequestID != "resp_1" || call.ClientHeader.Get(headerTurnState) != "ts-1" {
-		t.Fatalf("响应不对：proto=%s id=%s header=%v", call.Proto, call.RequestID, call.ClientHeader)
+	if call.Proto != "websocket" || call.Reused || call.Incremental || call.RequestID != "resp_1" ||
+		call.ClientHeader.Get(headerTurnState) != "ts-1" {
+		t.Fatalf("响应不对：proto=%s reused=%v incremental=%v id=%s header=%v", call.Proto, call.Reused, call.Incremental,
+			call.RequestID, call.ClientHeader)
 	}
 	if got := readAll(t, call); strings.Join(got, ",") != "response.created,response.output_item.added,response.output_text.delta,"+
 		"response.output_item.done,response.completed" {
@@ -237,6 +239,9 @@ func TestSendWebSocket(t *testing.T) {
 	if input, _ := frame["input"].([]any); frame["previous_response_id"] != "resp_1" || len(input) != 1 {
 		t.Fatalf("第二个帧应只带新增的条目和 previous_response_id：%v", frame)
 	}
+	if !call.Reused || !call.Incremental {
+		t.Errorf("第二次应记为复用连接、增量发送：reused=%v incremental=%v", call.Reused, call.Incremental)
+	}
 
 	// 历史改过（第一条换了内容）：不续接，发完整历史。
 	call, err = a.Send(ctx, hc, wsAccount, "at-live", wsRequest("conv-1", "["+user2+","+echo1+","+user2+"]", client))
@@ -247,6 +252,9 @@ func TestSendWebSocket(t *testing.T) {
 	frame = f.frames[2]
 	if input, _ := frame["input"].([]any); frame["previous_response_id"] != nil || len(input) != 3 {
 		t.Fatalf("历史对不上时应发完整历史：%v", frame)
+	}
+	if !call.Reused || call.Incremental {
+		t.Errorf("第三次应记为复用连接、完整发送：reused=%v incremental=%v", call.Reused, call.Incremental)
 	}
 	if len(f.posts) != 0 {
 		t.Fatalf("不应走 HTTP：%d", len(f.posts))
