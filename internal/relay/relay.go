@@ -944,9 +944,12 @@ func (r *Relay) recordUsage(resp *Response) {
 	if usage != nil {
 		fillUsage(rec, usage)
 		resp.trace.stopReason, resp.trace.upstreamStop = usage.Status, usage.IncompleteReason
-		slog.DebugContext(logx.WithRequestID(context.Background(), resp.requestID), "上游计量",
-			"model", c.lease.Model, "input", usage.InputTokens, "cached", usage.CachedTokens,
-			"output", usage.OutputTokens, "reasoning", usage.ReasoningTokens)
+		args := []any{"model", c.lease.Model, "input", usage.InputTokens, "cached", usage.CachedTokens}
+		if usage.CacheWriteTokens != nil {
+			args = append(args, "cache_write", *usage.CacheWriteTokens)
+		}
+		args = append(args, "output", usage.OutputTokens, "reasoning", usage.ReasoningTokens)
+		slog.DebugContext(logx.WithRequestID(context.Background(), resp.requestID), "上游计量", args...)
 	}
 	cost := r.cost(rec)
 	if cost != nil {
@@ -960,8 +963,8 @@ func (r *Relay) recordUsage(resp *Response) {
 	r.enqueueUsage(rec)
 }
 
-// fillUsage 把上游用量写进用量记录：输入含读缓存；Responses 的输出含思考，记录里的输出按库里的口径去掉思考
-// （思考另记，见 store.UsageRecord），合计不变。Responses 没有写缓存一项，留空。
+// fillUsage 把上游用量写进用量记录：输入含读缓存和写缓存；Responses 的输出含思考，记录里的输出按库里的口径去掉思考
+// （思考另记，见 store.UsageRecord），合计不变。写缓存上游报了才记，没报时留空。
 func fillUsage(rec *store.UsageRecord, u *upstream.Usage) {
 	thoughts := min(u.ReasoningTokens, u.OutputTokens)
 	rec.PromptTokens = u.InputTokens
@@ -969,6 +972,10 @@ func fillUsage(rec *store.UsageRecord, u *upstream.Usage) {
 	rec.TotalTokens = u.InputTokens + u.OutputTokens
 	cached := u.CachedTokens
 	rec.CachedTokens, rec.ThoughtsTokens = &cached, &thoughts
+	if u.CacheWriteTokens != nil {
+		write := *u.CacheWriteTokens
+		rec.CacheWriteTokens = &write
+	}
 }
 
 // midStreamError 处理上游在流式中途推来的错误帧：和非 2xx 一样冷却或停用账号。这次请求已经开始输出，不再换号。

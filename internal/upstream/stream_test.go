@@ -29,7 +29,7 @@ func newTestStream(body string) *Stream {
 const (
 	evCreated   = `{"type":"response.created","response":{"id":"resp_1","status":"in_progress"}}`
 	evDelta     = `{"type":"response.output_text.delta","delta":"Hi"}`
-	evCompleted = `{"type":"response.completed","response":{"id":"resp_1","status":"completed","usage":{"input_tokens":30,"input_tokens_details":{"cached_tokens":20},"output_tokens":7,"output_tokens_details":{"reasoning_tokens":3}}}}`
+	evCompleted = `{"type":"response.completed","response":{"id":"resp_1","status":"completed","usage":{"input_tokens":30,"input_tokens_details":{"cached_tokens":20,"cache_write_tokens":5},"output_tokens":7,"output_tokens_details":{"reasoning_tokens":3}}}}`
 )
 
 // 正常的流：事件原样交出，读完后有用量、最终响应和第一个输出的时间。
@@ -41,7 +41,8 @@ func TestStreamCompleted(t *testing.T) {
 		t.Fatalf("read: %v\n%s", err, out)
 	}
 	u := s.Usage()
-	if u == nil || u.InputTokens != 30 || u.CachedTokens != 20 || u.OutputTokens != 7 || u.ReasoningTokens != 3 || u.Status != "completed" {
+	if u == nil || u.InputTokens != 30 || u.CachedTokens != 20 || u.CacheWriteTokens == nil || *u.CacheWriteTokens != 5 ||
+		u.OutputTokens != 7 || u.ReasoningTokens != 3 || u.Status != "completed" {
 		t.Fatalf("usage: %+v", u)
 	}
 	if !strings.Contains(string(s.Final()), `"id":"resp_1"`) || s.FirstTokenAt().IsZero() || s.ReadErr() != nil || s.Failure() != nil {
@@ -134,7 +135,9 @@ func TestStreamResponseIncomplete(t *testing.T) {
 	if _, err := io.ReadAll(s); err != nil {
 		t.Fatalf("read: %v", err)
 	}
-	if u := s.Usage(); u == nil || u.Status != "incomplete" || u.IncompleteReason != "max_output_tokens" || u.OutputTokens != 9 {
+	// 没报写缓存时为 nil（记录里留空），和报了 0 区分开。
+	if u := s.Usage(); u == nil || u.Status != "incomplete" || u.IncompleteReason != "max_output_tokens" || u.OutputTokens != 9 ||
+		u.CacheWriteTokens != nil {
 		t.Fatalf("usage: %+v", u)
 	}
 }

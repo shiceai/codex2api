@@ -183,7 +183,7 @@ func TestConvertResponse(t *testing.T) {
 	 {"type":"reasoning","summary":[{"type":"summary_text","text":"想"}],"encrypted_content":"gAAAAAenc"},
 	 {"type":"message","role":"assistant","content":[{"type":"output_text","text":"好的"}]},
 	 {"type":"function_call","call_id":"call_1","name":"` + short + `","arguments":"{\"a\":1}"}],
-	 "usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":80},"output_tokens":20}}`
+	 "usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":70,"cache_write_tokens":10},"output_tokens":20}}`
 	out, err := c.ConvertResponse([]byte(final))
 	if err != nil {
 		t.Fatal(err)
@@ -197,7 +197,7 @@ func TestConvertResponse(t *testing.T) {
 	if v["model"] != "my-model" || v["stop_reason"] != "tool_use" || !strings.HasPrefix(v["id"].(string), "msg_") {
 		t.Fatalf("head: %s", out)
 	}
-	if got := compact(t, v["usage"]); got != `{"cache_creation_input_tokens":0,"cache_read_input_tokens":80,"input_tokens":20,"output_tokens":20}` {
+	if got := compact(t, v["usage"]); got != `{"cache_creation_input_tokens":10,"cache_read_input_tokens":70,"input_tokens":20,"output_tokens":20}` {
 		t.Fatalf("usage: %s", got)
 	}
 

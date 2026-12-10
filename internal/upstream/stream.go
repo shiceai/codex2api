@@ -14,10 +14,12 @@ import (
 
 // Usage 是一次生成的用量，取自 Responses 的 response.completed（或 response.incomplete）事件。
 type Usage struct {
-	InputTokens     int64 // 全部输入，含读缓存
+	InputTokens     int64 // 全部输入，含读缓存和写缓存
 	CachedTokens    int64 // 输入里读缓存的部分
 	OutputTokens    int64 // 全部输出，含思考
 	ReasoningTokens int64 // 输出里思考的部分
+	// CacheWriteTokens 是输入里写缓存的部分（和读缓存不重叠），上游没报时为 nil。
+	CacheWriteTokens *int64
 	// Status 是响应的结束状态（completed、incomplete），IncompleteReason 是没完成的原因（如 max_output_tokens）。
 	Status           string
 	IncompleteReason string
@@ -196,7 +198,8 @@ func parseUsage(resp json.RawMessage) *Usage {
 		Usage *struct {
 			InputTokens        int64 `json:"input_tokens"`
 			InputTokensDetails *struct {
-				CachedTokens int64 `json:"cached_tokens"`
+				CachedTokens     int64  `json:"cached_tokens"`
+				CacheWriteTokens *int64 `json:"cache_write_tokens"`
 			} `json:"input_tokens_details"`
 			OutputTokens        int64 `json:"output_tokens"`
 			OutputTokensDetails *struct {
@@ -213,6 +216,7 @@ func parseUsage(resp json.RawMessage) *Usage {
 		u.InputTokens, u.OutputTokens = v.Usage.InputTokens, v.Usage.OutputTokens
 		if v.Usage.InputTokensDetails != nil {
 			u.CachedTokens = v.Usage.InputTokensDetails.CachedTokens
+			u.CacheWriteTokens = v.Usage.InputTokensDetails.CacheWriteTokens
 		}
 		if v.Usage.OutputTokensDetails != nil {
 			u.ReasoningTokens = v.Usage.OutputTokensDetails.ReasoningTokens

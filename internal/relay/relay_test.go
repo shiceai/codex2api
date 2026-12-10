@@ -594,12 +594,12 @@ func TestUsageRecordedOnClose(t *testing.T) {
 			t.Fatalf("请求 %s 的首字延迟不对：%v", tc.reqID, r.FirstTokenMs)
 		}
 	}
-	// 成功的请求（流式、非流式都一样）记上游报的用量：输入含读缓存，输出不含思考（上游报的输出 7 里有 3 个思考），
-	// 合计含思考。
+	// 成功的请求（流式、非流式都一样）记上游报的用量：输入含读缓存，写缓存报了 0 就记 0，输出不含思考（上游报的输出
+	// 7 里有 3 个思考），合计含思考。
 	for _, id := range []string{"req-plain", "req-stream"} {
 		r := byID[id]
 		if r.PromptTokens != 30 || r.OutputTokens != 4 || r.TotalTokens != 37 || r.CachedTokens == nil || *r.CachedTokens != 20 ||
-			r.ThoughtsTokens == nil || *r.ThoughtsTokens != 3 {
+			r.CacheWriteTokens == nil || *r.CacheWriteTokens != 0 || r.ThoughtsTokens == nil || *r.ThoughtsTokens != 3 {
 			t.Fatalf("请求 %s 的用量不对：%+v", id, r)
 		}
 	}

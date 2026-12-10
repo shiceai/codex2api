@@ -91,12 +91,12 @@ func stopReason(resp *convert.Response, toolUse bool) string {
 	return "end_turn"
 }
 
-// usage 把 Responses 的用量转成 Messages 的：Messages 的 input_tokens 不含读缓存，读缓存另列。
+// usage 把 Responses 的用量转成 Messages 的：Messages 的 input_tokens 不含读缓存和写缓存，两者另列。
 func usage(u *convert.Usage) map[string]any {
 	if u == nil {
 		return map[string]any{"input_tokens": 0, "output_tokens": 0}
 	}
-	cached := u.Cached()
-	return map[string]any{"input_tokens": max(u.InputTokens-cached, 0), "output_tokens": u.OutputTokens,
-		"cache_read_input_tokens": cached, "cache_creation_input_tokens": 0}
+	cached, write := u.Cached(), u.CacheWrite()
+	return map[string]any{"input_tokens": max(u.InputTokens-cached-write, 0), "output_tokens": u.OutputTokens,
+		"cache_read_input_tokens": cached, "cache_creation_input_tokens": write}
 }

@@ -71,7 +71,8 @@ type Annotation struct {
 type Usage struct {
 	InputTokens        int64 `json:"input_tokens"`
 	InputTokensDetails *struct {
-		CachedTokens int64 `json:"cached_tokens"`
+		CachedTokens     int64 `json:"cached_tokens"`
+		CacheWriteTokens int64 `json:"cache_write_tokens"`
 	} `json:"input_tokens_details"`
 	OutputTokens        int64 `json:"output_tokens"`
 	OutputTokensDetails *struct {
@@ -85,6 +86,14 @@ func (u *Usage) Cached() int64 {
 		return 0
 	}
 	return u.InputTokensDetails.CachedTokens
+}
+
+// CacheWrite 返回输入里写缓存的部分（和读缓存不重叠）。
+func (u *Usage) CacheWrite() int64 {
+	if u == nil || u.InputTokensDetails == nil {
+		return 0
+	}
+	return u.InputTokensDetails.CacheWriteTokens
 }
 
 // Reasoning 返回输出里思考的部分。

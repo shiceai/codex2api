@@ -81,8 +81,8 @@
 - **其它参数**：`max_tokens`、`temperature`、`top_p` 上游不收，不生效；`stop_sequences`、`top_k` 忽略。
 - **响应**：结束原因为 `end_turn`、`tool_use`、`max_tokens`（输出到上限）或 `refusal`（上游内容过滤）。流式的
   `message_start` 里用量为 0，结束时的 `message_delta` 给全。
-- **用量**：`input_tokens` 不含读缓存，读缓存放在 `cache_read_input_tokens`（上游自动缓存，没有缓存写入），
-  `output_tokens` 含思考。
+- **用量**：`input_tokens` 不含读缓存和缓存写入，两者分别放在 `cache_read_input_tokens`、`cache_creation_input_tokens`
+  （上游自动缓存，报的缓存写入目前都是 0），`output_tokens` 含思考。
 - **会话**：Claude Code 的会话头（见"会话粘性"）同时作为上游的缓存路由键（`prompt_cache_key`），同一会话的请求能命中
   之前的缓存。
 
@@ -130,9 +130,10 @@ Responses 是上游的格式，请求体基本原样发出，只按 Codex 的要
 
 ## 用量和费用
 
-- **Token 数**：用上游报的用量。输入含读缓存的部分（`cached_tokens`），输出含思考（用量记录里思考另列一项）；上游自动
-  缓存，没有缓存写入一项。上游只在回复结束时报用量，中途取消的请求没有 token 数。
-- **费用**：按官方 API 价估算，只显示、不扣费：读缓存按缓存读取价，思考按输出价。价格同步目前读的是 Anthropic 官方价格页
+- **Token 数**：用上游报的用量。输入含读缓存（`cached_tokens`）和缓存写入（`cache_write_tokens`）的部分，两者不重叠；
+  输出含思考（用量记录里思考另列一项）。上游自动缓存，经 Codex 账号报的缓存写入目前都是 0。上游只在回复结束时报用量，
+  中途取消的请求没有 token 数。
+- **费用**：按官方 API 价估算，只显示、不扣费：读缓存按缓存读取价，缓存写入按写入价，思考按输出价。价格同步目前读的是 Anthropic 官方价格页
   （每天同步，只有 Claude 模型），Codex 的模型要在"设置 → 价格"里手动设价；没有价格时不算费用，之后设了价会补算。
 - **下游计费**（"设置 → 价格 → 用量口径"，默认不设）：设了下游倍率时，费用的算式里另有下游计费（官方价费用 × 倍率），
   只给管理员看成本。
