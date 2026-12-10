@@ -197,6 +197,7 @@ func (r *Relay) RecordRejected(ctx context.Context, req Request, start time.Time
 
 func (r *Relay) rejectedRecord(ctx context.Context, req Request, start time.Time, accountID int64, status int, detail store.UsageDetail) *store.UsageRecord {
 	now := time.Now()
+	detail.Transport = &store.UsageTransport{Client: req.clientTransport()}
 	raw, err := json.Marshal(detail)
 	if err != nil {
 		slog.ErrorContext(ctx, "用量详情序列化失败", "err", err)

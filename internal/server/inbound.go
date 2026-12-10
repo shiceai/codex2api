@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"math"
@@ -64,20 +65,30 @@ func (s *Service) quotaExceeded(w http.ResponseWriter, r *http.Request, req rela
 	if key == nil {
 		return false
 	}
-	now := time.Now()
-	exceeded, resetAt := s.keys.QuotaExceeded(key, now)
-	if !exceeded {
+	status, msg, wait := s.keyQuota(key, time.Now())
+	if status == 0 {
 		return false
 	}
-	status, msg := http.StatusForbidden, "API key token quota exhausted"
-	if !resetAt.IsZero() {
-		status = http.StatusTooManyRequests
-		msg = "API key token quota exceeded for this " + key.TokenPeriod + ", resets at " + resetAt.Format(time.RFC3339)
-		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(resetAt.Sub(now).Seconds()))))
+	if wait > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
 	}
 	s.relay.RecordRejected(r.Context(), req, start, status, relay.KindKeyQuota, msg)
 	inboundError(w, r, status, msg)
 	return true
+}
+
+// keyQuota 检查 Key 本周期的 Token 是否已用完：没用完时 status 为 0；用完时返回状态码、说明和到下个周期开始的时间
+// （总量用完时为 0）。
+func (s *Service) keyQuota(key *store.APIKey, now time.Time) (status int, msg string, wait time.Duration) {
+	exceeded, resetAt := s.keys.QuotaExceeded(key, now)
+	if !exceeded {
+		return 0, "", 0
+	}
+	if resetAt.IsZero() {
+		return http.StatusForbidden, "API key token quota exhausted", 0
+	}
+	return http.StatusTooManyRequests, "API key token quota exceeded for this " + key.TokenPeriod + ", resets at " +
+		resetAt.Format(time.RFC3339), resetAt.Sub(now)
 }
 
 // inboundRequest 用入站请求的调用方和 Key 构造执行层请求（请求体另填）。requested 是客户端原来的模型名（记进用量、
@@ -113,21 +124,26 @@ func clientIP(r *http.Request) string {
 // writeRelayError 把生成失败按入站接口的格式写成错误响应：状态码、说明和 Retry-After 来自 relay 的类型化错误，
 // 上游原始错误体不转发。503 这类服务端问题的说明后面带上请求 ID，方便对照日志排查。
 func writeRelayError(w http.ResponseWriter, r *http.Request, err error, model string, stream bool) {
+	re, msg := relayFailure(r.Context(), err, model, stream)
+	if re.RetryAfter > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(re.RetryAfter.Seconds()))))
+	}
+	inboundError(w, r, re.Status, msg)
+}
+
+// relayFailure 返回生成失败的类型化错误（不是的按 503）和给客户端的说明，内部原因只进日志。
+func relayFailure(ctx context.Context, err error, model string, stream bool) (*relay.Error, string) {
 	var re *relay.Error
 	if !errors.As(err, &re) {
 		re = &relay.Error{Status: http.StatusServiceUnavailable, Code: "UNAVAILABLE", Message: "upstream is temporarily unavailable, retry later", Err: err}
 	}
-	// 内部原因只进日志。
-	slog.WarnContext(r.Context(), "生成请求失败", "model", model, "stream", stream,
+	slog.WarnContext(ctx, "生成请求失败", "model", model, "stream", stream,
 		"status", re.Status, "retry_after", re.RetryAfter, "err", re.Err)
-	if re.RetryAfter > 0 {
-		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(re.RetryAfter.Seconds()))))
-	}
 	msg := re.Message
 	if re.Status >= 500 {
-		msg += " (request id: " + logx.RequestID(r.Context()) + ")"
+		msg += " (request id: " + logx.RequestID(ctx) + ")"
 	}
-	inboundError(w, r, re.Status, msg)
+	return re, msg
 }
 
 // startSSE 写 SSE 响应头和 200。

@@ -19,13 +19,15 @@ func (s *Service) Router() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
 	})
 
-	// 入站接口：OpenAI Responses（Codex 等，见 openai_responses.go）、Chat Completions（见 openai_chat.go）、
-	// Anthropic Messages（Claude Code 等，见 anthropic_messages.go），模型列表（见 models.go）。API Key 鉴权。
+	// 入站接口：OpenAI Responses（Codex 等，见 openai_responses.go，WebSocket 见 openai_responses_ws.go）、
+	// Chat Completions（见 openai_chat.go）、Anthropic Messages（Claude Code 等，见 anthropic_messages.go），
+	// 模型列表（见 models.go）。API Key 鉴权。
 	r.Group(func(r chi.Router) {
 		r.Use(s.apiKeyAuth)
 		r.Get("/v1/models", s.listModels)
 		r.Get("/v1/models/*", s.getModel)
 		r.Post("/v1/responses", s.handleResponses)
+		r.Get("/v1/responses", s.handleResponsesWS)
 		r.Post("/v1/chat/completions", s.handleChatCompletions)
 		r.Post("/v1/messages", s.handleMessages)
 		r.Post("/v1/messages/count_tokens", s.handleMessagesCountTokens)

@@ -64,6 +64,12 @@ function inboundAPI(r: UsageLog): string {
   if (r.protocol === 'openai_responses') return r.stream ? 'OpenAI /v1/responses（流式）' : 'OpenAI /v1/responses'
   return r.stream ? 'Anthropic /v1/messages（流式）' : 'Anthropic /v1/messages'
 }
+// transportField 是连接方式一行：客户端和上游各用 HTTP 还是 WebSocket，上游的 HTTP 版本灰色补充。
+function transportField(t: NonNullable<UsageDetail['transport']>): Field {
+  const name = (v?: string) => (v === 'websocket' ? 'WebSocket' : 'HTTP')
+  const parts = [...(t.client ? [`客户端 ${name(t.client)}`] : []), ...(t.upstream ? [`上游 ${name(t.upstream)}`] : [])]
+  return { label: '连接', value: parts.join(' · '), muted: t.upstream && t.upstream !== 'websocket' ? t.upstream : undefined }
+}
 // stopReasonField 是结束原因一行：中文写法，灰色补充原值；回复不完整的用琥珀色。
 function stopReasonField(d: UsageDetail): Field {
   const info = stopReasonInfo(d.stop_reason, d.upstream_stop_reason)!
@@ -95,6 +101,7 @@ const sections = computed(() => {
         { label: '实际发出', value: r.resolved_model || '—' },
         { label: '上游返回', value: r.upstream_model || '—' },
         { label: '接口', value: inboundAPI(r) },
+        ...(r.detail?.transport ? [transportField(r.detail.transport)] : []),
         ...(r.detail?.stop_reason ? [stopReasonField(r.detail)] : []),
       ] as Field[],
     },

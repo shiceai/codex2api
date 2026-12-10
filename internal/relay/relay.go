@@ -334,6 +334,16 @@ type Request struct {
 	SessionSource string
 	// Header 是客户端的请求头（已去掉下游的鉴权头和 Cookie），原样交给上游适配（见 upstream.Request.Header）。
 	Header http.Header
+	// ClientWebSocket 为 true 时客户端经 WebSocket 连进来（见 upstream.Request.ClientWebSocket），记进用量详情。
+	ClientWebSocket bool
+}
+
+// clientTransport 返回客户端的连接方式（store.TransportHTTP 等），记进用量详情。
+func (req Request) clientTransport() string {
+	if req.ClientWebSocket {
+		return store.TransportWebSocket
+	}
+	return store.TransportHTTP
 }
 
 // requestModel 返回记进用量的请求模型：客户端原始的模型名。
@@ -422,7 +432,7 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 	p := cfg.policy
 	refreshed := false
 	tried := map[int64]bool{}
-	tr := &trace{start: start}
+	tr := &trace{start: start, client: req.clientTransport()}
 	// 会话粘性：同一对话优先用绑定的账号。
 	stickyKey, stickySource := "", ""
 	var prefer int64
@@ -851,7 +861,7 @@ func (r *Relay) callAccount(ctx context.Context, cfg *runtimeConfig, lease *pool
 	}
 	up, err := r.up.Send(callCtx, rt.Data, acc, tok, &upstream.Request{Model: lease.Model, Body: req.Body, Header: req.Header,
 		Conversation: conversationID(req.APIKeyID, req.Session), WebSocket: cfg.policy.UpstreamWebSocket,
-		WebSocketWait: cfg.policy.UpstreamWebSocketWait})
+		WebSocketWait: cfg.policy.UpstreamWebSocketWait, ClientWebSocket: req.ClientWebSocket})
 	headerArrived()
 	if err != nil {
 		cancel()

@@ -22,6 +22,8 @@ type trace struct {
 	requestBody string
 	// stopReason、upstreamStop 是响应的结束状态和没完成的原因（见 upstream.Usage），上游没完整返回时为空。
 	stopReason, upstreamStop string
+	// client 是客户端的连接方式（store.TransportHTTP 等），账号检测为空。
+	client string
 }
 
 // cooldownWaitMs 返回等冷却的累计毫秒数，没等过时为 nil。
@@ -77,7 +79,11 @@ func (t *trace) detail(c *call, uerr *store.UsageError, cost *store.UsageCost) j
 	if c.lease.Limit > 0 {
 		d.Slot = &store.UsageSlot{InUse: c.lease.InUse, Limit: c.lease.Limit}
 	}
+	if t.client != "" || c.up != nil {
+		d.Transport = &store.UsageTransport{Client: t.client}
+	}
 	if c.up != nil {
+		d.Transport.Upstream = c.up.Proto
 		d.Timings.HeaderMs = offset(t.start, c.up.HeaderAt)
 		d.ResponseID = c.up.RequestID
 		if st := c.up.Stream; st != nil {

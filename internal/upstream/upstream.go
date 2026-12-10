@@ -109,11 +109,15 @@ type Request struct {
 	// WebSocketWait 是没有现成连接时最多等新连接建好的时间（调度设置），等不到的这次改走 HTTP，连接建好后留给下一次；
 	// 0 表示不等。
 	WebSocketWait time.Duration
+	// ClientWebSocket 为 true 时客户端经 WebSocket 连进来（见入站的 Responses WebSocket），响应头回不给客户端：
+	// 要回给客户端的东西（如会话状态）由适配写成事件流里的事件，ClientHeader 通用层不转。
+	ClientWebSocket bool
 }
 
 // Call 是一次 Send 的结果。
 type Call struct {
 	Status int
+	// Proto 是和上游的连接方式：HTTP 响应的版本（如 HTTP/2.0），或 websocket；记进用量详情。
 	Proto  string
 	Header http.Header
 	// HeaderAt 是收到上游响应头的时间。

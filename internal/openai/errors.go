@@ -76,10 +76,15 @@ func ResponseID(chunk []byte) string {
 
 // ResponseFailedEvent 是 Responses 流式中途出错时补发的 response.failed 事件，id 是响应 ID（不知道时为空）。
 func ResponseFailedEvent(id string, status int, message string) []byte {
+	return fmt.Appendf(nil, "event: response.failed\ndata: %s\n\n", ResponseFailed(id, status, message))
+}
+
+// ResponseFailed 是 response.failed 事件的 JSON（ResponseFailedEvent 的 data，WebSocket 上一条消息就是它）。
+func ResponseFailed(id string, status int, message string) []byte {
 	resp := map[string]any{"id": id, "object": "response", "status": "failed",
 		"error": map[string]any{"code": failedCode(status), "message": message}}
 	raw, _ := json.Marshal(map[string]any{"type": "response.failed", "response": resp})
-	return fmt.Appendf(nil, "event: response.failed\ndata: %s\n\n", raw)
+	return raw
 }
 
 // failedCode 是 response.failed 里的错误码（Codex 按它决定是否重试：rate_limit_exceeded、server_error 会重试）。

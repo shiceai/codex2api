@@ -29,7 +29,22 @@ type UsageDetail struct {
 	// UpstreamStopReason 是没完成的原因（incomplete_details.reason，如 max_output_tokens、content_filter），没有时为空。
 	StopReason         string `json:"stop_reason,omitempty"`
 	UpstreamStopReason string `json:"upstream_stop_reason,omitempty"`
+	// Transport 是客户端和上游的连接方式，老记录为空。
+	Transport *UsageTransport `json:"transport,omitempty"`
 }
+
+// UsageTransport 是一次请求的连接方式。Client 是客户端的（http 或 websocket，账号检测没有）；Upstream 是和上游的
+// （upstream.Call.Proto：HTTP 的版本如 HTTP/2.0，或 websocket），没发到上游时为空。
+type UsageTransport struct {
+	Client   string `json:"client,omitempty"`
+	Upstream string `json:"upstream,omitempty"`
+}
+
+// 客户端的连接方式（UsageTransport.Client）。
+const (
+	TransportHTTP      = "http"
+	TransportWebSocket = "websocket"
+)
 
 // 失败请求正文的保存结果（UsageDetail.RequestBody）。
 const (

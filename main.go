@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -145,9 +146,13 @@ func run(cfg config.Config) (restart bool) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	// WebSocket 连接不归 Shutdown 管（已经接管了连接），另外收尾：空闲的马上断开，正在生成的响应发完再断开。
+	var wsDone sync.WaitGroup
+	wsDone.Go(func() { svc.CloseWebSockets(ctx) })
 	if err := srv.Shutdown(ctx); err != nil {
 		slog.Warn("等待进行中的请求结束超时", "err", err)
 	}
+	wsDone.Wait()
 	// 请求都结束后再关服务，写完排队的用量记录，之后才关数据库（defer）。
 	closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer closeCancel()

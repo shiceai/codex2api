@@ -30,6 +30,8 @@ type Service struct {
 	relay  *relay.Relay
 	prices *pricing.Service
 	keys   *apiKeyCache
+	// wsIn 是入站的 Responses WebSocket 连接（见 openai_responses_ws.go）。
+	wsIn wsHub
 	// pingURL 是代理测试测延迟用的上游地址（见 upstream.Pinger），适配没给时为空，只测出口。
 	pingURL string
 	// versions 查官方客户端的最新版本（见 upstream.VersionChecker），适配没实现时为 nil，也没有这个后台任务。
