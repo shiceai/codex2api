@@ -429,8 +429,8 @@ func TestClassify(t *testing.T) {
 			if f.Kind != c.kind || !f.ResetAt.Equal(c.reset) {
 				t.Fatalf("got kind=%s reset=%v，应为 %s %v（%+v）", f.Kind, f.ResetAt, c.kind, c.reset, f)
 			}
-			if (f.Kind == KindModelUnsupported || f.Kind == KindVerification || f.Kind == KindChallenge) != (f.Advice != nil) {
-				t.Fatalf("特有分类才带建议：%+v", f)
+			if (f.Kind == KindModelUnsupported || f.Kind == KindVerification || f.Kind == KindChallenge || f.Kind == upstream.KindModelCapacity) != (f.Advice != nil) {
+				t.Fatalf("特有分类和过载才带建议：%+v", f)
 			}
 		})
 	}
@@ -555,5 +555,55 @@ func TestImportPAT(t *testing.T) {
 	_, err = a.Import(ctx, hc, "at-bad")
 	if !errors.As(err, &fail) || fail.Kind != upstream.KindUnauthorized {
 		t.Fatalf("被拒的 PAT 应不导入：%v", err)
+	}
+}
+
+// 过载、503 server_error 同号退避重试（上游不让再试时跳过）；轮次限流冷却这个账号的这个模型、不换号。
+func TestClassifyAdvice(t *testing.T) {
+	a := &Adapter{}
+	now := time.Unix(1_800_000_000, 0)
+	noMore := http.Header{"X-Retry-Metadata": {"NO_MORE_RETRY"}}
+	cases := []struct {
+		name     string
+		status   int
+		header   http.Header
+		body     string
+		backoff  *upstream.Backoff
+		retry    bool
+		cooldown time.Duration
+		none     bool
+	}{
+		{"过载", 503, nil, `{"error":{"code":"server_is_overloaded","message":"busy"}}`, &overloadBackoff, true, 0, false},
+		{"模型容量不足", 429, nil, `{"error":{"type":"server_error","message":"Selected model is at capacity. Please try a different model."}}`, &overloadBackoff, true, 0, false},
+		{"过载不让再试", 503, noMore, `{"error":{"code":"slow_down"}}`, nil, true, 0, false},
+		{"503 server_error", 503, nil, `{"error":{"type":"server_error","code":"server_error","message":"oops"}}`, &serverErrorBackoff, false, 0, false},
+		{"503 server_error 不让再试", 503, http.Header{}, `{"error":{"code":"server_error","headers":{"x-retry-metadata":"NO_MORE_RETRY"}}}`, nil, false, 0, false},
+		{"500 server_error", 500, nil, `{"error":{"code":"server_error"}}`, nil, false, 0, true},
+		{"503 没有错误代码", 503, nil, `{"error":{"type":"server_error","message":"oops"}}`, nil, false, 0, true},
+		{"轮次限流", 429, http.Header{"Retry-After": {"34"}}, `{"error":{"type":"rate_limit_error","code":"turn_rate_limit_exceeded","message":"Codex is at capacity, please try again later"}}`, nil, false, 34 * time.Second, false},
+		{"轮次限流没给时间", 429, nil, `{"error":{"code":"turn_rate_limit_exceeded"}}`, nil, false, time.Minute, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := a.Classify(c.status, c.header, []byte(c.body), now)
+			if c.none {
+				if f.Advice != nil {
+					t.Fatalf("不应带建议：%+v", f.Advice)
+				}
+				return
+			}
+			ad := f.Advice
+			if ad == nil || ad.Backoff != c.backoff || ad.Retry != c.retry || ad.Cooldown != c.cooldown || ad.Disable != "" {
+				t.Fatalf("建议 = %+v（%+v）", ad, f)
+			}
+		})
+	}
+	if f := a.Classify(429, nil, []byte(`{"error":{"code":"turn_rate_limit_exceeded"}}`), now); f.Kind != upstream.KindRateLimit {
+		t.Fatalf("轮次限流应归为限流：%s", f.Kind)
+	}
+	f := a.classifyEvent([]byte(`{"type":"response.failed","response":{"error":{"code":"turn_rate_limit_exceeded","message":"Codex is at capacity","headers":{"retry-after":"5"}}}}`))
+	if f.Kind != upstream.KindRateLimit || f.Status != 429 || f.Advice == nil || f.Advice.Retry || f.ResetAt.IsZero() ||
+		f.Advice.Cooldown <= 4*time.Second || f.Advice.Cooldown > 5*time.Second {
+		t.Fatalf("流里的轮次限流：%+v %+v", f, f.Advice)
 	}
 }

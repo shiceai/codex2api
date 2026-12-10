@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tidwall/gjson"
+
 	"github.com/shiceai/codex2api/internal/upstream"
 )
 
@@ -30,6 +32,21 @@ func (a *Adapter) Kinds() []upstream.Kind {
 const (
 	modelUnsupportedCooldown = 30 * time.Minute
 	challengeCooldown        = 5 * time.Minute
+	// turnRateLimitCooldown 是轮次限流（turn_rate_limit_exceeded）没给恢复时间时这个账号这个模型的冷却。
+	turnRateLimitCooldown = time.Minute
+	// maxRetryAfter 是同号重试接受上游建议等待（Retry-After）的上限，超过就不在这个账号上等。
+	maxRetryAfter = 4 * time.Minute
+)
+
+// 上游暂时忙时的同号退避重试：
+//   - 过载（server_is_overloaded、slow_down、模型容量不足）最多 3 次，0.5、1、2 秒（单次最多 8 秒），用完换号，不冷却
+//     账号（容量和账号无关）；
+//   - 服务端出错（503 且错误代码是 server_error）最多 5 次，0.5、1、2、2、2 秒，每次另加 50～250 毫秒随机，用完把错误
+//     返回给客户端，不换号。
+var (
+	overloadBackoff    = upstream.Backoff{Max: 3, Base: 500 * time.Millisecond, Cap: 8 * time.Second, MaxWait: maxRetryAfter}
+	serverErrorBackoff = upstream.Backoff{Max: 5, Base: 500 * time.Millisecond, Cap: 2 * time.Second,
+		JitterMin: 50 * time.Millisecond, JitterMax: 250 * time.Millisecond, MaxWait: maxRetryAfter}
 )
 
 // apiError 是 Codex 的错误体：{"error":{"type","code","message","resets_at","resets_in_seconds"}}，也有
@@ -102,8 +119,11 @@ func (a *Adapter) Classify(status int, h http.Header, body []byte, now time.Time
 	if f.Reason == "" {
 		f.Reason = e.Type
 	}
+	if h == nil {
+		h = errorHeaders(body)
+	}
 	f.ResetAt = resetAt(e, h, now)
-	f.Advice = advice(f.Kind)
+	f.Advice = advice(f, e.Code, noMoreRetry(h) || noMoreRetry(errorHeaders(body)), now)
 	return f
 }
 
@@ -142,9 +162,32 @@ func (a *Adapter) classifyEvent(data []byte) upstream.Failure {
 	if f.Reason == "" {
 		f.Reason = e.Type
 	}
-	f.ResetAt = resetAt(e, nil, time.Now())
-	f.Advice = advice(kind)
+	h := errorHeaders(data)
+	now := time.Now()
+	f.ResetAt = resetAt(e, h, now)
+	f.Advice = advice(f, e.Code, noMoreRetry(h), now)
 	return f
+}
+
+// errorHeaders 取错误对象里带的响应头（error.headers，流里的错误事件也可能在 response.error.headers），没有时为 nil。
+// 未实抓核对。
+func errorHeaders(body []byte) http.Header {
+	for _, p := range []string{"error.headers", "response.error.headers"} {
+		if v := gjson.GetBytes(body, p); v.IsObject() {
+			h := http.Header{}
+			v.ForEach(func(k, val gjson.Result) bool {
+				h.Set(k.String(), val.String())
+				return true
+			})
+			return h
+		}
+	}
+	return nil
+}
+
+// noMoreRetry 报告上游是否不让在这个账号上再试（x-retry-metadata: NO_MORE_RETRY），这时跳过同号重试。未实抓核对。
+func noMoreRetry(h http.Header) bool {
+	return strings.EqualFold(strings.TrimSpace(h.Get("X-Retry-Metadata")), "NO_MORE_RETRY")
 }
 
 // classify 是分类规则。stream 为真时是流里的错误事件（没有 HTTP 状态码，status 为 0）。
@@ -276,7 +319,7 @@ func isUsageLimit(v string) bool {
 }
 
 func isRateLimit(v string) bool {
-	return v == "rate_limit_exceeded" || v == "rate_limit_reached" || v == "rate_limit_error"
+	return v == "rate_limit_exceeded" || v == "rate_limit_reached" || v == "rate_limit_error" || v == "turn_rate_limit_exceeded"
 }
 
 func isQuotaSignal(v string) bool {
@@ -320,15 +363,33 @@ func resetAt(e apiError, h http.Header, now time.Time) time.Time {
 	return t
 }
 
-// advice 给 Codex 特有的分类处理建议，通用分类返回 nil（执行层按通用规则处理）。
-func advice(k upstream.Kind) *upstream.Advice {
-	switch k {
-	case KindModelUnsupported:
+// advice 给处理建议：Codex 特有的分类，以及过载、服务端出错（同号退避重试，见 overloadBackoff）和轮次限流（冷却这个
+// 账号的这个模型，错误返回给客户端、不换号）；其余返回 nil，执行层按通用规则处理。code 是上游的错误代码，noMore 为真时
+// 上游不让在这个账号上再试，不同号重试。
+func advice(f upstream.Failure, code string, noMore bool, now time.Time) *upstream.Advice {
+	backoff := func(b *upstream.Backoff) *upstream.Backoff {
+		if noMore {
+			return nil
+		}
+		return b
+	}
+	switch {
+	case f.Kind == KindModelUnsupported:
 		return &upstream.Advice{Retry: true, Cooldown: modelUnsupportedCooldown}
-	case KindVerification:
+	case f.Kind == KindVerification:
 		return &upstream.Advice{Retry: true, Disable: "账号要先完成身份验证"}
-	case KindChallenge:
+	case f.Kind == KindChallenge:
 		return &upstream.Advice{Retry: true, Cooldown: challengeCooldown}
+	case f.Kind == upstream.KindModelCapacity:
+		return &upstream.Advice{Backoff: backoff(&overloadBackoff), Retry: true}
+	case f.Kind == upstream.KindServerError && f.Status == http.StatusServiceUnavailable && strings.EqualFold(code, "server_error"):
+		return &upstream.Advice{Backoff: backoff(&serverErrorBackoff)}
+	case strings.EqualFold(code, "turn_rate_limit_exceeded"):
+		cooldown := turnRateLimitCooldown
+		if !f.ResetAt.IsZero() {
+			cooldown = f.ResetAt.Sub(now)
+		}
+		return &upstream.Advice{Cooldown: cooldown}
 	}
 	return nil
 }
