@@ -352,7 +352,7 @@ func (s *Service) serveWSRequest(ctx context.Context, r *http.Request, c *wsClie
 	ctx = context.WithValue(ctx, ctxKeyAPIKey, rec)
 	r = r.WithContext(ctx)
 
-	input, known := c.expand(body)
+	input, known, expanded := c.expand(body)
 	// 这次没正常完成时下一个请求不能再指上一个，记着的对话也释放。
 	c.last = nil
 	kept := false
@@ -366,6 +366,7 @@ func (s *Service) serveWSRequest(ctx context.Context, r *http.Request, c *wsClie
 		c.sendError(ctx, http.StatusBadRequest, "invalid request: "+err.Error(), 0)
 		return false
 	}
+	slog.DebugContext(ctx, "入站 WebSocket 请求", "items", len(input), "known", known, "expanded", expanded, "bytes", len(raw))
 	in := gjson.ParseBytes(raw)
 	requested := strings.TrimSpace(in.Get("model").String())
 	if requested == "" {
@@ -408,33 +409,33 @@ func (s *Service) serveWSRequest(ctx context.Context, r *http.Request, c *wsClie
 }
 
 // expand 在 previous_response_id 指的正是这条连接上一个响应时拼回完整输入（上一个请求的完整输入、上游的输出、这次的
-// 输入），去掉 previous_response_id。返回这次的完整输入；known 为 false 时不知道完整输入（指了别的响应、store 为
-// true），请求照原样发，也不记。
-func (c *wsClient) expand(body map[string]json.RawMessage) (input []json.RawMessage, known bool) {
+// 输入），去掉 previous_response_id，expanded 为 true。返回这次的完整输入；known 为 false 时不知道完整输入（指了别的
+// 响应、store 为 true），请求照原样发，也不记。
+func (c *wsClient) expand(body map[string]json.RawMessage) (input []json.RawMessage, known, expanded bool) {
 	if gjson.ParseBytes(body["store"]).Bool() {
-		return nil, false
+		return nil, false, false
 	}
 	items, ok := inputItems(body["input"])
 	if !ok {
-		return nil, false
+		return nil, false, false
 	}
 	var prev string
 	_ = json.Unmarshal(body["previous_response_id"], &prev)
 	if prev == "" {
-		return items, true
+		return items, true, false
 	}
 	if c.last == nil || prev != c.last.id {
-		return nil, false
+		return nil, false, false
 	}
 	full := make([]json.RawMessage, 0, len(c.last.input)+len(c.last.output)+len(items))
 	full = append(append(append(full, c.last.input...), c.last.output...), items...)
 	raw, err := json.Marshal(full)
 	if err != nil {
-		return nil, false
+		return nil, false, false
 	}
 	body["input"] = raw
 	delete(body, "previous_response_id")
-	return full, true
+	return full, true, true
 }
 
 // inputItems 把 Responses 的 input 拆成条目：数组照拆，字符串是一条用户消息，没有时为空。
