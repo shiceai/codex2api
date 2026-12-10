@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sync/atomic"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
@@ -31,12 +32,11 @@ const (
 	oauthClientID = "app_EMoamEEZ73f0CkXaXp7hrann" // 设备码登录的实抓里也是它（0.174.0，2026-12-06）
 )
 
-// 客户端身份：官方 Codex CLI，版本是 2026-12-06 npm 上的最新版。UA 是"originator/版本 (系统 系统版本; 架构) 终端"。
-// 未实抓核对：originator 和 UA 的格式。
+// 客户端身份：官方 Codex CLI core 的默认身份（不带入口后缀；实抓的 exec 模式是 codex_exec 加入口后缀）。版本跟着 npm 上的
+// 正式版走（见 version.go），baseClientVersion 是内置的最低版本（2026-12-09 实抓的版本）。
 const (
-	clientOriginator = "codex_cli_rs"
-	clientVersion    = "0.174.0"
-	clientUserAgent  = clientOriginator + "/" + clientVersion + " (Linux 6.8.0; x86_64) unknown"
+	clientOriginator  = "codex_cli_rs"
+	baseClientVersion = "0.175.0"
 )
 
 const (
@@ -52,8 +52,12 @@ type Adapter struct {
 	now     func() time.Time
 	backend string
 	token   string
+	// registry 是查官方客户端版本的地址（空用 npmLatestURL），测试替换。
+	registry string
 	// turns 记上游签发的轮次状态是哪个账号的（见 turnStates）。
 	turns turnStates
+	// version 是查到的官方客户端版本，没查到过时为 nil（用 baseClientVersion），见 version.go。
+	version atomic.Pointer[string]
 }
 
 func (a *Adapter) backendURL(path string) string {
@@ -71,8 +75,9 @@ func (a *Adapter) tokenEndpoint() string {
 }
 
 var (
-	_ upstream.Upstream = (*Adapter)(nil)
-	_ upstream.Pinger   = (*Adapter)(nil)
+	_ upstream.Upstream       = (*Adapter)(nil)
+	_ upstream.Pinger         = (*Adapter)(nil)
+	_ upstream.VersionChecker = (*Adapter)(nil)
 )
 
 // pingURL 是代理测试测延迟的地址：chatgpt.com 在 Cloudflare 后面，它的 trace 地址和生成请求走同一个接入点，
@@ -191,19 +196,19 @@ func (a *Adapter) snapshot(ctx context.Context, hc *http.Client, c *credential, 
 
 // modelHeaders 是模型接口（生成、模型目录）的请求头：客户端身份、版本、令牌和账号（模型目录实抓核对过；生成请求的
 // WebSocket 握手带 Version，连自定义服务商的 HTTP 不带，内置服务商的 HTTP 没抓到）。
-func modelHeaders(h http.Header, c *credential) {
+func (a *Adapter) modelHeaders(h http.Header, c *credential) {
 	h.Set("Authorization", "Bearer "+c.AccessToken)
 	h.Set("Chatgpt-Account-Id", c.AccountID)
 	h.Set("Originator", clientOriginator)
-	h.Set("Version", clientVersion)
-	h.Set("User-Agent", clientUserAgent)
+	h.Set("Version", a.clientVersion())
+	h.Set("User-Agent", a.userAgent())
 }
 
 // accountHeaders 是账号接口（额度）的请求头：不带 originator 和版本。未实抓核对。
-func accountHeaders(h http.Header, c *credential) {
+func (a *Adapter) accountHeaders(h http.Header, c *credential) {
 	h.Set("Authorization", "Bearer "+c.AccessToken)
 	h.Set("Chatgpt-Account-Id", c.AccountID)
-	h.Set("User-Agent", clientUserAgent)
+	h.Set("User-Agent", a.userAgent())
 }
 
 // getJSON 发一个控制面 GET，2xx 时把正文解到 out；非 2xx 返回分好类的 *upstream.Failure。
@@ -250,7 +255,7 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Accoun
 		return nil, err
 	}
 	resp, err := outbound.Post(ctx, hc, a.backendURL(responsesPath), compressed, func(h http.Header) {
-		modelHeaders(h, c)
+		a.modelHeaders(h, c)
 		a.forwardHeaders(h, req.Header, c.InstallationID, acc.ID)
 		h.Set("Accept", "text/event-stream")
 		h.Set("Content-Type", "application/json")
@@ -327,8 +332,8 @@ func compress(b []byte) ([]byte, error) {
 // fetchModels 取账号的模型目录。
 func (a *Adapter) fetchModels(ctx context.Context, hc *http.Client, c *credential) ([]upstream.Model, error) {
 	var out modelsResponse
-	u := a.backendURL(modelsPath) + "?" + url.Values{"client_version": {clientVersion}}.Encode()
-	if err := a.getJSON(ctx, hc, u, func(h http.Header) { modelHeaders(h, c) }, &out); err != nil {
+	u := a.backendURL(modelsPath) + "?" + url.Values{"client_version": {a.clientVersion()}}.Encode()
+	if err := a.getJSON(ctx, hc, u, func(h http.Header) { a.modelHeaders(h, c) }, &out); err != nil {
 		return nil, err
 	}
 	return out.catalog(), nil
@@ -337,7 +342,7 @@ func (a *Adapter) fetchModels(ctx context.Context, hc *http.Client, c *credentia
 // fetchUsage 取账号的额度。
 func (a *Adapter) fetchUsage(ctx context.Context, hc *http.Client, c *credential) (*usageResponse, error) {
 	var out usageResponse
-	if err := a.getJSON(ctx, hc, a.backendURL(usagePath), func(h http.Header) { accountHeaders(h, c) }, &out); err != nil {
+	if err := a.getJSON(ctx, hc, a.backendURL(usagePath), func(h http.Header) { a.accountHeaders(h, c) }, &out); err != nil {
 		return nil, err
 	}
 	out.now = a.clock()
@@ -353,7 +358,7 @@ func (a *Adapter) refresh(ctx context.Context, hc *http.Client, c *credential) e
 		h.Set("Content-Type", "application/json")
 		h.Set("Accept", "application/json")
 		h.Set("Originator", clientOriginator)
-		h.Set("User-Agent", clientUserAgent)
+		h.Set("User-Agent", a.userAgent())
 	})
 	if err != nil {
 		return err

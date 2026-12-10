@@ -89,7 +89,7 @@ func (a *Adapter) Exchange(ctx context.Context, hc *http.Client, code, verifier,
 		h.Set("Content-Type", "application/x-www-form-urlencoded")
 		h.Set("Accept", "application/json")
 		h.Set("Originator", clientOriginator)
-		h.Set("User-Agent", clientUserAgent)
+		h.Set("User-Agent", a.userAgent())
 	})
 	if err != nil {
 		return "", err

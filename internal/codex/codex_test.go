@@ -99,7 +99,7 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"email":"pat@example.com","chatgpt_user_id":"user-2","chatgpt_account_id":"acct-2","chatgpt_plan_type":"plus","chatgpt_account_is_fedramp":false}`)
 	case "/backend-api/codex/models":
 		f.lastHeader = r.Header.Clone()
-		if r.URL.Query().Get("client_version") != clientVersion {
+		if r.URL.Query().Get("client_version") != baseClientVersion {
 			f.t.Errorf("模型目录没带 client_version：%s", r.URL.RawQuery)
 		}
 		_, _ = io.WriteString(w, `{"models":[{"slug":"gpt-5.5","display_name":"GPT-5.5","priority":1,"context_window":272000,
@@ -318,7 +318,7 @@ func TestSend(t *testing.T) {
 	}
 	h := f.lastHeader
 	for k, want := range map[string]string{"Authorization": "Bearer at-live", "Chatgpt-Account-Id": "acct-1", "Originator": clientOriginator,
-		"Version": clientVersion, "User-Agent": clientUserAgent, "Accept": "text/event-stream", "Content-Encoding": "zstd",
+		"Version": baseClientVersion, "User-Agent": "codex_cli_rs/" + baseClientVersion + " (Linux 6.8.0; x86_64) unknown", "Accept": "text/event-stream", "Content-Encoding": "zstd",
 		"X-Codex-Installation-Id": "inst-1", "X-Codex-Routing-Hint": "model=gpt-5.5;tier=priority"} {
 		if got := h.Get(k); got != want {
 			t.Errorf("请求头 %s = %q，应为 %q", k, got, want)

@@ -1459,6 +1459,10 @@ const demoTasks: OpsTask[] = [
     next_at: start + 19 * HOUR, can_run: true,
   }),
   task({ name: 'update_check', interval_ms: DAY, last_at: start - MIN, last_duration_ms: 640, last_note: `最新版本 ${demoVersion}`, last_ok_at: start - MIN, next_at: start + DAY - MIN, runs: 1, can_run: true }),
+  task({
+    name: 'hub_version', interval_ms: HOUR, last_at: start - 30_000, last_duration_ms: 420, last_note: '官方最新 0.175.0，请求声明 0.175.0',
+    last_ok_at: start - 30_000, next_at: start + HOUR - 30_000, runs: 1, can_run: true,
+  }),
 ]
 // 每分钟、每小时检查的任务，下次检查按现在往后算；关了自动清理时用量清理停用。
 function tasksView() {
