@@ -208,3 +208,53 @@ func TestResponsesErrors(t *testing.T) {
 		}
 	}
 }
+
+// 通用层把对话标识和 WebSocket 开关交给适配：同一个会话标识得到同一个值、不带原值，没有会话标识时为空；
+// 调度设置关掉 WebSocket 后不再允许。
+func TestUpstreamConversation(t *testing.T) {
+	up := mockupstream.NewServer()
+	svc, _ := newTestServiceWith(t, up)
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	h := importAndKey(t, srv)
+
+	send := func(body string) http.Header {
+		t.Helper()
+		resp := doReq(t, srv, http.MethodPost, "/v1/responses", h, body)
+		_ = readBody(resp)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status %d", resp.StatusCode)
+		}
+		return up.LastHeader(testToken)
+	}
+	a := send(`{"model":"mock-standard","input":"hi","prompt_cache_key":"conv-1"}`)
+	conv := a.Get(mockupstream.ConversationHeader)
+	if conv == "" || strings.Contains(conv, "conv-1") || a.Get(mockupstream.WebSocketHeader) != "1" {
+		t.Fatalf("first: %v", a)
+	}
+	if b := send(`{"model":"mock-standard","input":"again","prompt_cache_key":"conv-1"}`); b.Get(mockupstream.ConversationHeader) != conv {
+		t.Fatalf("same session: %q vs %q", b.Get(mockupstream.ConversationHeader), conv)
+	}
+	if c := send(`{"model":"mock-standard","input":"hi","prompt_cache_key":"conv-2"}`); c.Get(mockupstream.ConversationHeader) == conv {
+		t.Fatal("different sessions share a conversation")
+	}
+	if d := send(`{"model":"mock-standard","input":"hi"}`); d.Get(mockupstream.ConversationHeader) != "" {
+		t.Fatalf("no session: %v", d)
+	}
+
+	var sched struct {
+		Settings struct {
+			UpstreamWebSocket bool `json:"upstream_websocket"`
+		} `json:"settings"`
+	}
+	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/settings/scheduling", nil, ""), &sched)
+	if !sched.Settings.UpstreamWebSocket {
+		t.Fatal("upstream websocket should default to on")
+	}
+	if resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil, `{"upstream_websocket":false}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("update: %d %s", resp.StatusCode, readBody(resp))
+	}
+	if e := send(`{"model":"mock-standard","input":"hi","prompt_cache_key":"conv-1"}`); e.Get(mockupstream.WebSocketHeader) != "" || e.Get(mockupstream.ConversationHeader) != conv {
+		t.Fatalf("websocket off: %v", e)
+	}
+}

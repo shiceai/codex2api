@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
 
@@ -137,4 +138,14 @@ func (r *Relay) affinityDetail(scope pool.Scope, prefer int64, lease *pool.Lease
 		}
 	}
 	return d
+}
+
+// conversationID 是交给上游适配的对话标识（upstream.Request.Conversation）：同一个 Key 的同一个会话标识得到同一个值，
+// 不带原值；没有会话标识时为空。
+func conversationID(keyID int64, session string) string {
+	if session == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(strconv.FormatInt(keyID, 10) + "\x00" + session))
+	return hex.EncodeToString(sum[:16])
 }

@@ -29,6 +29,7 @@ interface Form {
   lowQuota: number
   idleOn: boolean
   idleSecs: number
+  upstreamWs: boolean
   requireProxy: boolean
   strategy: Strategy
   stickyMode: StickyMode
@@ -78,6 +79,7 @@ function toForm(s: Scheduling): Form {
     lowQuota: s.low_quota,
     idleOn: s.stream_idle > 0,
     idleSecs: s.stream_idle > 0 ? s.stream_idle : IDLE_DEFAULT_SECS,
+    upstreamWs: s.upstream_websocket,
     requireProxy: s.require_proxy,
     strategy: s.strategy,
     stickyMode: s.sticky_mode,
@@ -109,6 +111,7 @@ function toApi(f: Form): Scheduling {
     sticky_ttl: r(f.stickyMin * MIN),
     tos_pause: f.tosPause,
     tos_pause_hours: r(f.tosHours),
+    upstream_websocket: f.upstreamWs,
   }
 }
 
@@ -247,7 +250,11 @@ function restoreDefaults() {
         <template #info>
           <p>流式响应不限总时长，但中途上游太久没有数据就断开，释放账号的并发名额。断开时客户端会收到一个错误事件，用量里记为失败。</p>
           <p>上游生成很长的内容时可能一段时间没有数据，超时太短会误断。等待期间网关每 15 秒给客户端发 ping，客户端和反代不会先断开。用量详情的耗时里有每个请求的上游最长空闲。</p>
+          <p>上游 WebSocket：同一对话的请求复用一条连接（官方 Codex CLI 也是这样），后续轮次只发新增的内容。连不上或连得慢时这次请求自动改走 HTTP。</p>
         </template>
+        <SettingRow label="上游用 WebSocket" description="同一对话复用连接，只发新增内容" input-id="sched-upstream-ws">
+          <Switch id="sched-upstream-ws" v-model="form.upstreamWs" />
+        </SettingRow>
         <SettingRow label="空闲时断开" description="关闭后一直等上游" input-id="sched-idle-on">
           <Switch id="sched-idle-on" v-model="form.idleOn" />
         </SettingRow>

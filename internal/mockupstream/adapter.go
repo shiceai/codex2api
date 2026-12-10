@@ -269,6 +269,12 @@ func (a *Adapter) get(ctx context.Context, hc *http.Client, token, path string, 
 // 转给假上游。演示适配怎么转发客户端的请求头、把上游的响应头回给客户端。
 const SessionStateHeader = "X-Mock-Session-State"
 
+// ConversationHeader、WebSocketHeader 是转给假上游的对话标识和 WebSocket 开关（upstream.Request 的同名字段）。
+const (
+	ConversationHeader = "X-Mock-Conversation"
+	WebSocketHeader    = "X-Mock-Websocket"
+)
+
 // Send 把请求体里的模型换成 req.Model、要求流式，发给假上游；客户端带了会话状态时一起转过去。
 func (a *Adapter) Send(ctx context.Context, hc *http.Client, _ upstream.Account, token string, req *upstream.Request) (*upstream.Call, error) {
 	var body map[string]json.RawMessage
@@ -287,6 +293,13 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, _ upstream.Account,
 		h.Set("Accept", "text/event-stream")
 		if v := req.Header.Get(SessionStateHeader); v != "" {
 			h.Set(SessionStateHeader, v)
+		}
+		// 假上游没有长连接，通用层给的对话标识和 WebSocket 开关放进请求头，测试据此核对。
+		if req.Conversation != "" {
+			h.Set(ConversationHeader, req.Conversation)
+		}
+		if req.WebSocket {
+			h.Set(WebSocketHeader, "1")
 		}
 	})
 	if err != nil {

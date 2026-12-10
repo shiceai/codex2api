@@ -101,6 +101,11 @@ type Request struct {
 	// Header 是客户端的请求头（已去掉下游的鉴权头和 Cookie），只读。通用层不挑，转不转、怎么转由适配按上游的协议定；
 	// 没有客户端时（账号检测）为 nil。
 	Header http.Header
+	// Conversation 是通用层认出的对话（同一个 API Key 的同一个会话标识得到同一个值，不含原值），适配可以按它复用连接、
+	// 续接上一轮；没有会话标识时为空。
+	Conversation string
+	// WebSocket 为 true 时允许适配用 WebSocket 这类长连接发（调度设置的开关），适配不支持时忽略。
+	WebSocket bool
 }
 
 // Call 是一次 Send 的结果。

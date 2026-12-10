@@ -42,6 +42,8 @@ type schedulingView struct {
 	// TOSPause、TOSPauseHours 是封禁后全池暂停的开关和时长（小时），见 relay.Policy.TOSPause。
 	TOSPause      bool `json:"tos_pause"`
 	TOSPauseHours int  `json:"tos_pause_hours"`
+	// UpstreamWebSocket 是上游 WebSocket 的开关（见 relay.Policy.UpstreamWebSocket），旧库里没有时按默认（开）。
+	UpstreamWebSocket bool `json:"upstream_websocket"`
 }
 
 // schedulingSetting 存在 settings 的 scheduling 键，默认值是 relay.DefaultPolicy。
@@ -79,6 +81,7 @@ func schedulingFromPolicy(p relay.Policy) schedulingView {
 		StickyTTL:           secs(p.StickyTTL),
 		TOSPause:            p.TOSPause,
 		TOSPauseHours:       int(p.TOSPauseWindow / time.Hour),
+		UpstreamWebSocket:   p.UpstreamWebSocket,
 	}
 }
 
@@ -102,6 +105,7 @@ func (v schedulingView) policy() relay.Policy {
 		StickyTTL:           dur(v.StickyTTL),
 		TOSPause:            v.TOSPause,
 		TOSPauseWindow:      time.Duration(v.TOSPauseHours) * time.Hour,
+		UpstreamWebSocket:   v.UpstreamWebSocket,
 	}
 }
 

@@ -45,6 +45,8 @@ type Policy struct {
 	// 接着被连带。默认关：没有证据表明暂停能避免连带，而暂停期间所有请求都会失败。关闭时 TOSPauseWindow 保留，供再次开启。
 	TOSPause       bool
 	TOSPauseWindow time.Duration
+	// UpstreamWebSocket 为 true 时允许上游适配用 WebSocket 发生成请求（见 upstream.Request.WebSocket），默认开。
+	UpstreamWebSocket bool
 }
 
 // DefaultPolicy 是未配置时的设置。5xx 休息时间按小号池取得较短：一两个号的池子不能因为一次 500
@@ -68,6 +70,7 @@ func DefaultPolicy() Policy {
 		Sticky:              StickyStrict,
 		StickyTTL:           time.Hour,
 		TOSPauseWindow:      6 * time.Hour,
+		UpstreamWebSocket:   true,
 	}
 }
 
