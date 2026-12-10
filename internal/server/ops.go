@@ -106,6 +106,7 @@ func (s *Service) startOps(ctx context.Context) {
 		hub := s.tasks.Get(taskHubVersion)
 		hub.SetInterval(hubVersionCheckInterval)
 		hub.SetRun(s.runHubCheck)
+		s.restoreHubVersion(ctx)
 	}
 	s.tasks.Get(taskProxyCheck).SetInterval(egressRecheck)
 	s.restorePurgeTask(ctx)

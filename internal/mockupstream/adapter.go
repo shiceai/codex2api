@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -21,6 +22,8 @@ import (
 type Adapter struct {
 	// Base 是假上游的地址，如 http://127.0.0.1:8099。
 	Base string
+	// version 是"声明"的官方客户端版本（见 CheckVersion），没有时为 nil。
+	version atomic.Pointer[string]
 }
 
 // KindUnsupported 是假上游特有的失败（Unsupported）：适配建议换号重试、不冷却，测执行层照建议处理。
@@ -103,7 +106,7 @@ func (a *Adapter) Exchange(ctx context.Context, hc *http.Client, code, verifier,
 	return out.Token, nil
 }
 
-// CheckVersion 向假上游查官方客户端的最新版本（/v1/client-version）。假上游的请求不声明客户端版本，只报查到的。
+// CheckVersion 向假上游查官方客户端的最新版本（/v1/client-version），查到的就是声明的版本（假上游的请求不带它）。
 func (a *Adapter) CheckVersion(ctx context.Context) (string, error) {
 	var out struct {
 		Version string `json:"version"`
@@ -123,7 +126,23 @@ func (a *Adapter) CheckVersion(ctx context.Context) (string, error) {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&out); err != nil || out.Version == "" {
 		return "", fmt.Errorf("mock: client version: bad response")
 	}
+	a.version.Store(&out.Version)
 	return "官方最新 " + out.Version, nil
+}
+
+// ClientVersion 是声明的版本，没查过时为空。
+func (a *Adapter) ClientVersion() string {
+	if v := a.version.Load(); v != nil {
+		return *v
+	}
+	return ""
+}
+
+// UseVersion 换用落了库的版本：只认假上游的版本号（mock- 开头），开发库换接真实上游后留下的不当真。
+func (a *Adapter) UseVersion(v string) {
+	if strings.HasPrefix(v, "mock-") {
+		a.version.Store(&v)
+	}
 }
 
 // Kinds 列出假上游特有的失败分类。

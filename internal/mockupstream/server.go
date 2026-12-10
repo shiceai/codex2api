@@ -101,8 +101,8 @@ func NewServer() *Server {
 		clientVersion: DefaultClientVersion}
 }
 
-// DefaultClientVersion 是假上游默认给的官方客户端最新版本。
-const DefaultClientVersion = "1.0.0"
+// DefaultClientVersion 是假上游默认给的官方客户端最新版本。带 mock- 前缀，开发库换接真实上游时不会被当成官方版本。
+const DefaultClientVersion = "mock-1.0.0"
 
 // SetClientVersion 设置官方客户端的最新版本（/v1/client-version），空串让这个接口回 503。
 func (s *Server) SetClientVersion(v string) {

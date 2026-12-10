@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,7 +18,7 @@ import (
 // 上游适配实现了 VersionChecker 时有"官方版本检查"任务：能立即运行，结果和失败记进任务。
 func TestHubVersionCheck(t *testing.T) {
 	up := mockupstream.NewServer()
-	svc, _ := newTestServiceWith(t, up)
+	svc, st := newTestServiceWith(t, up)
 	srv := httptest.NewServer(svc.Router())
 	defer srv.Close()
 
@@ -32,12 +33,36 @@ func TestHubVersionCheck(t *testing.T) {
 		t.Fatalf("after run: %+v", v)
 	}
 
+	ctx := context.Background()
+	saved, ok, err := st.GetSetting(ctx, settingHubVersion)
+	if err != nil || !ok || !strings.Contains(saved, `"version":"`+mockupstream.DefaultClientVersion+`"`) {
+		t.Fatalf("saved: %q %v %v", saved, ok, err)
+	}
+
+	// 查不到时任务记失败，落库的结果不变。
 	up.SetClientVersion("")
-	if err := svc.runHubCheck(context.Background()); err == nil {
+	if err := svc.runHubCheck(ctx); err == nil {
 		t.Fatal("want error")
 	}
 	if v := svc.tasks.Get(taskHubVersion).View(); v.Runs != 2 || v.Failures != 1 || v.LastError == "" || v.LastNote != "" {
 		t.Fatalf("after failure: %+v", v)
+	}
+	if again, _, _ := st.GetSetting(ctx, settingHubVersion); again != saved {
+		t.Fatalf("saved after failure: %q", again)
+	}
+
+	// 重启：落库的版本交还给适配，后台任务显示上次的结果。
+	adapter := &mockupstream.Adapter{}
+	svc2, err := NewService(ctx, svc.cfg, st, svc.enc, adapter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc2.Close(ctx)
+	if adapter.ClientVersion() != mockupstream.DefaultClientVersion {
+		t.Fatalf("restored version: %q", adapter.ClientVersion())
+	}
+	if v := svc2.tasks.Get(taskHubVersion).View(); v.Runs != 0 || v.LastNote != "官方最新 "+mockupstream.DefaultClientVersion || v.LastOKAt == 0 {
+		t.Fatalf("restored task: %+v", v)
 	}
 }
 

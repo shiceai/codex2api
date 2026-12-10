@@ -130,11 +130,16 @@ type Pinger interface {
 }
 
 // VersionChecker 是适配可以另外实现的接口：请求里声明的官方客户端版本跟着官方的最新版走。通用层在后台定时调用
-// （运维页的"官方版本检查"任务，也能手动运行），不实现时没有这个任务。
+// CheckVersion（运维页的"官方版本检查"任务，也能手动运行），查过后把 ClientVersion 落库，下次启动时交给 UseVersion，
+// 不用等查到才换回来。不实现时没有这个任务。
 type VersionChecker interface {
 	// CheckVersion 查一次官方客户端的最新版本，比现在声明的新就换用，返回结果说明（如"官方最新 1.2.3，请求声明 1.2.3"）。
 	// 查不到时保留现在声明的版本、返回错误。适配自己决定查哪里、怎么出网。
 	CheckVersion(ctx context.Context) (note string, err error)
+	// ClientVersion 是现在声明的版本，通用层只存取、不解读。
+	ClientVersion() string
+	// UseVersion 换用落了库的版本（启动时）：适配自己判断，比现在声明的旧或认不出时不换。
+	UseVersion(version string)
 }
 
 // QuotaReporter 是适配可以另外实现的接口：上游在生成请求的响应头里带了额度时，从里面取出额度窗口，执行层顺带更新
