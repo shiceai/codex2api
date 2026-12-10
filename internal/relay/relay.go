@@ -332,6 +332,8 @@ type Request struct {
 	// SessionSource 是它的来源（store.SessionClaudeCode 等），记进用量详情。
 	Session       string
 	SessionSource string
+	// Header 是客户端的请求头（已去掉下游的鉴权头和 Cookie），原样交给上游适配（见 upstream.Request.Header）。
+	Header http.Header
 }
 
 // requestModel 返回记进用量的请求模型：客户端原始的模型名。
@@ -347,6 +349,8 @@ func (req Request) requestModel() string {
 type Response struct {
 	Status int
 	Body   io.Reader
+	// Header 是适配要回给客户端的响应头（见 upstream.Call.ClientHeader），没有时为 nil。
+	Header http.Header
 
 	relay     *Relay
 	cfg       *runtimeConfig // 这次请求用的配置快照
@@ -554,7 +558,7 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 					}
 				}
 				log.DebugContext(ctx, "上游响应", "status", up.Status, "proto", up.Proto, "latency_ms", time.Since(start).Milliseconds())
-				return &Response{Status: up.Status, Body: body, relay: r, cfg: cfg, req: req, requestID: logx.RequestID(ctx), trace: tr, call: c,
+				return &Response{Status: up.Status, Body: body, Header: up.ClientHeader, relay: r, cfg: cfg, req: req, requestID: logx.RequestID(ctx), trace: tr, call: c,
 					clientDone: ctx.Done()}, nil
 			}
 			// 第一个事件发给客户端之前（非流式是读完之前）就出错：客户端什么都还没收到，可以透明地换号。错误事件按非 2xx
@@ -818,7 +822,7 @@ func (r *Relay) callAccount(ctx context.Context, cfg *runtimeConfig, lease *pool
 		cancel()
 		return nil, err
 	}
-	up, err := r.up.Send(callCtx, rt.Data, acc, tok, &upstream.Request{Model: lease.Model, Body: req.Body})
+	up, err := r.up.Send(callCtx, rt.Data, acc, tok, &upstream.Request{Model: lease.Model, Body: req.Body, Header: req.Header})
 	headerArrived()
 	if err != nil {
 		cancel()

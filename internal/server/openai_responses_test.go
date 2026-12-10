@@ -129,6 +129,50 @@ func TestResponsesStream(t *testing.T) {
 	}
 }
 
+// 客户端的请求头交给适配（去掉下游的鉴权头和 Cookie），适配挑出的上游响应头（假上游的会话状态）回给 Responses
+// 客户端，流式和非流式都带；Chat 入站不带。
+func TestResponsesSessionHeaders(t *testing.T) {
+	up := mockupstream.NewServer()
+	svc, _ := newTestServiceWith(t, up)
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	h := importAndKey(t, srv)
+	h[mockupstream.SessionStateHeader] = "from-client"
+
+	for _, stream := range []bool{false, true} {
+		body := `{"model":"mock-standard","input":"hi","stream":` + map[bool]string{false: "false", true: "true"}[stream] + `}`
+		resp := doReq(t, srv, http.MethodPost, "/v1/responses", h, body)
+		_ = readBody(resp)
+		if resp.StatusCode != http.StatusOK || resp.Header.Get(mockupstream.SessionStateHeader) != "state-"+testToken {
+			t.Fatalf("stream=%v: status %d, session state %q", stream, resp.StatusCode, resp.Header.Get(mockupstream.SessionStateHeader))
+		}
+		if got := up.LastHeader(testToken).Get(mockupstream.SessionStateHeader); got != "from-client" {
+			t.Fatalf("stream=%v: forwarded session state = %q", stream, got)
+		}
+	}
+
+	resp := doReq(t, srv, http.MethodPost, "/v1/chat/completions", h, `{"model":"mock-standard","messages":[{"role":"user","content":"hi"}]}`)
+	_ = readBody(resp)
+	if resp.StatusCode != http.StatusOK || resp.Header.Get(mockupstream.SessionStateHeader) != "" {
+		t.Fatalf("chat: status %d, session state %q", resp.StatusCode, resp.Header.Get(mockupstream.SessionStateHeader))
+	}
+}
+
+func TestClientHeader(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	for _, k := range []string{"Authorization", "X-Api-Key", "Proxy-Authorization", "Cookie"} {
+		r.Header.Set(k, "secret")
+	}
+	r.Header.Set("Session-Id", "s1")
+	h := clientHeader(r)
+	if len(h) != 1 || h.Get("Session-Id") != "s1" {
+		t.Fatalf("client header = %v", h)
+	}
+	if r.Header.Get("Authorization") != "secret" {
+		t.Fatal("clientHeader modified the request")
+	}
+}
+
 // 错误用 OpenAI 的格式：未鉴权、请求体不是对象、缺模型、Key 不允许的模型、模型不存在。
 func TestResponsesErrors(t *testing.T) {
 	svc, _ := newTestService(t)

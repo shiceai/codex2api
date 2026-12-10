@@ -90,6 +90,10 @@ func (s *Service) handleResponses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer resp.Close()
+	// 上游要客户端带回来的会话状态等（适配挑出的），Responses 客户端才认，其他入站不带。
+	for k, vs := range resp.Header {
+		w.Header()[k] = vs
+	}
 	if !stream {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusOK)

@@ -222,7 +222,11 @@ func (a *Adapter) get(ctx context.Context, hc *http.Client, token, path string, 
 	return nil
 }
 
-// Send 把请求体里的模型换成 req.Model、要求流式，发给假上游。
+// SessionStateHeader 是假上游签发的会话状态：每个生成响应都带（值认得出账号），适配回给客户端；客户端带回来时原样
+// 转给假上游。演示适配怎么转发客户端的请求头、把上游的响应头回给客户端。
+const SessionStateHeader = "X-Mock-Session-State"
+
+// Send 把请求体里的模型换成 req.Model、要求流式，发给假上游；客户端带了会话状态时一起转过去。
 func (a *Adapter) Send(ctx context.Context, hc *http.Client, _ upstream.Account, token string, req *upstream.Request) (*upstream.Call, error) {
 	var body map[string]json.RawMessage
 	if err := json.Unmarshal(req.Body, &body); err != nil || body == nil {
@@ -238,12 +242,18 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, _ upstream.Account,
 		h.Set("Authorization", "Bearer "+token)
 		h.Set("Content-Type", "application/json")
 		h.Set("Accept", "text/event-stream")
+		if v := req.Header.Get(SessionStateHeader); v != "" {
+			h.Set(SessionStateHeader, v)
+		}
 	})
 	if err != nil {
 		return nil, err
 	}
 	call := &upstream.Call{Status: resp.StatusCode, Proto: resp.Proto, Header: resp.Header, HeaderAt: time.Now(),
 		RequestID: resp.Header.Get("X-Request-Id"), Body: resp.Body, Sent: sent}
+	if v := resp.Header.Get(SessionStateHeader); v != "" {
+		call.ClientHeader = http.Header{SessionStateHeader: {v}}
+	}
 	if resp.StatusCode/100 == 2 {
 		call.Stream = upstream.NewStream(resp.Body, call.HeaderAt, a.classifyEvent)
 		call.Body = call.Stream

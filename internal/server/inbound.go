@@ -84,13 +84,22 @@ func (s *Service) quotaExceeded(w http.ResponseWriter, r *http.Request, req rela
 // 回给客户端），接口按请求判断（见 inboundProtocol），会话标识取自请求头（见 clientSession）。
 func inboundRequest(r *http.Request, requested string, stream bool) relay.Request {
 	req := relay.Request{RequestModel: requested, Stream: stream, ClientIP: clientIP(r), UserAgent: r.UserAgent(),
-		Protocol: inboundProtocol(r)}
+		Protocol: inboundProtocol(r), Header: clientHeader(r)}
 	req.Session, req.SessionSource = clientSession(r)
 	if key := apiKeyFromContext(r.Context()); key != nil {
 		req.APIKeyID = key.ID
 		req.Groups = key.GroupIDs
 	}
 	return req
+}
+
+// clientHeader 返回交给上游适配的客户端请求头：去掉下游的鉴权头（API Key）和 Cookie，其余原样，转发哪些由适配定。
+func clientHeader(r *http.Request) http.Header {
+	h := r.Header.Clone()
+	for _, k := range []string{"Authorization", "X-Api-Key", "Proxy-Authorization", "Cookie"} {
+		h.Del(k)
+	}
+	return h
 }
 
 // clientIP 返回调用方 IP：realIP 中间件已按可信反代的转发头改写了 RemoteAddr（见 clientip.go）。

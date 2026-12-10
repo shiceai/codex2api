@@ -287,6 +287,7 @@ func (s *Server) generate(w http.ResponseWriter, r *http.Request) {
 		raw, _ := json.Marshal(windowList(hq))
 		w.Header().Set("X-Mock-Quota", string(raw))
 	}
+	w.Header().Set(SessionStateHeader, "state-"+token)
 	if token == "" {
 		status = InvalidToken
 	}

@@ -98,6 +98,9 @@ type Model struct {
 type Request struct {
 	Model string
 	Body  []byte
+	// Header 是客户端的请求头（已去掉下游的鉴权头和 Cookie），只读。通用层不挑，转不转、怎么转由适配按上游的协议定；
+	// 没有客户端时（账号检测）为 nil。
+	Header http.Header
 }
 
 // Call 是一次 Send 的结果。
@@ -115,6 +118,9 @@ type Call struct {
 	Stream *Stream
 	// Sent 是实际发给上游的请求体（失败时做请求摘要、保存正文用）。
 	Sent []byte
+	// ClientHeader 是要回给客户端的响应头（如上游签发、客户端下次要带回来的会话状态），由适配从上游响应里挑出；
+	// 中间格式（Responses）的入站成功时带上，没有时为 nil。
+	ClientHeader http.Header
 }
 
 // Pinger 是适配可以另外实现的接口：给出测代理延迟用的地址（上游的接入点，不带账号信息、不碰生成和额度接口）。
