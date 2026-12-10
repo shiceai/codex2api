@@ -209,8 +209,8 @@ func TestResponsesErrors(t *testing.T) {
 	}
 }
 
-// 通用层把对话标识和 WebSocket 开关交给适配：同一个会话标识得到同一个值、不带原值，没有会话标识时为空；
-// 调度设置关掉 WebSocket 后不再允许。
+// 通用层把对话标识、WebSocket 开关和建连等待交给适配：同一个会话标识得到同一个值、不带原值，没有会话标识时为空；
+// 建连等待跟着调度设置；调度设置关掉 WebSocket 后不再允许。
 func TestUpstreamConversation(t *testing.T) {
 	up := mockupstream.NewServer()
 	svc, _ := newTestServiceWith(t, up)
@@ -229,7 +229,7 @@ func TestUpstreamConversation(t *testing.T) {
 	}
 	a := send(`{"model":"mock-standard","input":"hi","prompt_cache_key":"conv-1"}`)
 	conv := a.Get(mockupstream.ConversationHeader)
-	if conv == "" || strings.Contains(conv, "conv-1") || a.Get(mockupstream.WebSocketHeader) != "1" {
+	if conv == "" || strings.Contains(conv, "conv-1") || a.Get(mockupstream.WebSocketHeader) != "1" || a.Get(mockupstream.WebSocketWaitHeader) != "2000" {
 		t.Fatalf("first: %v", a)
 	}
 	if b := send(`{"model":"mock-standard","input":"again","prompt_cache_key":"conv-1"}`); b.Get(mockupstream.ConversationHeader) != conv {
@@ -244,12 +244,22 @@ func TestUpstreamConversation(t *testing.T) {
 
 	var sched struct {
 		Settings struct {
-			UpstreamWebSocket bool `json:"upstream_websocket"`
+			UpstreamWebSocket       bool `json:"upstream_websocket"`
+			UpstreamWebSocketWaitMs int  `json:"upstream_websocket_wait_ms"`
 		} `json:"settings"`
 	}
 	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/settings/scheduling", nil, ""), &sched)
-	if !sched.Settings.UpstreamWebSocket {
-		t.Fatal("upstream websocket should default to on")
+	if !sched.Settings.UpstreamWebSocket || sched.Settings.UpstreamWebSocketWaitMs != 2000 {
+		t.Fatalf("upstream websocket should default to on with a 2s wait: %+v", sched.Settings)
+	}
+	if resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil, `{"upstream_websocket_wait_ms":15001}`); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("wait over 15s: %d %s", resp.StatusCode, readBody(resp))
+	}
+	if resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil, `{"upstream_websocket_wait_ms":0}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("update wait: %d %s", resp.StatusCode, readBody(resp))
+	}
+	if z := send(`{"model":"mock-standard","input":"hi","prompt_cache_key":"conv-1"}`); z.Get(mockupstream.WebSocketWaitHeader) != "0" {
+		t.Fatalf("wait 0: %v", z)
 	}
 	if resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil, `{"upstream_websocket":false}`); resp.StatusCode != http.StatusOK {
 		t.Fatalf("update: %d %s", resp.StatusCode, readBody(resp))

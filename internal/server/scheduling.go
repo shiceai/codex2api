@@ -13,7 +13,7 @@ import (
 	"github.com/shiceai/codex2api/internal/relay"
 )
 
-// schedulingView 是调度与容错设置的读写形态，时长都以秒为单位，LowQuota 是百分比。
+// schedulingView 是调度与容错设置的读写形态，时长除注明的外都以秒为单位，LowQuota 是百分比。
 type schedulingView struct {
 	// ConcurrencyFree、ConcurrencyPro、ConcurrencyUltra 是按套餐档次的默认并发上限（见 pool.TierConcurrency）。
 	// Concurrency 是升级前统一的上限：读到只有它的设置时三档都用它（见 UnmarshalJSON），保存时写成 Pro 档，
@@ -43,7 +43,9 @@ type schedulingView struct {
 	TOSPause      bool `json:"tos_pause"`
 	TOSPauseHours int  `json:"tos_pause_hours"`
 	// UpstreamWebSocket 是上游 WebSocket 的开关（见 relay.Policy.UpstreamWebSocket），旧库里没有时按默认（开）。
-	UpstreamWebSocket bool `json:"upstream_websocket"`
+	// UpstreamWebSocketWaitMs 是新对话最多等连接建好的毫秒数（见 relay.Policy.UpstreamWebSocketWait），旧库里没有时按默认。
+	UpstreamWebSocket       bool `json:"upstream_websocket"`
+	UpstreamWebSocketWaitMs int  `json:"upstream_websocket_wait_ms"`
 }
 
 // schedulingSetting 存在 settings 的 scheduling 键，默认值是 relay.DefaultPolicy。
@@ -61,27 +63,28 @@ func dur(s int) time.Duration { return time.Duration(s) * time.Second }
 
 func schedulingFromPolicy(p relay.Policy) schedulingView {
 	return schedulingView{
-		ConcurrencyFree:     p.Concurrency.Free,
-		ConcurrencyPro:      p.Concurrency.Pro,
-		ConcurrencyUltra:    p.Concurrency.Ultra,
-		Concurrency:         p.Concurrency.Pro,
-		SlotWait:            secs(p.SlotWait),
-		MaxAttempts:         p.MaxAttempts,
-		CooldownWait:        secs(p.CooldownWait),
-		RateLimitBase:       secs(p.RateLimitBase),
-		RateLimitMax:        secs(p.RateLimitMax),
-		ServerErrorCooldown: secs(p.ServerErrorCooldown),
-		QuotaRefresh:        secs(p.QuotaRefresh),
-		LowQuota:            int(math.Round(p.LowQuota * 100)),
-		StreamIdle:          secs(p.StreamIdleTimeout),
-		RequireProxy:        p.RequireProxy,
-		Strategy:            p.Strategy,
-		Sticky:              p.Sticky != relay.StickyOff,
-		StickyMode:          p.Sticky,
-		StickyTTL:           secs(p.StickyTTL),
-		TOSPause:            p.TOSPause,
-		TOSPauseHours:       int(p.TOSPauseWindow / time.Hour),
-		UpstreamWebSocket:   p.UpstreamWebSocket,
+		ConcurrencyFree:         p.Concurrency.Free,
+		ConcurrencyPro:          p.Concurrency.Pro,
+		ConcurrencyUltra:        p.Concurrency.Ultra,
+		Concurrency:             p.Concurrency.Pro,
+		SlotWait:                secs(p.SlotWait),
+		MaxAttempts:             p.MaxAttempts,
+		CooldownWait:            secs(p.CooldownWait),
+		RateLimitBase:           secs(p.RateLimitBase),
+		RateLimitMax:            secs(p.RateLimitMax),
+		ServerErrorCooldown:     secs(p.ServerErrorCooldown),
+		QuotaRefresh:            secs(p.QuotaRefresh),
+		LowQuota:                int(math.Round(p.LowQuota * 100)),
+		StreamIdle:              secs(p.StreamIdleTimeout),
+		RequireProxy:            p.RequireProxy,
+		Strategy:                p.Strategy,
+		Sticky:                  p.Sticky != relay.StickyOff,
+		StickyMode:              p.Sticky,
+		StickyTTL:               secs(p.StickyTTL),
+		TOSPause:                p.TOSPause,
+		TOSPauseHours:           int(p.TOSPauseWindow / time.Hour),
+		UpstreamWebSocket:       p.UpstreamWebSocket,
+		UpstreamWebSocketWaitMs: int(p.UpstreamWebSocketWait / time.Millisecond),
 	}
 }
 
@@ -94,18 +97,19 @@ func (v schedulingView) policy() relay.Policy {
 		RateLimitBase: dur(v.RateLimitBase),
 		RateLimitMax:  dur(v.RateLimitMax),
 		// 亚秒级的瞬时 429 重试间隔不在秒制设置项里暴露，用默认值。
-		RateLimitRetryDelay: relay.DefaultPolicy().RateLimitRetryDelay,
-		ServerErrorCooldown: dur(v.ServerErrorCooldown),
-		QuotaRefresh:        dur(v.QuotaRefresh),
-		LowQuota:            float64(v.LowQuota) / 100,
-		StreamIdleTimeout:   dur(v.StreamIdle),
-		RequireProxy:        v.RequireProxy,
-		Strategy:            v.Strategy,
-		Sticky:              v.StickyMode,
-		StickyTTL:           dur(v.StickyTTL),
-		TOSPause:            v.TOSPause,
-		TOSPauseWindow:      time.Duration(v.TOSPauseHours) * time.Hour,
-		UpstreamWebSocket:   v.UpstreamWebSocket,
+		RateLimitRetryDelay:   relay.DefaultPolicy().RateLimitRetryDelay,
+		ServerErrorCooldown:   dur(v.ServerErrorCooldown),
+		QuotaRefresh:          dur(v.QuotaRefresh),
+		LowQuota:              float64(v.LowQuota) / 100,
+		StreamIdleTimeout:     dur(v.StreamIdle),
+		RequireProxy:          v.RequireProxy,
+		Strategy:              v.Strategy,
+		Sticky:                v.StickyMode,
+		StickyTTL:             dur(v.StickyTTL),
+		TOSPause:              v.TOSPause,
+		TOSPauseWindow:        time.Duration(v.TOSPauseHours) * time.Hour,
+		UpstreamWebSocket:     v.UpstreamWebSocket,
+		UpstreamWebSocketWait: time.Duration(v.UpstreamWebSocketWaitMs) * time.Millisecond,
 	}
 }
 
@@ -145,7 +149,7 @@ func (v *schedulingView) UnmarshalJSON(b []byte) error {
 
 // validate 检查取值范围。额度刷新间隔 0 表示关闭，
 // 开启时 5 分钟到 2 小时：太频繁会给上游添无谓的请求。流式空闲超时 0 表示不断开，开启时 30 秒到 10 分钟：
-// 太短会误断正常的长思考。会话粘性的闲置失效 5 分钟到 24 小时。
+// 太短会误断正常的长思考。会话粘性的闲置失效 5 分钟到 24 小时。上游 WebSocket 建连最多等 15 秒，再长不如直接走 HTTP。
 func (v schedulingView) validate() error {
 	checks := []struct {
 		name     string
@@ -164,6 +168,7 @@ func (v schedulingView) validate() error {
 		{"low_quota", v.LowQuota, 0, 50},
 		{"sticky_ttl", v.StickyTTL, 300, 86400},
 		{"tos_pause_hours", v.TOSPauseHours, 1, 72},
+		{"upstream_websocket_wait_ms", v.UpstreamWebSocketWaitMs, 0, 15000},
 	}
 	for _, c := range checks {
 		if c.val < c.min || c.val > c.max {

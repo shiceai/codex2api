@@ -12,7 +12,7 @@ import UnsavedBar from './UnsavedBar.vue'
 import { toastError } from '@/lib/toast'
 import { Button } from '@/components/ui/button'
 
-// 表单按界面上的单位存：额度刷新间隔、会话粘性的闲置失效以分钟显示，其余以秒；接口统一用秒。
+// 表单按界面上的单位存：额度刷新间隔、会话粘性的闲置失效以分钟显示，其余以秒；接口除建连等待用毫秒外都用秒。
 // 额度刷新间隔 0 表示关闭，表单拆成开关和分钟数，关闭时分钟数保留默认的 15。
 interface Form {
   concFree: number
@@ -30,6 +30,7 @@ interface Form {
   idleOn: boolean
   idleSecs: number
   upstreamWs: boolean
+  wsWait: number
   requireProxy: boolean
   strategy: Strategy
   stickyMode: StickyMode
@@ -38,6 +39,7 @@ interface Form {
   tosHours: number
 }
 const MIN = 60
+const MS = 1000
 const QUOTA_DEFAULT_MIN = 15
 const IDLE_DEFAULT_SECS = 300
 
@@ -80,6 +82,7 @@ function toForm(s: Scheduling): Form {
     idleOn: s.stream_idle > 0,
     idleSecs: s.stream_idle > 0 ? s.stream_idle : IDLE_DEFAULT_SECS,
     upstreamWs: s.upstream_websocket,
+    wsWait: s.upstream_websocket_wait_ms / MS,
     requireProxy: s.require_proxy,
     strategy: s.strategy,
     stickyMode: s.sticky_mode,
@@ -112,6 +115,7 @@ function toApi(f: Form): Scheduling {
     tos_pause: f.tosPause,
     tos_pause_hours: r(f.tosHours),
     upstream_websocket: f.upstreamWs,
+    upstream_websocket_wait_ms: r(f.wsWait * MS),
   }
 }
 
@@ -136,6 +140,7 @@ const problem = computed(() => {
     [inRange(f.concFree, 1, 64) && inRange(f.concPro, 1, 64) && inRange(f.concUltra, 1, 64), '并发上限应在 1～64'],
     [inRange(f.slotWait, 0, 120), '等待时间应在 0～120 秒'],
     [!f.idleOn || inRange(f.idleSecs, 30, 600), '流式空闲超时应在 30～600 秒'],
+    [inRange(f.wsWait, 0, 15), '建连等待应在 0～15 秒'],
     [!f.quotaOn || inRange(f.quotaEvery, 5, 120), '额度刷新间隔应在 5～120 分钟'],
     [inRange(f.lowQuota, 0, 50), '避让阈值应在 0～50%'],
     [inRange(f.stickyMin, 5, 1440), '会话粘性的闲置失效应在 5～1440 分钟'],
@@ -251,9 +256,13 @@ function restoreDefaults() {
           <p>流式响应不限总时长，但中途上游太久没有数据就断开，释放账号的并发名额。断开时客户端会收到一个错误事件，用量里记为失败。</p>
           <p>上游生成很长的内容时可能一段时间没有数据，超时太短会误断。等待期间网关每 15 秒给客户端发 ping，客户端和反代不会先断开。用量详情的耗时里有每个请求的上游最长空闲。</p>
           <p>上游 WebSocket：同一对话的请求复用一条连接（官方 Codex CLI 也是这样），后续轮次只发新增的内容。连不上或连得慢时这次请求自动改走 HTTP。</p>
+          <p>新对话要先建连接，超过"建连最多等待"还没连上时这次走 HTTP，连接建好后从下一轮起用。等得越久第一轮越可能用上连接，但连得慢时多等的时间会加到这次的延迟上。</p>
         </template>
         <SettingRow label="上游用 WebSocket" description="同一对话复用连接，只发新增内容" input-id="sched-upstream-ws">
           <Switch id="sched-upstream-ws" v-model="form.upstreamWs" />
+        </SettingRow>
+        <SettingRow label="建连最多等待" description="等不到这次走 HTTP，0 表示不等" input-id="sched-ws-wait">
+          <UnitInput id="sched-ws-wait" v-model="form.wsWait" unit="秒" :min="0" :max="15" :step="0.1" :disabled="!form.upstreamWs" />
         </SettingRow>
         <SettingRow label="空闲时断开" description="关闭后一直等上游" input-id="sched-idle-on">
           <Switch id="sched-idle-on" v-model="form.idleOn" />

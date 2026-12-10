@@ -46,7 +46,10 @@ type Policy struct {
 	TOSPause       bool
 	TOSPauseWindow time.Duration
 	// UpstreamWebSocket 为 true 时允许上游适配用 WebSocket 发生成请求（见 upstream.Request.WebSocket），默认开。
-	UpstreamWebSocket bool
+	// UpstreamWebSocketWait 是新对话最多等连接建好的时间（见 upstream.Request.WebSocketWait）。默认 2 秒：一般够新连接
+	// 建好，连得慢时最多多等 2 秒再改走 HTTP。
+	UpstreamWebSocket     bool
+	UpstreamWebSocketWait time.Duration
 }
 
 // DefaultPolicy 是未配置时的设置。5xx 休息时间按小号池取得较短：一两个号的池子不能因为一次 500
@@ -55,22 +58,23 @@ type Policy struct {
 // 写 4,000 token 以上就超过 2 分钟）；300 秒约够写 1 万 token。
 func DefaultPolicy() Policy {
 	return Policy{
-		Concurrency:         pool.DefaultConcurrency,
-		SlotWait:            30 * time.Second,
-		MaxAttempts:         3,
-		CooldownWait:        30 * time.Second,
-		RateLimitBase:       60 * time.Second,
-		RateLimitMax:        300 * time.Second,
-		RateLimitRetryDelay: 800 * time.Millisecond,
-		ServerErrorCooldown: 30 * time.Second,
-		QuotaRefresh:        15 * time.Minute,
-		LowQuota:            0.1,
-		StreamIdleTimeout:   300 * time.Second,
-		Strategy:            pool.StrategyRoundRobin,
-		Sticky:              StickyStrict,
-		StickyTTL:           time.Hour,
-		TOSPauseWindow:      6 * time.Hour,
-		UpstreamWebSocket:   true,
+		Concurrency:           pool.DefaultConcurrency,
+		SlotWait:              30 * time.Second,
+		MaxAttempts:           3,
+		CooldownWait:          30 * time.Second,
+		RateLimitBase:         60 * time.Second,
+		RateLimitMax:          300 * time.Second,
+		RateLimitRetryDelay:   800 * time.Millisecond,
+		ServerErrorCooldown:   30 * time.Second,
+		QuotaRefresh:          15 * time.Minute,
+		LowQuota:              0.1,
+		StreamIdleTimeout:     300 * time.Second,
+		Strategy:              pool.StrategyRoundRobin,
+		Sticky:                StickyStrict,
+		StickyTTL:             time.Hour,
+		TOSPauseWindow:        6 * time.Hour,
+		UpstreamWebSocket:     true,
+		UpstreamWebSocketWait: 2 * time.Second,
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -269,10 +270,12 @@ func (a *Adapter) get(ctx context.Context, hc *http.Client, token, path string, 
 // 转给假上游。演示适配怎么转发客户端的请求头、把上游的响应头回给客户端。
 const SessionStateHeader = "X-Mock-Session-State"
 
-// ConversationHeader、WebSocketHeader 是转给假上游的对话标识和 WebSocket 开关（upstream.Request 的同名字段）。
+// ConversationHeader、WebSocketHeader、WebSocketWaitHeader 是转给假上游的对话标识、WebSocket 开关和建连等待的毫秒数
+// （upstream.Request 的同名字段）。
 const (
-	ConversationHeader = "X-Mock-Conversation"
-	WebSocketHeader    = "X-Mock-Websocket"
+	ConversationHeader  = "X-Mock-Conversation"
+	WebSocketHeader     = "X-Mock-Websocket"
+	WebSocketWaitHeader = "X-Mock-Websocket-Wait"
 )
 
 // Send 把请求体里的模型换成 req.Model、要求流式，发给假上游；客户端带了会话状态时一起转过去。
@@ -300,6 +303,7 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, _ upstream.Account,
 		}
 		if req.WebSocket {
 			h.Set(WebSocketHeader, "1")
+			h.Set(WebSocketWaitHeader, strconv.FormatInt(req.WebSocketWait.Milliseconds(), 10))
 		}
 	})
 	if err != nil {

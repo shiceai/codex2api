@@ -106,6 +106,9 @@ type Request struct {
 	Conversation string
 	// WebSocket 为 true 时允许适配用 WebSocket 这类长连接发（调度设置的开关），适配不支持时忽略。
 	WebSocket bool
+	// WebSocketWait 是没有现成连接时最多等新连接建好的时间（调度设置），等不到的这次改走 HTTP，连接建好后留给下一次；
+	// 0 表示不等。
+	WebSocketWait time.Duration
 }
 
 // Call 是一次 Send 的结果。

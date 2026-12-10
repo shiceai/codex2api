@@ -648,8 +648,10 @@ export interface Scheduling {
   // tos_pause 是封禁保护：账号被上游停用后整个号池暂停 tos_pause_hours 小时（1～72）。
   tos_pause: boolean
   tos_pause_hours: number
-  // upstream_websocket 为 true 时上游支持的话生成请求走 WebSocket（同一对话复用连接）。
+  // upstream_websocket 为 true 时上游支持的话生成请求走 WebSocket（同一对话复用连接）；upstream_websocket_wait_ms 是
+  // 新对话最多等连接建好的毫秒数（0～15000），等不到的这次走 HTTP。
   upstream_websocket: boolean
+  upstream_websocket_wait_ms: number
 }
 export type StickyMode = 'off' | 'preferred' | 'strict'
 export type Strategy = 'round_robin' | 'smart' | 'reset_first'

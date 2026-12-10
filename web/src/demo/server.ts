@@ -438,7 +438,7 @@ const schedulingDefaults: Scheduling = {
   max_attempts: 3, cooldown_wait: 30, rate_limit_base: 60, rate_limit_max: 300, server_error_cooldown: 30,
   quota_refresh: 900, low_quota: 10, stream_idle: 300,
   require_proxy: false, strategy: 'round_robin', sticky: true, sticky_mode: 'strict', sticky_ttl: 3600,
-  tos_pause: false, tos_pause_hours: 6, upstream_websocket: true,
+  tos_pause: false, tos_pause_hours: 6, upstream_websocket: true, upstream_websocket_wait_ms: 2000,
 }
 let scheduling: Scheduling = { ...schedulingDefaults }
 // 按套餐档次的默认并发上限，和服务端一样认不出档次的按 Pro。
