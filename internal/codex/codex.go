@@ -56,7 +56,7 @@ type Adapter struct {
 	registry string
 	// turns 记上游签发的轮次状态是哪个账号的（见 turnStates）。
 	turns turnStates
-	// version 是查到的官方客户端版本，没查到过时为 nil（用 baseClientVersion），见 version.go。
+	// version 是查到（或从库里恢复）的官方客户端版本，没有时为 nil（用 baseClientVersion），见 version.go。
 	version atomic.Pointer[string]
 }
 
@@ -200,7 +200,7 @@ func (a *Adapter) modelHeaders(h http.Header, c *credential) {
 	h.Set("Authorization", "Bearer "+c.AccessToken)
 	h.Set("Chatgpt-Account-Id", c.AccountID)
 	h.Set("Originator", clientOriginator)
-	h.Set("Version", a.clientVersion())
+	h.Set("Version", a.ClientVersion())
 	h.Set("User-Agent", a.userAgent())
 }
 
@@ -332,7 +332,7 @@ func compress(b []byte) ([]byte, error) {
 // fetchModels 取账号的模型目录。
 func (a *Adapter) fetchModels(ctx context.Context, hc *http.Client, c *credential) ([]upstream.Model, error) {
 	var out modelsResponse
-	u := a.backendURL(modelsPath) + "?" + url.Values{"client_version": {a.clientVersion()}}.Encode()
+	u := a.backendURL(modelsPath) + "?" + url.Values{"client_version": {a.ClientVersion()}}.Encode()
 	if err := a.getJSON(ctx, hc, u, func(h http.Header) { a.modelHeaders(h, c) }, &out); err != nil {
 		return nil, err
 	}

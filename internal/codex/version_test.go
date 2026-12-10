@@ -92,8 +92,8 @@ func TestCheckVersion(t *testing.T) {
 
 	// 比内置的旧：不换。
 	serve("0.100.0")
-	if note, err := a.CheckVersion(ctx); err != nil || note != "官方最新 0.100.0，请求声明 "+baseClientVersion || a.clientVersion() != baseClientVersion {
-		t.Fatalf("older than base: %q %v %s", note, err, a.clientVersion())
+	if note, err := a.CheckVersion(ctx); err != nil || note != "官方最新 0.100.0，请求声明 "+baseClientVersion || a.ClientVersion() != baseClientVersion {
+		t.Fatalf("older than base: %q %v %s", note, err, a.ClientVersion())
 	}
 
 	serve("0.180.0")
@@ -108,19 +108,35 @@ func TestCheckVersion(t *testing.T) {
 
 	// 官方的 latest 往回退了：只升不降。
 	serve("0.176.0")
-	if note, err := a.CheckVersion(ctx); err != nil || note != "官方最新 0.176.0，请求声明 0.180.0" || a.clientVersion() != "0.180.0" {
-		t.Fatalf("downgrade: %q %v %s", note, err, a.clientVersion())
+	if note, err := a.CheckVersion(ctx); err != nil || note != "官方最新 0.176.0，请求声明 0.180.0" || a.ClientVersion() != "0.180.0" {
+		t.Fatalf("downgrade: %q %v %s", note, err, a.ClientVersion())
 	}
 
 	for name, s := range map[string]int{"server error": http.StatusBadGateway, "redirect": http.StatusFound} {
 		status.Store(int32(s))
-		if _, err := a.CheckVersion(ctx); err == nil || a.clientVersion() != "0.180.0" {
-			t.Fatalf("%s: %v %s", name, err, a.clientVersion())
+		if _, err := a.CheckVersion(ctx); err == nil || a.ClientVersion() != "0.180.0" {
+			t.Fatalf("%s: %v %s", name, err, a.ClientVersion())
 		}
 	}
 	status.Store(http.StatusOK)
 	body.Store([]byte(`{"name":"@openai/codex","pad":"` + strings.Repeat("x", npmBodyLimit) + `"}`))
 	if _, err := a.CheckVersion(ctx); err == nil || !strings.Contains(err.Error(), "over") {
 		t.Fatalf("oversize: %v", err)
+	}
+}
+
+// 启动时恢复落库的版本：只认比现在新的正式版本号。
+func TestUseVersion(t *testing.T) {
+	a := &Adapter{}
+	for _, v := range []string{"", "mock-1", "0.100.0", "0.190.0-alpha"} {
+		a.UseVersion(v)
+		if a.ClientVersion() != baseClientVersion {
+			t.Fatalf("UseVersion(%q): %s", v, a.ClientVersion())
+		}
+	}
+	a.UseVersion("0.180.0")
+	a.UseVersion("0.176.0")
+	if a.ClientVersion() != "0.180.0" {
+		t.Fatalf("restored: %s", a.ClientVersion())
 	}
 }

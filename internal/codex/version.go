@@ -14,7 +14,7 @@ import (
 
 // 客户端版本跟随：通用层每小时调一次 CheckVersion（运维页"官方版本检查"），查 npm 上 @openai/codex 的 latest，
 // 是完整的正式发布、又比现在声明的新时换用；生成、模型目录（client_version）、令牌刷新等请求的版本和 UA 都跟着变。
-// 查不到时保留现在的，只升不降，最低是内置的 baseClientVersion。只在内存里，重启后从内置版本开始，启动后很快会再查。
+// 查不到时保留现在的，只升不降，最低是内置的 baseClientVersion。查到的版本由通用层落库，启动时经 UseVersion 恢复。
 
 const (
 	npmLatestURL = "https://registry.npmjs.org/@openai%2Fcodex/latest"
@@ -36,8 +36,8 @@ var npmClient = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
-// clientVersion 是现在对上游声明的客户端版本。
-func (a *Adapter) clientVersion() string {
+// ClientVersion 是现在对上游声明的客户端版本。
+func (a *Adapter) ClientVersion() string {
 	if v := a.version.Load(); v != nil {
 		return *v
 	}
@@ -46,7 +46,7 @@ func (a *Adapter) clientVersion() string {
 
 // userAgent 是现在的客户端 UA："originator/版本 (系统 系统版本; 架构) 终端"。
 func (a *Adapter) userAgent() string {
-	return clientOriginator + "/" + a.clientVersion() + " (Linux 6.8.0; x86_64) unknown"
+	return clientOriginator + "/" + a.ClientVersion() + " (Linux 6.8.0; x86_64) unknown"
 }
 
 // CheckVersion 查一次 npm 上的正式版，比现在声明的新就换用。
@@ -60,6 +60,11 @@ func (a *Adapter) CheckVersion(ctx context.Context) (string, error) {
 		slog.InfoContext(ctx, "跟进官方 Codex CLI 版本", "version", cur)
 	}
 	return "官方最新 " + latest + "，请求声明 " + cur, nil
+}
+
+// UseVersion 换用上次查到的版本（启动时从库里恢复）：比现在声明的旧或认不出时不换。
+func (a *Adapter) UseVersion(v string) {
+	a.useVersion(v)
 }
 
 // useVersion 在 v 比现在声明的新时换用，返回换后声明的版本和是否换了。
