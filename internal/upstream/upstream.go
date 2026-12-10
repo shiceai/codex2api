@@ -118,8 +118,11 @@ type Request struct {
 type Call struct {
 	Status int
 	// Proto 是和上游的连接方式：HTTP 响应的版本（如 HTTP/2.0），或 websocket；记进用量详情。
-	Proto  string
-	Header http.Header
+	Proto string
+	// Reused 表示这次在已经建好的长连接上发出（如复用的 WebSocket）；Incremental 表示只发了新增的输入、接着这条连接
+	// 上的上一个响应。都记进用量详情。
+	Reused, Incremental bool
+	Header              http.Header
 	// HeaderAt 是收到上游响应头的时间。
 	HeaderAt time.Time
 	// RequestID 是上游给的请求 ID（排查用），没有时为空。

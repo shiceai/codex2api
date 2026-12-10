@@ -34,10 +34,13 @@ type UsageDetail struct {
 }
 
 // UsageTransport 是一次请求的连接方式。Client 是客户端的（http 或 websocket，账号检测没有）；Upstream 是和上游的
-// （upstream.Call.Proto：HTTP 的版本如 HTTP/2.0，或 websocket），没发到上游时为空。
+// （upstream.Call.Proto：HTTP 的版本如 HTTP/2.0，或 websocket），没发到上游时为空。Reused、Incremental 同
+// upstream.Call 的同名字段。
 type UsageTransport struct {
-	Client   string `json:"client,omitempty"`
-	Upstream string `json:"upstream,omitempty"`
+	Client      string `json:"client,omitempty"`
+	Upstream    string `json:"upstream,omitempty"`
+	Reused      bool   `json:"reused,omitempty"`
+	Incremental bool   `json:"incremental,omitempty"`
 }
 
 // 客户端的连接方式（UsageTransport.Client）。

@@ -84,6 +84,7 @@ func (t *trace) detail(c *call, uerr *store.UsageError, cost *store.UsageCost) j
 	}
 	if c.up != nil {
 		d.Transport.Upstream = c.up.Proto
+		d.Transport.Reused, d.Transport.Incremental = c.up.Reused, c.up.Incremental
 		d.Timings.HeaderMs = offset(t.start, c.up.HeaderAt)
 		d.ResponseID = c.up.RequestID
 		if st := c.up.Stream; st != nil {
