@@ -32,6 +32,8 @@ type Service struct {
 	keys   *apiKeyCache
 	// pingURL 是代理测试测延迟用的上游地址（见 upstream.Pinger），适配没给时为空，只测出口。
 	pingURL string
+	// versions 查官方客户端的最新版本（见 upstream.VersionChecker），适配没实现时为 nil，也没有这个后台任务。
+	versions upstream.VersionChecker
 	// trusted 是可信反代，adminAllow 是管理端白名单（空为不限），启动时从配置解析（见 clientip.go）。
 	trusted    []netip.Prefix
 	adminAllow []netip.Prefix
@@ -69,7 +71,7 @@ type Service struct {
 }
 
 // NewService 构造服务，up 是上游适配。从库加载号池、API Key 缓存、价格和设置，启动后台额度刷新、价格同步、
-// 代理出口检测、新版本检查和运维页的指标采样。
+// 代理出口检测、新版本检查、官方版本检查和运维页的指标采样。
 // 用完调用 Close。
 func NewService(ctx context.Context, cfg config.Config, st *store.Store, enc *cryptox.Cipher, up upstream.Upstream) (*Service, error) {
 	trusted, err := parsePrefixes(cfg.TrustedProxies)
@@ -121,7 +123,11 @@ func NewService(ctx context.Context, cfg config.Config, st *store.Store, enc *cr
 	if p, ok := up.(upstream.Pinger); ok {
 		svc.pingURL = p.PingURL()
 	}
+	svc.versions, _ = up.(upstream.VersionChecker)
 	for _, name := range taskOrder {
+		if name == taskHubVersion && svc.versions == nil {
+			continue
+		}
 		svc.tasks.Add(name)
 	}
 	// 每条用量记录累加到对应 Key 本周期的 Token 用量上（Token 上限用）。
@@ -173,11 +179,12 @@ func NewService(ctx context.Context, cfg config.Config, st *store.Store, enc *cr
 	}
 	svc.startEgressChecks()
 	svc.startUsagePurge()
+	svc.startHubVersionCheck()
 	svc.upgrade.Start()
 	return svc, nil
 }
 
-// Close 释放服务持有的后台资源：停止后台额度刷新、价格同步、代理测试、用量清理、版本检查，等密钥最近使用时间写完，
+// Close 释放服务持有的后台资源：停止后台额度刷新、价格同步、代理测试、用量清理、新版本检查、官方版本检查，等密钥最近使用时间写完，
 // 写完排队的用量记录。
 // 应在 HTTP 服务停止后调用。
 func (s *Service) Close(ctx context.Context) error {

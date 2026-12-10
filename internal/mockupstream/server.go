@@ -86,6 +86,8 @@ type Server struct {
 	codes     map[string]oauthCode
 	nextLogin string
 	seq       int
+	// clientVersion 是官方客户端的最新版本（/v1/client-version），空时这个接口回 503（见 SetClientVersion）。
+	clientVersion string
 	// ControlDelay 是控制面请求（额度、模型目录）回复前先等的时间，测并发刷新用。
 	ControlDelay time.Duration
 }
@@ -95,7 +97,30 @@ func NewServer() *Server {
 	return &Server{script: map[string][]int{}, catalogs: map[string][]string{}, quota: map[string][]Window{},
 		headerQuota: map[string][]Window{},
 		plans:       map[string]Plan{}, gen: map[string]int{}, control: map[string]int{}, bodies: map[string]map[string]any{},
-		headers: map[string]http.Header{}, failCtl: map[string]int{}, revoked: map[string]bool{}, codes: map[string]oauthCode{}}
+		headers: map[string]http.Header{}, failCtl: map[string]int{}, revoked: map[string]bool{}, codes: map[string]oauthCode{},
+		clientVersion: DefaultClientVersion}
+}
+
+// DefaultClientVersion 是假上游默认给的官方客户端最新版本。
+const DefaultClientVersion = "1.0.0"
+
+// SetClientVersion 设置官方客户端的最新版本（/v1/client-version），空串让这个接口回 503。
+func (s *Server) SetClientVersion(v string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.clientVersion = v
+}
+
+// latestClientVersion 回官方客户端的最新版本。
+func (s *Server) latestClientVersion(w http.ResponseWriter) {
+	s.mu.Lock()
+	v := s.clientVersion
+	s.mu.Unlock()
+	if v == "" {
+		http.Error(w, "version service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"version": v})
 }
 
 // oauthCode 是一个授权码：登录时的 PKCE challenge 和换到的令牌。
@@ -188,6 +213,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.authorize(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/oauth/token":
 		s.exchangeCode(w, r)
+	case r.Method == http.MethodGet && r.URL.Path == "/v1/client-version":
+		s.latestClientVersion(w)
 	default:
 		http.NotFound(w, r)
 	}

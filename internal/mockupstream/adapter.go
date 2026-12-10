@@ -35,6 +35,7 @@ var (
 	_ upstream.KindLister     = (*Adapter)(nil)
 	_ upstream.Authorizer     = (*Adapter)(nil)
 	_ upstream.ProxySpecifier = (*Adapter)(nil)
+	_ upstream.VersionChecker = (*Adapter)(nil)
 )
 
 // mockDocument 是带代理的凭据写法：{"token":"…","proxy":"http://…"}，proxy 为空串表示直连，没有这个字段表示没指定。
@@ -100,6 +101,29 @@ func (a *Adapter) Exchange(ctx context.Context, hc *http.Client, code, verifier,
 		return "", fmt.Errorf("mockupstream: token response has no token")
 	}
 	return out.Token, nil
+}
+
+// CheckVersion 向假上游查官方客户端的最新版本（/v1/client-version）。假上游的请求不声明客户端版本，只报查到的。
+func (a *Adapter) CheckVersion(ctx context.Context) (string, error) {
+	var out struct {
+		Version string `json:"version"`
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.Base+"/v1/client-version", nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("mock: client version: HTTP %d", resp.StatusCode)
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&out); err != nil || out.Version == "" {
+		return "", fmt.Errorf("mock: client version: bad response")
+	}
+	return "官方最新 " + out.Version, nil
 }
 
 // Kinds 列出假上游特有的失败分类。
