@@ -52,6 +52,8 @@ type Adapter struct {
 	now     func() time.Time
 	backend string
 	token   string
+	// turns 记上游签发的轮次状态是哪个账号的（见 turnStates）。
+	turns turnStates
 }
 
 func (a *Adapter) backendURL(path string) string {
@@ -230,7 +232,8 @@ func (a *Adapter) getJSON(ctx context.Context, hc *http.Client, u string, header
 	return nil
 }
 
-// Send 按 Codex 的要求改写请求体（见 prepareBody），zstd 压缩后流式发出。请求头未实抓核对。
+// Send 按 Codex 的要求改写请求体（见 prepareBody），zstd 压缩后流式发出。客户端请求头里 Codex 协议的部分按账号映射后
+// 一起发（见 forwardHeaders），上游签发的轮次状态回给客户端。
 func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Account, token string, req *upstream.Request) (*upstream.Call, error) {
 	c, err := parseCredential(acc.Credential)
 	if err != nil {
@@ -247,18 +250,36 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Accoun
 	}
 	resp, err := outbound.Post(ctx, hc, a.backendURL(responsesPath), compressed, func(h http.Header) {
 		modelHeaders(h, c)
+		a.forwardHeaders(h, req.Header, c.InstallationID, acc.ID)
 		h.Set("Accept", "text/event-stream")
 		h.Set("Content-Type", "application/json")
 		h.Set("Content-Encoding", "zstd")
-		h.Set("X-Client-Request-Id", newInstallationID())
-		h.Set("X-Codex-Installation-Id", c.InstallationID)
-		h.Set("X-Codex-Routing-Hint", routingHint(sent, req.Model))
+		// 官方 CLI 的请求 ID 就是会话 ID（实抓）；客户端没给时依次用线程 ID、会话 ID（都已映射），再没有就随机生成。
+		if h.Get("X-Client-Request-Id") == "" {
+			id := h.Get("Thread-Id")
+			if id == "" {
+				id = h.Get("Session-Id")
+			}
+			if id == "" {
+				id = newInstallationID()
+			}
+			h.Set("X-Client-Request-Id", id)
+		}
+		h.Set(headerInstallationID, c.InstallationID)
+		// 自动审核的请求（带 x-codex-guardian）不带路由提示。未实抓核对。
+		if req.Header.Get("X-Codex-Guardian") == "" {
+			h.Set(headerRoutingHint, routingHint(sent, req.Model))
+		}
 	})
 	if err != nil {
 		return nil, err
 	}
 	call := &upstream.Call{Status: resp.StatusCode, Proto: resp.Proto, Header: resp.Header, HeaderAt: time.Now(),
 		RequestID: requestID(resp.Header), Body: resp.Body, Sent: sent}
+	if ts := resp.Header.Get(headerTurnState); ts != "" {
+		a.turns.note(ts, acc.ID, a.clock())
+		call.ClientHeader = http.Header{headerTurnState: {ts}}
+	}
 	if resp.StatusCode/100 == 2 {
 		call.Stream = upstream.NewStream(resp.Body, call.HeaderAt, a.classifyEvent)
 		call.Stream.SetRewrite(stripMetadataHeaders)

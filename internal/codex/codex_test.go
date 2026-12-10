@@ -50,6 +50,7 @@ type fakeBackend struct {
 	lastBody    map[string]any
 	genStatus   int
 	genBody     string
+	turnState   string // 非空时生成请求的响应头带上这个轮次状态
 	usageStatus int
 	// authCode、authVerifier 是登录换令牌时认的授权码和 PKCE verifier，lastForm 是收到的表单。
 	authCode     string
@@ -134,6 +135,9 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
+		if f.turnState != "" {
+			w.Header().Set("X-Codex-Turn-State", f.turnState)
+		}
 		_, _ = io.WriteString(w, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}\n\n"+
 			"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n"+
 			"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"output\":[],"+

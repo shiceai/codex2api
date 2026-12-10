@@ -113,6 +113,16 @@ Responses 是上游的格式，请求体基本原样发出，只按 Codex 的要
 - 上游总是流式返回：客户端要非流式时网关收完整个事件流再回响应对象，流式时事件原样转发。上游的 `response.metadata`
   事件（内容审核元数据等）也转发，其中带的响应头去掉凭据、Cookie、账号身份和逐跳头；Chat、Anthropic 接口忽略这个事件。
 - **会话**：`prompt_cache_key` 当作会话标识（Codex 填会话 ID）。
+- **Codex 请求头**：客户端带的 Codex 协议头转给上游：`session-id`、`thread-id`、`x-client-request-id`、`x-codex-` 开头的
+  （窗口 ID、turn metadata、轮次状态、测试功能、要省略的字段等），以及 `x-openai-internal-codex-responses-lite`、
+  `x-openai-subagent`、`x-openai-memgen-request`、`x-responsesapi-include-timing-metrics`。其他请求头（SDK、浏览器、
+  链路追踪、反代、账号路由、设备证明等）不转；客户端身份（`User-Agent`、`originator`、`version`）、账号、安装身份和
+  路由提示由网关按选中的账号生成。
+- **会话标识按账号映射**：会话 ID、线程 ID、窗口 ID、请求 ID 和 `prompt_cache_key`（请求头、`client_metadata`、
+  turn metadata 里的都算，三种接口都一样）发给上游前换成账号专用的值：同一账号得到同一个值，缓存照常命中；不同账号的值
+  不同，号池里的账号不会因为同一个会话被关联起来。Codex 的 UUIDv7 保留创建时间，轮次 ID 不变。
+- **轮次状态**：上游在响应头 `x-codex-turn-state` 里给的轮次状态回给客户端，Codex 在同一轮的下一个请求里带回来时转给
+  上游；这一轮中途换了账号时不转给新账号。
 
 ## 用量和费用
 

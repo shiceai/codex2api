@@ -21,7 +21,7 @@ var droppedFields = []string{
 //   - 回放的 reasoning 条目去掉 status，带加密内容时去掉明文 content；
 //   - 去掉不收的字段（droppedFields）、stream_options.include_usage 和不起作用的空配置；
 //   - 联网搜索工具 web_search_preview 改名 web_search；
-//   - client_metadata 写上这个账号的安装身份。
+//   - prompt_cache_key 和 client_metadata 里的会话类标识按账号映射，client_metadata 写上账号的安装身份（见 session.go）。
 func prepareBody(raw []byte, model, installationID string) ([]byte, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -91,8 +91,11 @@ func prepareBody(raw []byte, model, installationID string) ([]byte, error) {
 	if meta == nil {
 		meta = map[string]any{}
 	}
-	meta["x-codex-installation-id"] = installationID
+	scopeClientMetadata(meta, installationID)
 	body["client_metadata"] = meta
+	if key, _ := body["prompt_cache_key"].(string); key != "" {
+		body["prompt_cache_key"] = scopedCacheKey(installationID, key)
+	}
 
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
