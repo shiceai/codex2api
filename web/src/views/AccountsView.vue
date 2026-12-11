@@ -33,6 +33,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSepa
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import ColumnSettings from '@/components/ColumnSettings.vue'
 import CooldownBadge from '@/components/CooldownBadge.vue'
+import PlanExpiryBadge from '@/components/PlanExpiryBadge.vue'
 import QuotaCapBadge from '@/components/QuotaCapBadge.vue'
 import AccountGroupPicker from '@/components/accounts/AccountGroupPicker.vue'
 import AccountTagsPicker from '@/components/accounts/AccountTagsPicker.vue'
@@ -538,7 +539,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
         <div class="min-w-0 flex-1 space-y-1.5">
           <div :class="['flex min-w-0 items-center gap-2', dimmed(a)]">
             <button type="button" :class="['min-w-0 truncate text-left text-sm', emailLink]" @click="detail = a">{{ accountLabel(a) }}</button>
-            <PlanBadge :plan="a.plan" :checked-at="a.quota_refreshed_at" compact />
+            <PlanBadge :plan="a.plan" :checked-at="a.quota_refreshed_at" :expires-at="a.plan_expires_at" compact />
           </div>
           <!-- 停用的账号：状态徽章提到标签前面（邮箱那行放不下），其余内容变淡 -->
           <div class="flex min-w-0 flex-wrap items-center gap-2">
@@ -550,6 +551,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
             <WarmupBadge v-if="warmupOf(a)" :state="warmupOf(a)!" />
             <CooldownBadge :account="a" />
             <QuotaCapBadge :account="a" />
+            <PlanExpiryBadge :account="a" />
             <span class="inline-flex min-w-0 items-center gap-0.5"><span v-if="a.group_id" class="shrink-0">分组</span><AccountGroupPicker :account="a" :groups="groups" @changed="load" /></span>
             <button v-if="a.models?.length" type="button" :class="emailLink" @click="modelsOf = a">{{ modelCount(a.models) }} 个模型</button>
             <span v-else>0 个模型</span>
@@ -635,7 +637,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
             <TableCell class="py-1.5" :class="dimmed(a)">
               <div class="flex items-center gap-2">
                 <button type="button" :class="['text-left', emailLink]" @click="detail = a">{{ accountLabel(a) }}</button>
-                <PlanBadge :plan="a.plan" :checked-at="a.quota_refreshed_at" compact />
+                <PlanBadge :plan="a.plan" :checked-at="a.quota_refreshed_at" :expires-at="a.plan_expires_at" compact />
               </div>
               <AccountTagsPicker :account="a" :suggestions="tags" class="mt-1" @changed="load" />
             </TableCell>
@@ -674,6 +676,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
                   <WarmupBadge v-if="warmupOf(a)" :state="warmupOf(a)!" />
                   <CooldownBadge :account="a" />
                   <QuotaCapBadge :account="a" />
+                  <PlanExpiryBadge :account="a" />
                 </div>
               </TableCell>
               <!-- 代理：点击改绑 -->

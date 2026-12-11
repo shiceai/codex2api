@@ -25,6 +25,7 @@ type Account struct {
 	// Plan 是套餐的显示名，Tier 是套餐档次（free、pro、ultra），不知道时为空。
 	Plan           string
 	Tier           string
+	PlanExpiresAt  int64  // 订阅的到期时间（Unix 毫秒，付费套餐当前周期的结束），不知道时为 0
 	Status         string // enabled | disabled
 	DisabledReason string
 	// MaxConcurrency 是单独设置的并发上限，0 表示跟随全局默认值。
@@ -78,11 +79,11 @@ func (s *Store) CreateAccount(ctx context.Context, enc Encryptor, a *Account) er
 	}
 	res, err := s.execCtx(ctx, `
 		INSERT INTO accounts
-		  (identity,credential_enc,credential_hint,email,name,plan,tier,status,disabled_reason,models_json,models_refreshed_at,
-		   models_tag,quota_json,quota_refreshed_at,synced_at,proxy_id,created_at,updated_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		  (identity,credential_enc,credential_hint,email,name,plan,tier,plan_expires_at,status,disabled_reason,models_json,
+		   models_refreshed_at,models_tag,quota_json,quota_refreshed_at,synced_at,proxy_id,created_at,updated_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(identity) DO NOTHING`,
-		a.Identity, credEnc, a.CredentialHint, a.Email, a.Name, a.Plan, a.Tier, a.Status, a.DisabledReason, a.ModelsJSON,
+		a.Identity, credEnc, a.CredentialHint, a.Email, a.Name, a.Plan, a.Tier, a.PlanExpiresAt, a.Status, a.DisabledReason, a.ModelsJSON,
 		a.ModelsRefreshedAt, a.ModelsTag, a.QuotaJSON, a.QuotaRefreshedAt, a.SyncedAt, nullID(a.ProxyID), a.CreatedAt, a.UpdatedAt)
 	if err != nil {
 		return err
@@ -104,7 +105,7 @@ var ErrConflict = errors.New("store: conflict")
 func scanAccount(enc Encryptor, row interface{ Scan(...any) error }) (*Account, error) {
 	var a Account
 	var credEnc, proxyEnc, tags, quotaSettings string
-	if err := row.Scan(&a.ID, &a.Identity, &credEnc, &a.CredentialHint, &a.Email, &a.Name, &a.Plan, &a.Tier, &a.Status,
+	if err := row.Scan(&a.ID, &a.Identity, &credEnc, &a.CredentialHint, &a.Email, &a.Name, &a.Plan, &a.Tier, &a.PlanExpiresAt, &a.Status,
 		&a.DisabledReason, &a.MaxConcurrency, &a.ModelsJSON, &a.ModelsRefreshedAt, &a.ModelsTag, &a.QuotaJSON, &a.QuotaRefreshedAt,
 		&quotaSettings, &a.SyncedAt, &a.CreatedAt, &a.UpdatedAt, &a.ProxyID, &proxyEnc, &a.ProxyDisabled, &a.GroupID, &tags); err != nil {
 		return nil, err
@@ -128,7 +129,7 @@ func scanAccount(enc Encryptor, row interface{ Scan(...any) error }) (*Account, 
 	return &a, nil
 }
 
-const accountCols = `id,identity,credential_enc,credential_hint,email,name,plan,tier,status,disabled_reason,max_concurrency,
+const accountCols = `id,identity,credential_enc,credential_hint,email,name,plan,tier,plan_expires_at,status,disabled_reason,max_concurrency,
 	models_json,models_refreshed_at,models_tag,quota_json,quota_refreshed_at,quota_settings,synced_at,created_at,updated_at,COALESCE(proxy_id,0),
 	COALESCE((SELECT p.url_enc FROM proxies p WHERE p.id = accounts.proxy_id),''),
 	COALESCE((SELECT p.status = 'disabled' FROM proxies p WHERE p.id = accounts.proxy_id),0),COALESCE(group_id,0),
@@ -217,10 +218,12 @@ func (s *Store) SetAccountCredential(ctx context.Context, enc Encryptor, id int6
 // 不随快照写，先用 SaveModelNatives 存。
 type AccountSnapshot struct {
 	Email, Plan, Tier string
-	ModelsJSON        string
-	ModelsTag         string
-	QuotaJSON         string
-	Natives           map[string]string
+	// PlanExpiresAt 是订阅的到期时间（Unix 毫秒），0 表示这次没拿到，不改库里的。
+	PlanExpiresAt int64
+	ModelsJSON    string
+	ModelsTag     string
+	QuotaJSON     string
+	Natives       map[string]string
 }
 
 // UpdateAccountSnapshot 回写一次刷新拿到的快照，更新对应部分的刷新时间；synced 为真（导入、手动同步）时同时记同步时间。
@@ -232,6 +235,7 @@ func (s *Store) UpdateAccountSnapshot(ctx context.Context, id int64, snap Accoun
 		  email = COALESCE(NULLIF(?1,''), email),
 		  plan = COALESCE(NULLIF(?2,''), plan),
 		  tier = COALESCE(NULLIF(?3,''), tier),
+		  plan_expires_at = CASE WHEN ?10 > 0 THEN ?10 ELSE plan_expires_at END,
 		  models_json = COALESCE(NULLIF(?4,''), models_json),
 		  models_refreshed_at = CASE WHEN ?4 <> '' THEN ?6 ELSE models_refreshed_at END,
 		  models_tag = CASE WHEN ?4 <> '' THEN ?9 ELSE models_tag END,
@@ -240,7 +244,7 @@ func (s *Store) UpdateAccountSnapshot(ctx context.Context, id int64, snap Accoun
 		  synced_at = CASE WHEN ?7 THEN ?6 ELSE synced_at END,
 		  updated_at = ?6
 		WHERE id = ?8`,
-		snap.Email, snap.Plan, snap.Tier, snap.ModelsJSON, snap.QuotaJSON, now, synced, id, snap.ModelsTag)
+		snap.Email, snap.Plan, snap.Tier, snap.ModelsJSON, snap.QuotaJSON, now, synced, id, snap.ModelsTag, snap.PlanExpiresAt)
 	if err != nil {
 		return err
 	}

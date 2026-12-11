@@ -9,6 +9,8 @@ const (
 	EventNoAccount     = "no_account"     // 请求的模型没有可用账号（都在冷却、暂停或已停用，不含并发满）
 	EventPoolPaused    = "pool_paused"    // 封禁后全池暂停开始
 	EventPoolResumed   = "pool_resumed"   // 全池暂停结束（到时或管理端手动恢复）
+	// EventPlanExpired 是启用的账号刷新时发现从付费套餐降成了 Free（订阅到期没续上）。
+	EventPlanExpired = "plan_expired"
 	// EventQuotaRefreshed 是后台刷新了账号的额度或模型目录（号池已重新加载），服务层据此检查额度告警。
 	EventQuotaRefreshed = "quota_refreshed"
 )
@@ -20,8 +22,9 @@ type Event struct {
 	Model     string    // 涉及的模型（客户端请求的名字）
 	RetryAt   time.Time // EventNoAccount：最早有账号恢复的时间，不知道时为零值
 	Groups    []int64   // EventNoAccount：请求的 Key 限定的分组，不限时为空
-	Until     time.Time // EventPoolPaused：暂停到什么时候
+	Until     time.Time // EventPoolPaused：暂停到什么时候；EventPlanExpired：订阅的到期时间，不知道时为零值
 	Manual    bool      // EventPoolResumed：是否管理端手动恢复
+	Plan      string    // EventPlanExpired：降级前的套餐（显示名）
 	At        time.Time
 }
 

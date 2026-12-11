@@ -29,6 +29,8 @@ const (
 	EventDiskLow       = "disk_low"       // 数据目录所在磁盘的剩余空间不足
 	EventQuotaAccount  = "quota_account"  // 单个账号最紧的额度窗口用到额度告警线
 	EventQuotaPool     = "quota_pool"     // 启用账号的平均用量用到额度告警线
+	EventPlanExpiring  = "plan_expiring"  // 启用账号的订阅快到期
+	EventPlanExpired   = "plan_expired"   // 启用账号的订阅到期没续上，套餐降成了 Free
 	eventTest          = "test"           // 管理端的发送测试，不受开关限制
 )
 
@@ -44,6 +46,8 @@ var defaultEvents = map[string]bool{
 	// 账号多时逐个通知会很吵，默认只报号池合计。
 	EventQuotaAccount: false,
 	EventQuotaPool:    true,
+	EventPlanExpiring: true,
+	EventPlanExpired:  true,
 }
 
 // 额度告警线的个数上限和默认值（用掉的百分比）。
@@ -51,12 +55,20 @@ const maxQuotaLevels = 5
 
 var defaultQuotaLevels = []int{80, 95}
 
-// Settings 是通知设置：哪些事件要通知、实例名称、显示时间用的时区、额度告警线。
+// 订阅快到期提前几天通知：默认值和上限。
+const (
+	defaultPlanExpiringDays = 3
+	maxPlanExpiringDays     = 30
+)
+
+// Settings 是通知设置：哪些事件要通知、实例名称、显示时间用的时区、额度告警线、订阅提前提醒的天数。
 type Settings struct {
 	Events map[string]bool `json:"events"`
 	// QuotaLevels 是额度告警线：额度用掉的百分比（1～100，从小到大），账号或号池用到哪一档就通知一次。
 	// 老设置里没有这个字段时用默认值。
 	QuotaLevels []int `json:"quota_levels"`
+	// PlanExpiringDays 是订阅到期前几天发"订阅快到期"（1～30），老设置里没有这个字段时用默认值。
+	PlanExpiringDays int `json:"plan_expiring_days"`
 	// Instance 是实例名称，写进每条通知，区分多套部署；空时不写。
 	Instance string `json:"instance"`
 	// Timezone 是 IANA 时区名（如 Asia/Shanghai），管理端保存时取浏览器的时区；空时用服务器的本地时区。
@@ -69,7 +81,7 @@ func DefaultSettings() Settings {
 	for k, v := range defaultEvents {
 		events[k] = v
 	}
-	return Settings{Events: events, QuotaLevels: append([]int(nil), defaultQuotaLevels...)}
+	return Settings{Events: events, QuotaLevels: append([]int(nil), defaultQuotaLevels...), PlanExpiringDays: defaultPlanExpiringDays}
 }
 
 // Validate 检查设置，错误说明直接给管理端看。
@@ -92,6 +104,9 @@ func (s Settings) Validate() error {
 		if i > 0 && v <= s.QuotaLevels[i-1] {
 			return errors.New("额度告警线要从小到大写，不能重复")
 		}
+	}
+	if s.PlanExpiringDays < 1 || s.PlanExpiringDays > maxPlanExpiringDays {
+		return fmt.Errorf("订阅提前提醒写 1～%d 天", maxPlanExpiringDays)
 	}
 	if s.Timezone != "" {
 		if _, err := time.LoadLocation(s.Timezone); err != nil {

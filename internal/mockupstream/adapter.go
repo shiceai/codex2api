@@ -237,12 +237,16 @@ func (a *Adapter) Refresh(ctx context.Context, hc *http.Client, _ upstream.Accou
 			Email   string                 `json:"email"`
 			Plan    string                 `json:"plan"`
 			Tier    string                 `json:"tier"`
+			Expires int64                  `json:"expires_at"` // 订阅到期时间（Unix 毫秒），0 为不知道
 			Windows []upstream.QuotaWindow `json:"windows"`
 		}
 		if _, err := a.get(ctx, hc, token, "/v1/quota", &out); err != nil {
 			return snap, err
 		}
 		snap.Email, snap.Plan, snap.Tier = out.Email, out.Plan, out.Tier
+		if out.Expires > 0 {
+			snap.PlanExpires = time.UnixMilli(out.Expires)
+		}
 		snap.Quota = out.Windows
 		if snap.Quota == nil {
 			snap.Quota = []upstream.QuotaWindow{}

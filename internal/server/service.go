@@ -53,6 +53,8 @@ type Service struct {
 	notifier *notify.Dispatcher
 	// quotaAlertMu 让额度告警的检查（见 quotaalert.go）一次只跑一个，免得同一档发两次。
 	quotaAlertMu sync.Mutex
+	// planAlertMu 让订阅快到期的检查（见 planalert.go）一次只跑一个，免得同一次到期发两次。
+	planAlertMu sync.Mutex
 	// aliases 是生效的模型别名规则（见 modelalias.go），零值可用。
 	aliases modelAliases
 	// hidden 是对外模型列表里隐藏的模型（见 modellist.go），零值可用。
@@ -181,6 +183,7 @@ func NewService(ctx context.Context, cfg config.Config, st *store.Store, enc *cr
 		svc.prices.Start()
 	}
 	svc.startEgressChecks()
+	svc.startPlanAlerts()
 	svc.startUsagePurge()
 	svc.startHubVersionCheck()
 	svc.upgrade.Start()
@@ -216,8 +219,8 @@ func (s *Service) Close(ctx context.Context) error {
 // reloadAccounts 在账号变更落库后刷新号池快照。
 func (s *Service) reloadAccounts(ctx context.Context) {
 	reloadSnapshot(ctx, "号池", s.relay.Reload)
-	// 账号的增删、启停、同步都会改变号池合计的额度，顺带检查额度告警（读一次设置，很快）。
-	s.checkQuotaAlerts(context.WithoutCancel(ctx))
+	// 账号的增删、启停、同步都会改变号池合计的额度和订阅到期时间，顺带检查额度告警和订阅快到期（读一次设置，很快）。
+	s.checkAccountAlerts(context.WithoutCancel(ctx))
 }
 
 // reloadKeys 在 API Key 变更落库后刷新鉴权缓存。

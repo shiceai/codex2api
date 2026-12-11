@@ -20,8 +20,8 @@ import SettingGrid from './SettingGrid.vue'
 import SettingRow from './SettingRow.vue'
 import UnsavedBar from './UnsavedBar.vue'
 
-// 设置页"通知"标签：通知渠道（添加、编辑、启停、发送测试、删除，各自立即保存）和通知事件（各事件开关、额度告警线、实例名称、
-// 时区，用修改栏保存）。
+// 设置页"通知"标签：通知渠道（添加、编辑、启停、发送测试、删除，各自立即保存）和通知事件（各事件开关、额度告警线、订阅提前
+// 提醒、实例名称、时区，用修改栏保存）。
 const confirm = useConfirm()
 const channels = ref<NotifyChannel[]>([])
 const form = ref<NotifySettings | null>(null)
@@ -46,19 +46,37 @@ function parseLevels(text: string): number[] | null {
 
 function serialize(s: NotifySettings, levels: string): string {
   const events = Object.fromEntries(Object.entries(s.events).sort(([a], [b]) => a.localeCompare(b)))
-  return JSON.stringify({ events, instance: s.instance.trim(), timezone: s.timezone, quota_levels: parseLevels(levels) ?? levels.trim() })
+  return JSON.stringify({
+    events,
+    instance: s.instance.trim(),
+    timezone: s.timezone,
+    quota_levels: parseLevels(levels) ?? levels.trim(),
+    plan_expiring_days: s.plan_expiring_days,
+  })
 }
+// 订阅提前提醒是 1～30 的整数（清空时 v-model.number 给的是空串）。
+const planDaysOk = computed(() => {
+  const d = form.value?.plan_expiring_days
+  return Number.isInteger(d) && d! >= 1 && d! <= 30
+})
 // 设置加载完才判断改动（加载前表单为空）。
 const dirty = computed(() => !!form.value && serialize(form.value, levelsText.value) !== saved.value)
 const problem = computed(() => {
   if (!form.value) return ''
   if ([...form.value.instance.trim()].length > 40) return '实例名称最多 40 个字'
   if (!parseLevels(levelsText.value)) return '额度告警线写 1～100 的整数，从小到大，最多 5 个'
+  if (!planDaysOk.value) return '订阅提前提醒写 1～30 天'
   return ''
 })
 
 function applySettings(s: NotifySettings) {
-  form.value = { events: { ...s.events }, instance: s.instance ?? '', timezone: s.timezone ?? '', quota_levels: [...(s.quota_levels ?? [])] }
+  form.value = {
+    events: { ...s.events },
+    instance: s.instance ?? '',
+    timezone: s.timezone ?? '',
+    quota_levels: [...(s.quota_levels ?? [])],
+    plan_expiring_days: s.plan_expiring_days ?? 3,
+  }
   levelsText.value = form.value.quota_levels.join(', ')
   saved.value = serialize(form.value, levelsText.value)
 }
@@ -207,6 +225,10 @@ async function remove(c: NotifyChannel) {
             账号的额度按它最紧的额度窗口（剩余最少的）算，号池按启用账号的平均；后台刷新额度后检查（默认每 15 分钟）。每档只通知一次，重启后不重复；
             重置后用量降回告警线以下，再用到时重新通知。
           </p>
+          <p>
+            订阅快到期按启用账号的订阅到期时间提前提醒，每次到期只提醒一次；自动续费的账号也会提醒，续费后换成新的到期时间。
+            刷新时发现套餐降成 Free，发"订阅已过期"。
+          </p>
         </template>
         <SettingRow v-for="ev in notifyEvents" :key="ev.key" :label="ev.label" :description="ev.description" :input-id="`ne-${ev.key}`">
           <Switch :id="`ne-${ev.key}`" v-model="form.events[ev.key]" />
@@ -221,6 +243,21 @@ async function remove(c: NotifyChannel) {
               :aria-invalid="!parseLevels(levelsText) || undefined"
             />
             <InputGroupAddon align="inline-end"><InputGroupText>%</InputGroupText></InputGroupAddon>
+          </InputGroup>
+        </SettingRow>
+        <SettingRow label="订阅提前提醒" description="到期前几天发订阅快到期" input-id="ne-plan-days">
+          <InputGroup class="w-24">
+            <InputGroupInput
+              id="ne-plan-days"
+              v-model.number="form.plan_expiring_days"
+              type="number"
+              inputmode="numeric"
+              min="1"
+              max="30"
+              class="tabular-nums"
+              :aria-invalid="!planDaysOk || undefined"
+            />
+            <InputGroupAddon align="inline-end"><InputGroupText>天</InputGroupText></InputGroupAddon>
           </InputGroup>
         </SettingRow>
         <SettingRow label="实例名称" description="写进每条通知，区分多套部署" input-id="ne-instance">

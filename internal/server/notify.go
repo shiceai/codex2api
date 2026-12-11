@@ -74,8 +74,8 @@ func (s *Service) adminUpdateNotify(w http.ResponseWriter, r *http.Request) {
 	}
 	s.notifier.SetSettings(v)
 	slog.InfoContext(r.Context(), "已更新通知设置", "events", v.Events, "timezone", v.Timezone, "quota_levels", v.QuotaLevels)
-	// 刚打开额度告警或改了告警线时，按当前用量马上检查一次，不等下次刷新额度。
-	s.checkQuotaAlerts(context.WithoutCancel(r.Context()))
+	// 刚打开额度告警、订阅快到期或改了告警线、提前天数时，马上检查一次，不等下次刷新额度。
+	s.checkAccountAlerts(context.WithoutCancel(r.Context()))
 	writeJSON(w, http.StatusOK, map[string]any{"settings": v})
 }
 
@@ -281,7 +281,7 @@ func (s *Service) onRelayEvent(e relay.Event) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if e.Type == relay.EventQuotaRefreshed {
-			s.checkQuotaAlerts(ctx)
+			s.checkAccountAlerts(ctx)
 			return
 		}
 		if m, ok := s.relayEventMessage(ctx, e); ok {
@@ -338,6 +338,18 @@ func (s *Service) relayEventMessage(ctx context.Context, e relay.Event) (notify.
 				{Label: "影响", Value: impact},
 			},
 			Key: key(e.Type, fmt.Sprint(e.Model, e.Groups)), Throttle: noAccountThrottle,
+		}, true
+	case relay.EventPlanExpired:
+		account, _ := s.notifyAccount(ctx, e.AccountID)
+		return notify.Message{
+			Event: notify.EventPlanExpired, Title: "账号订阅已过期", At: e.At,
+			Fields: []notify.Field{
+				{Label: "账号", Value: account},
+				{Label: "原套餐", Value: e.Plan},
+				{Label: "到期时间", Time: e.Until},
+				{Label: "影响", Value: "账号按 Free 套餐继续使用，额度和可用模型随之减少"},
+			},
+			Key: key(e.Type, e.AccountID), Throttle: bannedThrottle,
 		}, true
 	case relay.EventPoolPaused:
 		account, _ := s.notifyAccount(ctx, e.AccountID)

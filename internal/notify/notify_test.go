@@ -327,3 +327,24 @@ func TestDispatcherTest(t *testing.T) {
 		t.Fatalf("应记下失败原因：%q", got.LastError)
 	}
 }
+
+// 订阅提前提醒：1～30 天，默认 3 天；老设置里没有这个字段时用默认值。两个订阅事件默认开。
+func TestSettingsPlanExpiringDays(t *testing.T) {
+	for days, ok := range map[int]bool{0: false, 1: true, 3: true, 30: true, 31: false} {
+		s := DefaultSettings()
+		s.PlanExpiringDays = days
+		if err := s.Validate(); (err == nil) != ok {
+			t.Errorf("days %d: err %v, want ok=%v", days, err, ok)
+		}
+	}
+	s := DefaultSettings()
+	if err := json.Unmarshal([]byte(`{"events":{"disk_low":false},"quota_levels":[90]}`), &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.PlanExpiringDays != 3 || s.Validate() != nil {
+		t.Fatalf("old settings: %+v", s)
+	}
+	if !s.Enabled(EventPlanExpiring) || !s.Enabled(EventPlanExpired) {
+		t.Fatal("plan events should default on")
+	}
+}

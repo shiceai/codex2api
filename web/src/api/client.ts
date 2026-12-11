@@ -210,6 +210,8 @@ export interface Account {
   // plan 是套餐的显示名，tier 是套餐档次（决定没单独设置时的并发上限），还没查过额度时为空。
   plan: string
   tier: Tier
+  // plan_expires_at 是订阅的到期时间（Unix 毫秒，付费套餐当前周期的结束），不知道时为 0。
+  plan_expires_at: number
   status: string
   disabled_reason?: string
   // state 是账号此刻在号池里的状态：ok 正常（含预热中）、cooling 有模型在冷却、paused 暂停（代理问题）、pending 待处理
@@ -879,6 +881,8 @@ export type NotifyEvent =
   | 'disk_low'
   | 'quota_account'
   | 'quota_pool'
+  | 'plan_expiring'
+  | 'plan_expired'
 // NotifySettings 是通知设置：各事件开关、实例名称（写进每条通知，区分多套部署）、显示时间用的时区（保存时取浏览器时区）。
 export interface NotifySettings {
   events: Partial<Record<NotifyEvent, boolean>>
@@ -886,6 +890,8 @@ export interface NotifySettings {
   timezone: string
   // quota_levels 是额度告警线：额度用掉的百分比（按账号最紧的额度窗口，1～100，从小到大，最多 5 个）。
   quota_levels: number[]
+  // plan_expiring_days 是订阅到期前几天发"订阅快到期"（1～30）。
+  plan_expiring_days: number
 }
 export interface NotifySettingsResponse {
   settings: NotifySettings

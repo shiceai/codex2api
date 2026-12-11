@@ -11,6 +11,7 @@ import (
 
 	"github.com/shiceai/codex2api/internal/mockupstream"
 	"github.com/shiceai/codex2api/internal/ops"
+	"github.com/shiceai/codex2api/internal/pool"
 	"github.com/shiceai/codex2api/internal/store"
 	"github.com/shiceai/codex2api/internal/upstream"
 )
@@ -180,5 +181,61 @@ func TestRefreshCatalogsInParallel(t *testing.T) {
 		if _, ok := a.Model("m1"); !ok {
 			t.Fatalf("账号 %d 的目录应已更新", a.ID)
 		}
+	}
+}
+
+// 刷新记下订阅到期时间；启用的账号从付费套餐降成 Free 时报一次订阅过期，之后不再报。
+func TestRefreshPlanExpiry(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, "a")
+	events := e.collectEvents()
+	id := e.ids["a"]
+	expires := time.Now().Add(72 * time.Hour).Truncate(time.Millisecond)
+	e.up.SetPlan("a", mockupstream.Plan{Name: "Mock Plus", Tier: upstream.TierPro, Expires: expires})
+	refresh := func() {
+		t.Helper()
+		a, err := e.store.GetAccount(ctx, e.enc, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.relay.refreshAccountQuota(ctx, &pool.Account{Account: a}, upstream.PartQuota); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refresh()
+	a, _ := e.store.GetAccount(ctx, e.enc, id)
+	if a.Tier != upstream.TierPro || a.PlanExpiresAt != expires.UnixMilli() {
+		t.Fatalf("after refresh: tier %q expires %d", a.Tier, a.PlanExpiresAt)
+	}
+	if got := events.of(EventPlanExpired); len(got) != 0 {
+		t.Fatalf("no downgrade yet, got %+v", got)
+	}
+
+	// 降成 Free，上游不再给到期时间：库里留着原来的，事件带上它。
+	e.up.SetPlan("a", mockupstream.Plan{Name: "Mock Free", Tier: upstream.TierFree})
+	refresh()
+	a, _ = e.store.GetAccount(ctx, e.enc, id)
+	if a.Tier != upstream.TierFree || a.PlanExpiresAt != expires.UnixMilli() {
+		t.Fatalf("after downgrade: tier %q expires %d", a.Tier, a.PlanExpiresAt)
+	}
+	got := events.of(EventPlanExpired)
+	if len(got) != 1 || got[0].AccountID != id || got[0].Plan != "Mock Plus" || !got[0].Until.Equal(expires) {
+		t.Fatalf("plan expired events: %+v", got)
+	}
+	refresh()
+	if got := events.of(EventPlanExpired); len(got) != 1 {
+		t.Fatalf("reported again: %+v", got)
+	}
+
+	// 停用的账号降级不报。
+	e.up.SetPlan("a", mockupstream.Plan{Name: "Mock Plus", Tier: upstream.TierPro})
+	refresh()
+	if err := e.store.SetAccountStatus(ctx, id, store.StatusDisabled, ""); err != nil {
+		t.Fatal(err)
+	}
+	e.up.SetPlan("a", mockupstream.Plan{Name: "Mock Free", Tier: upstream.TierFree})
+	refresh()
+	if got := events.of(EventPlanExpired); len(got) != 1 {
+		t.Fatalf("disabled account reported: %+v", got)
 	}
 }

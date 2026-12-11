@@ -27,8 +27,10 @@ type accountView struct {
 	// Hint 是凭据的称呼（打过码），账号列表里的"标识"。
 	Hint string `json:"hint"`
 	// Plan 是套餐的显示名，Tier 是套餐档次（free、pro、ultra），还没查过额度时为空。
-	Plan           string `json:"plan"`
-	Tier           string `json:"tier"`
+	Plan string `json:"plan"`
+	Tier string `json:"tier"`
+	// PlanExpiresAt 是订阅的到期时间（Unix 毫秒），不知道时为 0。
+	PlanExpiresAt  int64  `json:"plan_expires_at"`
 	Status         string `json:"status"`
 	DisabledReason string `json:"disabled_reason,omitempty"`
 	// State 是账号此刻在号池里的状态（ok、cooling、paused、pending，见 classifyAccount），账号页按它筛选，和概览的号池状态一致。
@@ -141,6 +143,7 @@ func (s *Service) toAccountViewWith(a *store.Account, snap accountSnapshot) acco
 		Hint:              a.CredentialHint,
 		Plan:              a.Plan,
 		Tier:              a.Tier,
+		PlanExpiresAt:     a.PlanExpiresAt,
 		Status:            a.Status,
 		DisabledReason:    a.DisabledReason,
 		State:             classifyAccount(a, snap, s.relay.Policy().RequireProxy).state(),

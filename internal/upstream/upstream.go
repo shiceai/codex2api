@@ -71,9 +71,12 @@ const (
 type Snapshot struct {
 	Email string
 	// Plan 是套餐的显示名，Tier 是套餐档次（TierFree 等），决定没单独设置时的并发上限；不知道时为空。
-	Plan   string
-	Tier   string
-	Models []Model
+	Plan string
+	Tier string
+	// PlanExpires 是订阅的到期时间（付费套餐当前周期的结束），不知道时为零值。通用层据此在账号页标出快到期的账号、
+	// 提前通知；套餐自动续费的，续费后适配给出新的到期时间。
+	PlanExpires time.Time
+	Models      []Model
 	// ModelsTag 是 Models 的版本标记（上游给的，如目录响应的 ETag），上游不给时为空；生成响应里报的标记（Call.ModelsTag）
 	// 和它不同时，通用层刷新这个账号的目录。
 	ModelsTag string

@@ -6,12 +6,13 @@ import AccountGroupPicker from './AccountGroupPicker.vue'
 import AccountTagsPicker from './AccountTagsPicker.vue'
 import { cn, fmtAgo, fmtDuration, fmtNum, fmtShortTime, fmtSpan, fmtTime } from '@/lib/utils'
 import { fmtPercent, isLow, quotaStale } from '@/lib/quota'
-import { accountLabel, tierLabel } from '@/lib/plan'
+import { accountLabel, planExpiry, tierLabel } from '@/lib/plan'
 import { fmtCost } from '@/lib/cost'
 import { resultLabel } from '@/lib/usage'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import DotBadge from '@/components/DotBadge.vue'
 import HttpStatus from '@/components/HttpStatus.vue'
 import PlanBadge from '@/components/PlanBadge.vue'
 import QuotaMeter from '@/components/QuotaMeter.vue'
@@ -51,6 +52,8 @@ watch(account, (a) => a && (shown.value = a), { immediate: true })
 const capOf = (name: string) => shown.value?.quota_settings?.[name]?.limit ?? 0
 // openOf 是窗口重置后开窗用的模型，没设时为空。
 const openOf = (name: string) => shown.value?.quota_settings?.[name]?.open_model ?? ''
+// expiry 是订阅快到期、已过期的提示（同账号列表的标签）。
+const expiry = computed(() => (shown.value ? planExpiry(shown.value) : null))
 
 type RangeKey = '24h' | '7d'
 const ranges: { value: RangeKey; label: string; ms: number }[] = [
@@ -114,7 +117,7 @@ const concurrencyText = computed(() =>
           <SheetTitle class="truncate pr-8">{{ accountLabel(shown) }}</SheetTitle>
           <SheetDescription as="div" class="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span v-if="shown.name && shown.name !== accountLabel(shown)">{{ shown.name }}</span>
-            <PlanBadge :plan="shown.plan" :checked-at="shown.quota_refreshed_at" class="text-foreground" />
+            <PlanBadge :plan="shown.plan" :checked-at="shown.quota_refreshed_at" :expires-at="shown.plan_expires_at" class="text-foreground" />
             <StatusBadge :enabled="shown.status === 'enabled'" :reason="shown.disabled_reason" />
           </SheetDescription>
           <div class="flex gap-2 pt-1">
@@ -288,6 +291,13 @@ const concurrencyText = computed(() =>
                 <template v-if="shown.status !== 'enabled' && shown.disabled_reason">
                   <dt class="text-muted-foreground">停用原因</dt>
                   <dd class="wrap-anywhere">{{ shown.disabled_reason }}</dd>
+                </template>
+                <template v-if="shown.plan_expires_at">
+                  <dt class="text-muted-foreground">订阅到期</dt>
+                  <dd class="flex flex-wrap items-center gap-x-2 gap-y-1 tabular-nums">
+                    {{ fmtTime(shown.plan_expires_at) }}
+                    <DotBadge v-if="expiry" :tone="expiry.tone">{{ expiry.label }}</DotBadge>
+                  </dd>
                 </template>
                 <dt class="text-muted-foreground">添加于</dt>
                 <dd class="tabular-nums">{{ fmtTime(shown.created_at) }}</dd>

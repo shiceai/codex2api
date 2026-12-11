@@ -302,7 +302,7 @@ func (r *Relay) refreshAccount(ctx context.Context, a *store.Account, what upstr
 		return snap, false, err
 	}
 	rec := SnapshotRecord(snap)
-	if rec.Email == "" && rec.Plan == "" && rec.Tier == "" && rec.ModelsJSON == "" && rec.QuotaJSON == "" && !synced {
+	if rec.Email == "" && rec.Plan == "" && rec.Tier == "" && rec.PlanExpiresAt == 0 && rec.ModelsJSON == "" && rec.QuotaJSON == "" && !synced {
 		return snap, false, nil
 	}
 	if err := r.store.SaveModelNatives(ctx, rec.Natives); err != nil {
@@ -311,12 +311,25 @@ func (r *Relay) refreshAccount(ctx context.Context, a *store.Account, what upstr
 	if err := r.store.UpdateAccountSnapshot(ctx, a.ID, rec, synced); err != nil {
 		return snap, false, fmt.Errorf("保存失败：%w", err)
 	}
+	// 启用的账号从付费套餐降成 Free：订阅到期没续上。a 是刷新前的账号，降级后库里已是 Free，只报这一次。
+	if a.Enabled() && a.Tier != "" && a.Tier != upstream.TierFree && snap.Tier == upstream.TierFree {
+		e := Event{Type: EventPlanExpired, AccountID: a.ID, Plan: a.Plan}
+		if !snap.PlanExpires.IsZero() {
+			e.Until = snap.PlanExpires
+		} else if a.PlanExpiresAt > 0 {
+			e.Until = time.UnixMilli(a.PlanExpiresAt)
+		}
+		r.emit(e)
+	}
 	return snap, true, nil
 }
 
 // SnapshotRecord 把上游快照换成落库的形态。空的模型目录不写：会让账号变成"放行任何模型"。
 func SnapshotRecord(s upstream.Snapshot) store.AccountSnapshot {
 	rec := store.AccountSnapshot{Email: s.Email, Plan: s.Plan, Tier: s.Tier}
+	if !s.PlanExpires.IsZero() {
+		rec.PlanExpiresAt = s.PlanExpires.UnixMilli()
+	}
 	if len(s.Models) > 0 {
 		rec.ModelsJSON, rec.ModelsTag, rec.Natives = upstream.MarshalModels(s.Models), s.ModelsTag, upstream.ModelNatives(s.Models)
 	}

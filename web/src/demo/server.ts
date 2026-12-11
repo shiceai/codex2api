@@ -153,7 +153,7 @@ function quota(fiveHour: number, weekly: number): { quota: QuotaWindow[]; quota_
 }
 function newAccount(id: number, email: string, name: string, proxyId: number, extra: Partial<DemoAccount> = {}): DemoAccount {
   return {
-    id, email, name, hint: `${hex(4)}…${hex(4)}`, plan: 'Plus', tier: 'pro', status: 'enabled',
+    id, email, name, hint: `${hex(4)}…${hex(4)}`, plan: 'Plus', tier: 'pro', plan_expires_at: start + between(10, 28) * DAY, status: 'enabled',
     max_concurrency: 0, cooldowns: [], models: catalog.models, models_refreshed_at: start - between(2, 14) * MIN,
     proxy_id: proxyId, proxy_paused_until: 0, ...quota(between(40, 95) / 100, between(30, 90) / 100), synced_at: start - between(1, 5) * DAY,
     created_at: start - between(5, 9) * DAY, group_id: 0, tags: [], quota_settings: {}, ...extra,
@@ -164,12 +164,14 @@ let accounts: DemoAccount[] = [
   newAccount(2, 'bob@example.com', 'Bob', 2, {
     group_id: 1, tags: ['主力'], ...quota(0.55, 0.71),
     max_concurrency: 5,
+    // 订阅 3 天后到期：账号页标出"订阅 N 天后到期"
+    plan_expires_at: start + 3 * DAY + 5 * HOUR,
     // Opus 限流：这个模型冷却几分钟，其它模型照常可用
     cooldowns: [{ model: 'gpt-5.6-terra', until: start + 4 * MIN, reason: 'rate_limit' }],
   }),
   // 刚导入的新号（上游没给邮箱，按凭据标识称呼）：打开"设置 → 预热节奏"后账号页显示预热进度
   newAccount(3, '', '', 0, {
-    group_id: 2, tags: ['新号'], plan: 'Free', tier: 'free', ...quota(0.97, 0.99), created_at: start - 40 * MIN, synced_at: start - 40 * MIN,
+    group_id: 2, tags: ['新号'], plan: 'Free', tier: 'free', plan_expires_at: 0, ...quota(0.97, 0.99), created_at: start - 40 * MIN, synced_at: start - 40 * MIN,
   }),
   // 额度快用完：5 小时窗口低于避让阈值，也到了调度上限（90%），到重置为止不派新请求
   // 5 小时窗口还设了重置后开窗：重置后没人用时自动发一条短请求开始计时
@@ -534,11 +536,12 @@ let retention: RetentionSettings = { enabled: true, days: 90 }
 const notifyDefaults: NotifySettings = {
   events: {
     account_banned: true, token_invalid: true, no_account: true, pool_pause: true, proxy_failed: false, new_version: false,
-    disk_low: true, quota_account: false, quota_pool: true,
+    disk_low: true, quota_account: false, quota_pool: true, plan_expiring: true, plan_expired: true,
   },
   instance: '',
   timezone: '',
   quota_levels: [80, 95],
+  plan_expiring_days: 3,
 }
 let notifySettings: NotifySettings = { ...notifyDefaults, events: { ...notifyDefaults.events } }
 const notifyChannels: NotifyChannel[] = [
@@ -1429,6 +1432,8 @@ on('PUT', '/settings/metering', (_m, _q, b): MeteringView => {
 on('GET', '/settings/notify', (): NotifySettingsResponse => ({ settings: notifySettings, defaults: notifyDefaults }))
 on('PUT', '/settings/notify', (_m, _q, b): NotifySettingsResponse => {
   const next = b as Partial<NotifySettings>
+  const days = next.plan_expiring_days
+  if (days !== undefined && (!Number.isInteger(days) || days < 1 || days > 30)) fail(400, '订阅提前提醒写 1～30 天')
   notifySettings = { ...notifySettings, ...next, events: { ...notifySettings.events, ...(next.events ?? {}) } }
   return { settings: notifySettings }
 })

@@ -44,9 +44,10 @@ const (
 // DefaultModels 是没单独设置时每个账号的模型目录，第一个是账号检测默认用的。
 var DefaultModels = []string{"mock-mini", "mock-standard", "mock-max"}
 
-// Plan 是账号的套餐：显示名和档次（upstream.Tier*）。
+// Plan 是账号的套餐：显示名、档次（upstream.Tier*）和订阅到期时间（零值为不知道）。
 type Plan struct {
 	Name, Tier string
+	Expires    time.Time
 }
 
 // Window 是假上游的一个额度窗口。
@@ -279,8 +280,12 @@ func (s *Server) quotaInfo(w http.ResponseWriter, r *http.Request) {
 	if !hasPlan {
 		plan = Plan{Name: "Mock Pro", Tier: "pro"}
 	}
+	var expires int64
+	if !plan.Expires.IsZero() {
+		expires = plan.Expires.UnixMilli()
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"email": token + "@example.com", "plan": plan.Name, "tier": plan.Tier,
-		"windows": windowList(windows)})
+		"expires_at": expires, "windows": windowList(windows)})
 }
 
 // windowList 是额度窗口在额度接口和 X-Mock-Quota 里的形态（同 upstream.QuotaWindow 的 JSON）。

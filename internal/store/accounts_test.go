@@ -47,20 +47,20 @@ func TestAccountCredentialAndSnapshot(t *testing.T) {
 	}
 
 	// 只刷新额度：目录不变，额度和套餐写入，同步时间不变。
-	if err := s.UpdateAccountSnapshot(ctx, a.ID, AccountSnapshot{Plan: "Pro", Tier: "pro", QuotaJSON: `[{"name":"w"}]`}, false); err != nil {
+	if err := s.UpdateAccountSnapshot(ctx, a.ID, AccountSnapshot{Plan: "Pro", Tier: "pro", PlanExpiresAt: 7000, QuotaJSON: `[{"name":"w"}]`}, false); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = s.GetAccount(ctx, enc, a.ID)
 	if got.ModelsJSON != a.ModelsJSON || got.ModelsRefreshedAt != 42 || got.QuotaJSON != `[{"name":"w"}]` ||
-		got.QuotaRefreshedAt <= 42 || got.Plan != "Pro" || got.Tier != "pro" || got.SyncedAt != 42 || got.Email != "" {
+		got.QuotaRefreshedAt <= 42 || got.Plan != "Pro" || got.Tier != "pro" || got.PlanExpiresAt != 7000 || got.SyncedAt != 42 || got.Email != "" {
 		t.Fatalf("刷新额度后：%+v", got)
 	}
-	// 同步：邮箱、目录写入，记同步时间；没给的套餐不清掉。
+	// 同步：邮箱、目录写入，记同步时间；没给的套餐和到期时间不清掉。
 	if err := s.UpdateAccountSnapshot(ctx, a.ID, AccountSnapshot{Email: "a@example.com", ModelsJSON: `[{"id":"m2"}]`}, true); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = s.GetAccount(ctx, enc, a.ID)
-	if got.Email != "a@example.com" || got.ModelsJSON != `[{"id":"m2"}]` || got.SyncedAt <= 42 || got.Plan != "Pro" || got.Name != "n" {
+	if got.Email != "a@example.com" || got.ModelsJSON != `[{"id":"m2"}]` || got.SyncedAt <= 42 || got.Plan != "Pro" || got.PlanExpiresAt != 7000 || got.Name != "n" {
 		t.Fatalf("同步后：%+v", got)
 	}
 	if err := s.UpdateAccountCredential(ctx, enc, a.ID, "tok_3", "new…"); err != nil {

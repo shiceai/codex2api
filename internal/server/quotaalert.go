@@ -143,6 +143,12 @@ func usedText(used float64) string {
 	return fmt.Sprintf("%d%%", int(math.Floor(used*100+1e-9)))
 }
 
+// checkAccountAlerts 检查按账号状态的告警：额度告警和订阅快到期。
+func (s *Service) checkAccountAlerts(ctx context.Context) {
+	s.checkQuotaAlerts(ctx)
+	s.checkPlanAlerts(ctx)
+}
+
 // checkQuotaAlerts 按号池里启用账号当前的额度检查额度告警，要发的交给通知队列，状态有变就落库。
 func (s *Service) checkQuotaAlerts(ctx context.Context) {
 	s.quotaAlertMu.Lock()
