@@ -143,45 +143,82 @@ func RejectProxyConnect(_ context.Context, _ *url.URL, _ *http.Request, res *htt
 	return nil
 }
 
-// Route 是一个出口（直连或某个代理）上的两个 HTTP 客户端。
+// Route 是一个出口（直连或某个代理）上的 HTTP 客户端。带 TLS 指纹时 WS 的指纹和 HTTP 不同（HTTP 走系统 TLS、
+// WebSocket 走 rustls），所以数据面分成 Data（HTTP，含流式和回落）和 WS（WebSocket 握手）两个客户端；不带指纹时
+// WS 和 Data 相同。
 type Route struct {
 	Control *http.Client // 控制面（额度、模型目录等）：整体超时 30 秒
-	Data    *http.Client // 数据面：不设整体超时，按请求 ctx 控制（流式需要长连接）
+	Data    *http.Client // 数据面 HTTP：不设整体超时，按请求 ctx 控制（流式需要长连接）
+	WS      *http.Client // 数据面 WebSocket 握手：带指纹时用 WS 的指纹，否则同 Data
 }
 
-// Routes 按出口缓存 Route，同一代理复用连接。可并发使用。
+// Routes 按出口和指纹缓存 Route，同一出口同一指纹的连接才复用。可并发使用。
 type Routes struct {
-	direct Route    // 直连（或进程的 HTTPS_PROXY 环境变量）
-	m      sync.Map // 代理地址 → *Route
+	m sync.Map // 缓存键（出口 + 指纹 ID）→ *Route
 }
 
 // NewRoutes 构造出口缓存。
 func NewRoutes() *Routes {
-	return &Routes{direct: Route{
-		Control: &http.Client{Timeout: 30 * time.Second},
-		Data:    &http.Client{Transport: newDataTransport(http.ProxyFromEnvironment)},
-	}}
+	return &Routes{}
 }
 
-// Get 返回经 proxy 出网的客户端，空串为直连。代理地址不合法时返回 ProxyError。
+// Get 返回经 proxy 出网、不带 TLS 指纹（Go 默认 TLS）的客户端，空串为直连。代理地址不合法时返回 ProxyError。
 func (rs *Routes) Get(proxy string) (*Route, error) {
-	if proxy == "" {
-		return &rs.direct, nil
-	}
-	if v, ok := rs.m.Load(proxy); ok {
+	return rs.GetFP(proxy, nil, nil)
+}
+
+// GetFP 返回经 proxy 出网、HTTP 用 httpFP、WebSocket 用 wsFP 还原握手的客户端，空串为直连。指纹为 nil 时那部分用
+// Go 默认 TLS。同一出口同一对指纹复用同一组连接。代理地址不合法时返回 ProxyError。
+func (rs *Routes) GetFP(proxy string, httpFP, wsFP *Fingerprint) (*Route, error) {
+	key := proxy + "\x00" + fpID(httpFP) + "\x00" + fpID(wsFP)
+	if v, ok := rs.m.Load(key); ok {
 		return v.(*Route), nil
 	}
-	u, err := ParseProxy(proxy)
-	if err != nil {
-		return nil, &ProxyError{Err: err}
+	var fixed func(*http.Request) (*url.URL, error)
+	var pu *url.URL
+	if proxy == "" {
+		fixed = http.ProxyFromEnvironment
+	} else {
+		u, err := ParseProxy(proxy)
+		if err != nil {
+			return nil, &ProxyError{Err: err}
+		}
+		pu = u
+		fixed = http.ProxyURL(u)
 	}
-	fixed := http.ProxyURL(u)
 	r := &Route{
-		Control: &http.Client{Timeout: 30 * time.Second, Transport: newControlTransport(fixed)},
-		Data:    &http.Client{Transport: newDataTransport(fixed)},
+		Control: &http.Client{Timeout: 30 * time.Second, Transport: controlTransport(fixed, pu, httpFP)},
+		Data:    &http.Client{Transport: dataTransport(fixed, pu, httpFP)},
 	}
-	v, _ := rs.m.LoadOrStore(proxy, r)
+	if wsFP == nil && httpFP == nil {
+		r.WS = r.Data
+	} else {
+		r.WS = &http.Client{Transport: dataTransport(fixed, pu, wsFP)}
+	}
+	v, _ := rs.m.LoadOrStore(key, r)
 	return v.(*Route), nil
+}
+
+// controlTransport、dataTransport 按有没有指纹选普通 Transport 还是指纹 Transport。
+func controlTransport(env func(*http.Request) (*url.URL, error), proxy *url.URL, fp *Fingerprint) *http.Transport {
+	if fp == nil {
+		return newControlTransport(env)
+	}
+	return newFingerprintControlTransport(proxy, fp)
+}
+
+func dataTransport(env func(*http.Request) (*url.URL, error), proxy *url.URL, fp *Fingerprint) *http.Transport {
+	if fp == nil {
+		return newDataTransport(env)
+	}
+	return newFingerprintTransport(proxy, fp)
+}
+
+func fpID(fp *Fingerprint) string {
+	if fp == nil {
+		return ""
+	}
+	return fp.ID
 }
 
 // Forget 丢掉经 proxy 出网的客户端并关闭它的空闲连接。代理被删除或改了地址后调用，否则旧地址的
@@ -190,11 +227,18 @@ func (rs *Routes) Forget(proxy string) {
 	if proxy == "" {
 		return
 	}
-	if v, ok := rs.m.LoadAndDelete(proxy); ok {
-		r := v.(*Route)
-		r.Control.CloseIdleConnections()
-		r.Data.CloseIdleConnections()
-	}
+	prefix := proxy + "\x00"
+	rs.m.Range(func(k, v any) bool {
+		if ks, _ := k.(string); strings.HasPrefix(ks, prefix) {
+			if r, ok := v.(*Route); ok {
+				r.Control.CloseIdleConnections()
+				r.Data.CloseIdleConnections()
+				r.WS.CloseIdleConnections()
+			}
+			rs.m.Delete(k)
+		}
+		return true
+	})
 }
 
 // newControlTransport 构造控制面的 Transport：取值与 http.DefaultTransport 相同（直连时控制面就用它），
