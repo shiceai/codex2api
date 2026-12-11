@@ -6,9 +6,9 @@ body:
     attributes:
       value: |
         > [!WARNING]
-        > **不要贴凭据。** Kiro API Key、网关的 API Key、管理口令、代理密码都不要贴，日志和截图也要先打码。安全问题请按[安全策略](https://github.com/shiceai/codex2api/security/policy)私下报告。
+        > **不要贴凭据。** 账号凭据（`auth.json`、访问令牌、刷新令牌）、网关的 API Key、管理口令、代理密码都不要贴，日志和截图也要先打码。安全问题请按[安全策略](https://github.com/shiceai/codex2api/security/policy)私下报告。
         >
-        > **Never paste credentials** — Kiro API keys, gateway API keys, the admin password or proxy passwords. Redact logs and screenshots first. Report security issues privately as described in the [security policy](https://github.com/shiceai/codex2api/security/policy).
+        > **Never paste credentials** — account credentials (`auth.json`, access tokens, refresh tokens), gateway API keys, the admin password or proxy passwords. Redact logs and screenshots first. Report security issues privately as described in the [security policy](https://github.com/shiceai/codex2api/security/policy).
   - type: input
     id: version
     attributes:

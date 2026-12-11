@@ -49,7 +49,7 @@ func TestLowQuotaAllLow(t *testing.T) {
 	}
 }
 
-// 额度耗尽的冷却在冷却之后查到 credit 有剩余时提前解除；冷却之前查的额度、仍然用完的、别的原因的冷却不动。
+// 额度耗尽的冷却在冷却之后查到额度有剩余时提前解除；冷却之前查的额度、仍然用完的、别的原因的冷却不动。
 func TestReconcileCooldowns(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
