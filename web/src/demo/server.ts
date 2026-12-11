@@ -395,9 +395,11 @@ function fakeRecord(at: number): UsageRecord {
   ])
   const tokens = demoTokens(client, m)
   // 耗时：上游返回响应头、出第一个字，再按每秒 45～110 token 输出；约 5% 上游很慢（响应头 4.8～12.8 秒）。
-  // 从同一个随机值推出，不多抽随机数，其余演示数据不变
+  // 上游连接多数复用，约七分之一新建（经代理握手 250～550 毫秒）。都从同一个随机值推出，不多抽随机数，其余演示数据不变
   const base = between(1200, 3200)
   const header = base % 20 === 0 ? base * 4 : base
+  const connReused = base % 7 !== 0
+  const connMs = connReused ? 0 : 250 + (base % 300)
   const firstText = header + between(300, 2500)
   const total = firstText + Math.round((tokens.output / between(45, 110)) * 1000)
   const attempts: UsageAttempt[] = []
@@ -486,7 +488,7 @@ function fakeRecord(at: number): UsageRecord {
     status_code: status, stream, first_token_ms: stream && ok ? firstText : null, latency_ms: ok ? total : between(40, 3000),
     created_at: at, client_ip: ip, user_agent: ua,
     detail: {
-      timings: ok ? { acquire_ms: 0, header_ms: header, ...(stream ? { first_text_ms: firstText, max_gap_ms: Math.max(30, Math.min(total - firstText, between(150, 3500))) } : {}) } : undefined,
+      timings: ok ? { acquire_ms: 0, conn_reused: connReused, conn_ms: connMs, sent_ms: connMs + 2 + (base % 5), header_ms: header, ...(stream ? { first_text_ms: firstText, max_gap_ms: Math.max(30, Math.min(total - firstText, between(150, 3500))) } : {}) } : undefined,
       slot: okAccount ? { in_use: between(1, limit(okAccount)), limit: limit(okAccount) } : undefined,
       attempts: attempts.length ? attempts : undefined,
       error,

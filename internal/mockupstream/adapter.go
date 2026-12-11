@@ -306,7 +306,7 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, _ upstream.Account,
 	if err != nil {
 		return nil, err
 	}
-	resp, err := outbound.Post(ctx, hc, a.Base+"/v1/responses", sent, func(h http.Header) {
+	resp, conn, err := outbound.PostConn(ctx, hc, a.Base+"/v1/responses", sent, func(h http.Header) {
 		h.Set("Authorization", "Bearer "+token)
 		h.Set("Content-Type", "application/json")
 		h.Set("Accept", "text/event-stream")
@@ -328,7 +328,7 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, _ upstream.Account,
 	if err != nil {
 		return nil, err
 	}
-	call := &upstream.Call{Status: resp.StatusCode, Proto: resp.Proto, Header: resp.Header, HeaderAt: time.Now(),
+	call := &upstream.Call{Status: resp.StatusCode, Proto: resp.Proto, Header: resp.Header, Conn: conn, HeaderAt: time.Now(),
 		RequestID: resp.Header.Get("X-Request-Id"), Body: resp.Body, Sent: sent, ModelsTag: resp.Header.Get(ModelsTagHeader)}
 	if v := resp.Header.Get(SessionStateHeader); v != "" {
 		call.ClientHeader = http.Header{SessionStateHeader: {v}}

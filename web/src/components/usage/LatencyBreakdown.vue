@@ -5,8 +5,8 @@ import { waitOf } from '@/lib/usage'
 import { fmtDuration } from '@/lib/utils'
 
 // 一条用量的耗时明细：上游自报的处理时长、请求阶段（首个输出、正文、完成）、传输阶段（Key 排队、等冷却、选号、取令牌、
-// 响应头、首个上游帧、流式的上游最长空闲、并发占用）。客户端等到第一个字的时间（流式首字、非流式总耗时）按快慢上色，
-// 档位写在请求阶段下面。耗时悬浮和详情弹窗共用。老记录没有详情时只有首字和总耗时。
+// 连接、请求发出、响应头、首个上游帧、流式的上游最长空闲、并发占用）。客户端等到第一个字的时间（流式首字、非流式总耗时）
+// 按快慢上色，档位写在请求阶段下面。耗时悬浮和详情弹窗共用。老记录没有详情时只有首字和总耗时。
 const props = defineProps<{ record: UsageLog }>()
 
 interface Row {
@@ -48,6 +48,10 @@ const sections = computed<Section[]>(() => {
     if (t.cooldown_wait_ms != null) tr.push({ label: '等冷却', value: fmtDuration(t.cooldown_wait_ms) })
     if (t.acquire_ms != null) tr.push({ label: '选号等待', value: fmtDuration(t.acquire_ms) })
     if (t.token_ms != null) tr.push({ label: '取令牌', value: fmtDuration(t.token_ms) })
+    if (t.conn_reused != null) {
+      tr.push({ label: '上游连接', value: t.conn_reused ? '复用' : `新建 ${fmtDuration(t.conn_ms ?? 0)}` })
+    }
+    if (t.sent_ms != null) tr.push({ label: '请求发出', value: fmtDuration(t.sent_ms) })
     if (t.header_ms != null) tr.push({ label: '上游响应头', value: fmtDuration(t.header_ms) })
     if (t.first_event_ms != null) tr.push({ label: '首个上游帧', value: fmtDuration(t.first_event_ms) })
     if (t.max_gap_ms != null) tr.push({ label: '上游最长空闲', value: fmtDuration(t.max_gap_ms) })

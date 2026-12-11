@@ -59,24 +59,53 @@ func IsNotSent(err error) bool {
 // 请求没完整发出去时包成 NotSentError：请求整个写完（HTTP/1 写完请求体、HTTP/2 发出结束标记）才算发到了上游，
 // 之前失败的（包括写到一半）上游不会处理。
 func Post(ctx context.Context, hc *http.Client, url string, body []byte, setHeaders func(http.Header)) (*http.Response, error) {
-	var sent atomic.Bool
+	resp, _, err := PostConn(ctx, hc, url, body, setHeaders)
+	return resp, err
+}
+
+// PostConn 同 Post，另外记下这次用的连接（见 ConnInfo），生成请求用它把连接情况记进用量。
+func PostConn(ctx context.Context, hc *http.Client, url string, body []byte, setHeaders func(http.Header)) (*http.Response, ConnInfo, error) {
+	// 跟踪回调可能在 HTTP/2 的写协程里调用，用原子量。
+	var sentAt, gotAt atomic.Int64
+	var reused atomic.Bool
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) {
+			reused.Store(info.Reused)
+			gotAt.Store(time.Now().UnixNano())
+		},
 		WroteRequest: func(info httptrace.WroteRequestInfo) {
 			if info.Err == nil {
-				sent.Store(true)
+				sentAt.Store(time.Now().UnixNano())
 			}
 		},
 	})
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, ConnInfo{}, err
 	}
 	setHeaders(hreq.Header)
+	start := time.Now()
 	resp, err := hc.Do(hreq)
-	if err != nil && !sent.Load() {
-		return nil, &NotSentError{Err: err}
+	if err != nil && sentAt.Load() == 0 {
+		return nil, ConnInfo{}, &NotSentError{Err: err}
 	}
-	return resp, err
+	conn := ConnInfo{Reused: reused.Load()}
+	if t := gotAt.Load(); t != 0 {
+		conn.Wait = time.Unix(0, t).Sub(start)
+	}
+	if t := sentAt.Load(); t != 0 {
+		conn.SentAt = time.Unix(0, t)
+	}
+	return resp, conn, err
+}
+
+// ConnInfo 是一次请求用的连接。Reused 表示复用了已有的连接；Wait 是取得连接的用时，新建时含连代理、TLS 握手
+// （经代理时要多几个往返），复用时接近 0；SentAt 是请求整个发完的时间，从它到收到响应头是上游处理加一个往返。
+// SentAt 为零值表示没记到（请求没发完）。
+type ConnInfo struct {
+	Reused bool
+	Wait   time.Duration
+	SentAt time.Time
 }
 
 // ProxySchemes 是支持的代理协议，都由 net/http 原生处理。Go 的 socks5 和 socks5h 行为相同：

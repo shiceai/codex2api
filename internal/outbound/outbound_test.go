@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 // closedAddr 返回一个没人监听的本机地址：连上去立即被拒。
@@ -98,5 +99,30 @@ func TestRoutes(t *testing.T) {
 	routes.Forget("http://127.0.0.1:1")
 	if b, _ := routes.Get("http://127.0.0.1:1"); b == a {
 		t.Fatal("Forget 之后应重新创建")
+	}
+}
+
+// 发到同一个 HTTP/2 服务的两次请求：第一次新建连接，第二次复用；都记下请求发完的时间。
+func TestPostConn(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+	hc := srv.Client()
+	for i, want := range []bool{false, true} {
+		before := time.Now()
+		resp, conn, err := PostConn(context.Background(), hc, srv.URL, []byte(`{}`), func(http.Header) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.ProtoMajor != 2 {
+			t.Fatalf("应走 HTTP/2：%s", resp.Proto)
+		}
+		if conn.Reused != want || conn.Wait < 0 || conn.SentAt.Before(before) || conn.SentAt.After(time.Now()) {
+			t.Fatalf("第 %d 次：复用应为 %v，%+v", i+1, want, conn)
+		}
 	}
 }

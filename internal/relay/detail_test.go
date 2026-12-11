@@ -59,6 +59,9 @@ func TestUsageDetailOnSuccess(t *testing.T) {
 	if *tm.HeaderMs > *tm.FirstTextMs || *tm.FirstTextMs > rec.LatencyMs {
 		t.Fatalf("时间点应依次递增：header %d text %d total %d", *tm.HeaderMs, *tm.FirstTextMs, rec.LatencyMs)
 	}
+	if tm.ConnReused == nil || tm.ConnMs == nil || tm.SentMs == nil || *tm.SentMs > *tm.HeaderMs {
+		t.Fatalf("应记连接和请求发完的时间，且发完不晚于响应头：%+v", tm)
+	}
 	if d.Slot == nil || d.Slot.InUse != 1 || d.Slot.Limit != DefaultPolicy().Concurrency.Pro {
 		t.Fatalf("并发快照应为 1 / 默认上限：%+v", d.Slot)
 	}

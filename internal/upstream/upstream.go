@@ -12,6 +12,8 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/shiceai/codex2api/internal/outbound"
 )
 
 // Upstream 是一个上游适配。方法都可以并发调用。hc 是这个账号出口（直连或绑定的代理）上的客户端，见 outbound.Routes：
@@ -136,6 +138,8 @@ type Call struct {
 	// 上的上一个响应。都记进用量详情。
 	Reused, Incremental bool
 	Header              http.Header
+	// Conn 是这次请求用的连接：是否复用、取得连接的用时、请求发完的时间，记进用量详情的耗时；适配没记时为零值。
+	Conn outbound.ConnInfo
 	// HeaderAt 是收到上游响应头的时间。
 	HeaderAt time.Time
 	// RequestID 是上游给的请求 ID（排查用），没有时为空。

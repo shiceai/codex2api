@@ -124,18 +124,23 @@ type UsageCost struct {
 	Backfilled bool `json:"backfilled,omitempty"`
 }
 
-// UsageTimings 是最终那次尝试的耗时明细，单位毫秒。AcquireMs、TokenMs 是时长；其余是从收到请求起算的时间点
+// UsageTimings 是最终那次尝试的耗时明细，单位毫秒。AcquireMs、TokenMs、ConnMs 是时长；其余是从收到请求起算的时间点
 // （首字、总耗时在 UsageRecord 里）。nil 表示没有这项（如非流式没有首个上游事件）。
 type UsageTimings struct {
 	// KeyWaitMs 是等 API Key 并发名额的时长（Key 设了并发上限、排了队时才有）。
 	KeyWaitMs *int64 `json:"key_wait_ms,omitempty"`
 	// CooldownWaitMs 是等冷却的累计时长：账号都在冷却、最早的很快恢复时先等再试（整个请求累计，不含在 AcquireMs 里）。
 	CooldownWaitMs *int64 `json:"cooldown_wait_ms,omitempty"`
-	AcquireMs      *int64 `json:"acquire_ms,omitempty"`     // 选号（含等并发名额）用时
-	TokenMs        *int64 `json:"token_ms,omitempty"`       // 取 access token 用时（需要刷新时会慢）
-	HeaderMs       *int64 `json:"header_ms,omitempty"`      // 上游返回响应头
-	FirstEventMs   *int64 `json:"first_event_ms,omitempty"` // 流式第一个上游帧（含不带内容的帧）
-	FirstTextMs    *int64 `json:"first_text_ms,omitempty"`  // 流式第一个正文：非思考的文本或工具调用
+	AcquireMs      *int64 `json:"acquire_ms,omitempty"` // 选号（含等并发名额）用时
+	TokenMs        *int64 `json:"token_ms,omitempty"`   // 取 access token 用时（需要刷新时会慢）
+	// ConnReused 表示复用了已有的上游连接，ConnMs 是取得连接的用时：新建时含连代理、TLS 握手，复用时接近 0。
+	ConnReused *bool  `json:"conn_reused,omitempty"`
+	ConnMs     *int64 `json:"conn_ms,omitempty"`
+	// SentMs 是请求发完的时间，到 HeaderMs 之间是上游处理加一个往返。
+	SentMs       *int64 `json:"sent_ms,omitempty"`
+	HeaderMs     *int64 `json:"header_ms,omitempty"`      // 上游返回响应头
+	FirstEventMs *int64 `json:"first_event_ms,omitempty"` // 流式第一个上游帧（含不带内容的帧）
+	FirstTextMs  *int64 `json:"first_text_ms,omitempty"`  // 流式第一个正文：非思考的文本或工具调用
 	// UpstreamMs 是上游在响应头 Server-Timing 里自报的处理时长（时长，不是时间点）：非流式约等于整个生成，
 	// 流式接近首字。
 	UpstreamMs *int64 `json:"upstream_ms,omitempty"`
