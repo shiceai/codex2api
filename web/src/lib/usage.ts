@@ -70,6 +70,11 @@ export function isOK(code: number): boolean {
   return code >= 200 && code < 300
 }
 
+// 快、一般、慢三档的颜色，速率和等待（见 waitOf）共用。
+const toneFast = 'text-emerald-700 dark:text-emerald-400'
+const toneFair = 'text-amber-700 dark:text-amber-400'
+const toneSlow = 'text-red-600 dark:text-red-400'
+
 // 速率 = (输出 + 推理) ÷ 总耗时，即整个请求的实际吞吐（含排队和首字前的时间）。不用"总耗时 − 首字"：上游常把
 // 流式回复憋到最后一次发完（首字几乎等于总耗时），分母只剩几毫秒，会算出几千甚至上百万 tok/s。
 // 按快慢上色：≥ 30 tok/s 绿，10～30 橙，< 10 红。输出加推理不足 20 个 token 时不评价（输出太短，速率主要被
@@ -89,9 +94,29 @@ export function rateOf(r: UsageRecord): Rate {
   const v = (tokens / ms) * 1000
   const text = `${v >= 100 ? Math.round(v) : v.toFixed(1)} tok/s`
   if (tokens < rateMinTokens) return { text, tone: 'text-muted-foreground', note: `输出太少（${tokens} 个 token），速率不具参考性` }
-  if (v >= rateFast) return { text, tone: 'text-emerald-700 dark:text-emerald-400', note: `快（≥ ${rateFast} tok/s）` }
-  if (v >= rateSlow) return { text, tone: 'text-amber-700 dark:text-amber-400', note: `一般（${rateSlow}～${rateFast} tok/s）` }
-  return { text, tone: 'text-red-600 dark:text-red-400', note: `慢（< ${rateSlow} tok/s）` }
+  if (v >= rateFast) return { text, tone: toneFast, note: `快（≥ ${rateFast} tok/s）` }
+  if (v >= rateSlow) return { text, tone: toneFair, note: `一般（${rateSlow}～${rateFast} tok/s）` }
+  return { text, tone: toneSlow, note: `慢（< ${rateSlow} tok/s）` }
+}
+
+// 等待：客户端等到第一个字的时间。流式看首字，非流式看总耗时（整段生成完才返回）；流式的总耗时主要看输出长短，
+// 由速率评价，不在这里。按快慢上色：≤ 5 秒绿，5～10 秒橙，> 10 秒红。只看成功的请求，其余 tone 为空、不上色。
+// stream 表示看的是首字（有首字时间）。
+const waitFast = 5_000
+const waitSlow = 10_000
+export interface Wait {
+  stream: boolean
+  tone: string
+  note: string
+}
+export function waitOf(r: UsageRecord): Wait {
+  const stream = r.first_token_ms != null
+  if (!isOK(r.status_code)) return { stream, tone: '', note: '' }
+  const ms = r.first_token_ms ?? r.latency_ms
+  const by = stream ? '按首字' : '按总耗时'
+  if (ms <= waitFast) return { stream, tone: toneFast, note: `${by}：快（≤ 5 秒）` }
+  if (ms <= waitSlow) return { stream, tone: toneFair, note: `${by}：一般（5～10 秒）` }
+  return { stream, tone: toneSlow, note: `${by}：慢（> 10 秒）` }
 }
 
 // 管理端的账号检测记进用量时密钥 ID 为 0（真实的 Key 从 1 开始），显示为"账号检测"。

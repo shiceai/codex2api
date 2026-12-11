@@ -394,8 +394,10 @@ function fakeRecord(at: number): UsageRecord {
     ['ok', 86], ['retry', 6], ['no_account', 2], ['client_error', 2], ['capacity', 1], ['server_error', 1], ['canceled', 1], ['proxy', 1],
   ])
   const tokens = demoTokens(client, m)
-  // 耗时：上游返回响应头、出第一个字，再按每秒 45～110 token 输出
-  const header = between(1200, 3200)
+  // 耗时：上游返回响应头、出第一个字，再按每秒 45～110 token 输出；约 5% 上游很慢（响应头 4.8～12.8 秒）。
+  // 从同一个随机值推出，不多抽随机数，其余演示数据不变
+  const base = between(1200, 3200)
+  const header = base % 20 === 0 ? base * 4 : base
   const firstText = header + between(300, 2500)
   const total = firstText + Math.round((tokens.output / between(45, 110)) * 1000)
   const attempts: UsageAttempt[] = []

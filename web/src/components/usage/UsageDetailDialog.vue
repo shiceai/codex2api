@@ -5,7 +5,7 @@ import { api, ApiError, type UsageDetail, type UsageLog, type UsageRequestSummar
 import { copyText } from '@/lib/clipboard'
 import { toastError } from '@/lib/toast'
 import { fmtBytes, fmtDuration, fmtNum, fmtSpan, fmtTime } from '@/lib/utils'
-import { affinityText, clientWS, PROBE_KEY_ID, PROBE_KEY_LABEL, rateOf, reasoningClass, reasoningText, resultLabel, sourceHints, stopReasonInfo, stopReasonRaw, upstreamWSText } from '@/lib/usage'
+import { affinityText, clientWS, PROBE_KEY_ID, PROBE_KEY_LABEL, rateOf, reasoningClass, reasoningText, resultLabel, sourceHints, stopReasonInfo, stopReasonRaw, upstreamWSText, waitOf } from '@/lib/usage'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -40,9 +40,10 @@ const stats = computed(() => {
   const r = record.value
   if (!r) return []
   const rate = rateOf(r)
+  const wait = waitOf(r)
   return [
-    { label: '总耗时', value: fmtDuration(r.latency_ms) },
-    { label: '首字', value: r.first_token_ms != null ? fmtDuration(r.first_token_ms) : '—' },
+    { label: '总耗时', value: fmtDuration(r.latency_ms), ...(wait.stream ? {} : { tone: wait.tone, note: wait.note }) },
+    { label: '首字', value: r.first_token_ms != null ? fmtDuration(r.first_token_ms) : '—', ...(wait.stream ? { tone: wait.tone, note: wait.note } : {}) },
     { label: 'Token', value: fmtNum(r.total_tokens) },
     { label: '速率', value: rate.text, tone: rate.tone, note: rate.note },
     { label: '费用', value: fmtCost(r.cost_nanos) },

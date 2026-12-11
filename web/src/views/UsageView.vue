@@ -28,7 +28,7 @@ import UsageDetailDialog from '@/components/usage/UsageDetailDialog.vue'
 import UsageStatus from '@/components/usage/UsageStatus.vue'
 import UsageSearch from '@/components/usage/UsageSearch.vue'
 import UsageStatCards from '@/components/usage/UsageStatCards.vue'
-import { clientWS, PROBE_KEY_ID, PROBE_KEY_LABEL, rateOf, reasoningClass, reasoningText, uaShort } from '@/lib/usage'
+import { clientWS, PROBE_KEY_ID, PROBE_KEY_LABEL, rateOf, reasoningClass, reasoningText, uaShort, waitOf } from '@/lib/usage'
 
 type RangeKey = 'today' | 'yesterday' | '1h' | '24h' | '7d' | '30d'
 type Dimension = 'model' | 'account' | 'apiKey'
@@ -400,7 +400,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
             <span v-if="r.cache_write_tokens">写入 {{ fmtTokens(r.cache_write_tokens) }}</span>
             <span v-if="r.thoughts_tokens">推理 {{ fmtTokens(r.thoughts_tokens) }}</span>
             <span v-if="r.cost_nanos != null">{{ fmtCost(r.cost_nanos) }}</span>
-            <span>耗时 <template v-if="r.first_token_ms != null">{{ fmtDuration(r.first_token_ms) }} / </template>{{ fmtDuration(r.latency_ms) }}</span>
+            <span>耗时 <template v-if="r.first_token_ms != null"><span :class="waitOf(r).tone">{{ fmtDuration(r.first_token_ms) }}</span> / </template><span :class="!waitOf(r).stream && waitOf(r).tone">{{ fmtDuration(r.latency_ms) }}</span></span>
             <span :class="rateOf(r).tone">{{ rateOf(r).text }}</span>
             <button type="button" class="ml-auto text-foreground underline-offset-2 hover:underline" @click="detailId = r.id">详情</button>
           </div>
@@ -544,11 +544,12 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
                   <TooltipContent v-if="r.user_agent" class="max-w-96 break-all">{{ r.user_agent }}</TooltipContent>
                 </Tooltip>
 
-                <!-- 耗时：流式在总耗时前面用灰色带上首字，总耗时始终在右边对齐；悬停看各阶段明细 -->
+                <!-- 耗时：流式在总耗时前面带上首字，总耗时始终在右边对齐；客户端等到第一个字的时间（流式首字、非流式总耗时）
+                     按快慢上色（见 waitOf），出错的首字照旧灰色；悬停看各阶段明细 -->
                 <HoverCard v-else-if="key === 'latency'" :open-delay="150" :close-delay="80">
                   <HoverCardTrigger as-child>
                     <span tabindex="0" class="cursor-default border-b border-dashed border-muted-foreground/40 outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring/50">
-                      <span v-if="r.first_token_ms != null" class="text-muted-foreground">{{ fmtDuration(r.first_token_ms) }} / </span>{{ fmtDuration(r.latency_ms) }}
+                      <template v-if="r.first_token_ms != null"><span :class="waitOf(r).tone || 'text-muted-foreground'">{{ fmtDuration(r.first_token_ms) }}</span><span class="text-muted-foreground"> / </span></template><span :class="!waitOf(r).stream && waitOf(r).tone">{{ fmtDuration(r.latency_ms) }}</span>
                     </span>
                   </HoverCardTrigger>
                   <HoverCardContent align="end" class="w-60">
