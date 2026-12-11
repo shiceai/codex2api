@@ -15,8 +15,9 @@ type trace struct {
 	start    time.Time
 	attempts []store.UsageAttempt
 	affinity *store.UsageAffinity
-	// cooldownWait 是这次请求等冷却的累计时长（见 waitCooldown）。
+	// cooldownWait 是这次请求等冷却的累计时长（见 waitCooldown），keyWait 是等 Key 并发名额的时长（见 keylimit.go）。
 	cooldownWait time.Duration
+	keyWait      time.Duration
 	// request、requestBody 是失败请求的结构摘要和正文保存结果（见 recordFailure），成功时为空。
 	request     *store.UsageRequestSummary
 	requestBody string
@@ -32,6 +33,14 @@ func (t *trace) cooldownWaitMs() *int64 {
 		return nil
 	}
 	return ms(t.cooldownWait)
+}
+
+// keyWaitMs 返回等 Key 并发名额的毫秒数，没等过时为 nil。
+func (t *trace) keyWaitMs() *int64 {
+	if t.keyWait <= 0 {
+		return nil
+	}
+	return ms(t.keyWait)
 }
 
 // add 记一次尝试。started 是这次尝试开始选号的时间，耗时含选号等待。
@@ -62,6 +71,7 @@ type call struct {
 func (t *trace) detail(c *call, uerr *store.UsageError, cost *store.UsageCost) json.RawMessage {
 	d := store.UsageDetail{
 		Timings: &store.UsageTimings{
+			KeyWaitMs:      t.keyWaitMs(),
 			CooldownWaitMs: t.cooldownWaitMs(),
 			AcquireMs:      ms(c.acquireDur),
 		},

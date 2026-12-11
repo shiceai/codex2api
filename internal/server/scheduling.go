@@ -46,6 +46,10 @@ type schedulingView struct {
 	// UpstreamWebSocketWaitMs 是新对话最多等连接建好的毫秒数（见 relay.Policy.UpstreamWebSocketWait），旧库里没有时按默认。
 	UpstreamWebSocket       bool `json:"upstream_websocket"`
 	UpstreamWebSocketWaitMs int  `json:"upstream_websocket_wait_ms"`
+	// KeyQueue、KeyQueueWait 是 API Key 并发满了时每个 Key 最多排队的请求数和最多等的秒数（见 relay.Policy.KeyQueue），
+	// 旧库里没有时按默认。
+	KeyQueue     int `json:"key_queue"`
+	KeyQueueWait int `json:"key_queue_wait"`
 }
 
 // schedulingSetting 存在 settings 的 scheduling 键，默认值是 relay.DefaultPolicy。
@@ -85,6 +89,8 @@ func schedulingFromPolicy(p relay.Policy) schedulingView {
 		TOSPauseHours:           int(p.TOSPauseWindow / time.Hour),
 		UpstreamWebSocket:       p.UpstreamWebSocket,
 		UpstreamWebSocketWaitMs: int(p.UpstreamWebSocketWait / time.Millisecond),
+		KeyQueue:                p.KeyQueue,
+		KeyQueueWait:            secs(p.KeyQueueWait),
 	}
 }
 
@@ -110,6 +116,8 @@ func (v schedulingView) policy() relay.Policy {
 		TOSPauseWindow:        time.Duration(v.TOSPauseHours) * time.Hour,
 		UpstreamWebSocket:     v.UpstreamWebSocket,
 		UpstreamWebSocketWait: time.Duration(v.UpstreamWebSocketWaitMs) * time.Millisecond,
+		KeyQueue:              v.KeyQueue,
+		KeyQueueWait:          dur(v.KeyQueueWait),
 	}
 }
 
@@ -169,6 +177,8 @@ func (v schedulingView) validate() error {
 		{"sticky_ttl", v.StickyTTL, 300, 86400},
 		{"tos_pause_hours", v.TOSPauseHours, 1, 72},
 		{"upstream_websocket_wait_ms", v.UpstreamWebSocketWaitMs, 0, 15000},
+		{"key_queue", v.KeyQueue, 0, 100},
+		{"key_queue_wait", v.KeyQueueWait, 0, 120},
 	}
 	for _, c := range checks {
 		if c.val < c.min || c.val > c.max {

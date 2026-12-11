@@ -27,6 +27,23 @@ export function parseTokens(input: string): number | null {
   return Number.isSafeInteger(v) ? v : null
 }
 
+// 请求限制的简写：并发 4 · 每分钟 60 次；都不限时为空串。
+export function limitText(k: Pick<ApiKey, 'max_concurrency' | 'rpm'>): string {
+  const parts: string[] = []
+  if (k.max_concurrency) parts.push(`并发 ${k.max_concurrency}`)
+  if (k.rpm) parts.push(`每分钟 ${k.rpm} 次`)
+  return parts.join(' · ')
+}
+
+// 解析请求限制的输入：空串为 0（不限），0～max 的整数原样，其余返回 null。
+export function parseCount(input: string, max: number): number | null {
+  const s = input.trim()
+  if (s === '') return 0
+  if (!/^\d+$/.test(s)) return null
+  const n = Number(s)
+  return n <= max ? n : null
+}
+
 // Key 的综合状态：手动停用优先，其次已过期、额度用完。
 export type KeyState = 'enabled' | 'disabled' | 'expired' | 'exhausted'
 export function keyState(k: ApiKey): KeyState {

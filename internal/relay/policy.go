@@ -50,6 +50,10 @@ type Policy struct {
 	// 建好，连得慢时最多多等 2 秒再改走 HTTP。
 	UpstreamWebSocket     bool
 	UpstreamWebSocketWait time.Duration
+	// KeyQueue 是 API Key 并发满了时每个 Key 最多排队的请求数，KeyQueueWait 是排队最多等多久；任一为 0 时不排队，
+	// 并发满了立即拒绝（见 keylimit.go）。
+	KeyQueue     int
+	KeyQueueWait time.Duration
 }
 
 // DefaultPolicy 是未配置时的设置。5xx 休息时间按小号池取得较短：一两个号的池子不能因为一次 500
@@ -75,6 +79,8 @@ func DefaultPolicy() Policy {
 		TOSPauseWindow:        6 * time.Hour,
 		UpstreamWebSocket:     true,
 		UpstreamWebSocketWait: 2 * time.Second,
+		KeyQueue:              10,
+		KeyQueueWait:          30 * time.Second,
 	}
 }
 

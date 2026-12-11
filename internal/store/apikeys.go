@@ -39,6 +39,9 @@ type APIKeySettings struct {
 	AllowedModels []string `json:"allowed_models"`
 	// GroupIDs 是限定使用的账号分组（见 AccountGroup），按 ID 升序；空表示不限，用全部账号。
 	GroupIDs []int64 `json:"group_ids"`
+	// MaxConcurrency 是同时执行的请求上限，RPM 是每分钟放行的请求数上限，0 表示不限（见 relay.KeyLimits）。
+	MaxConcurrency int `json:"max_concurrency"`
+	RPM            int `json:"rpm"`
 }
 
 // HashAPIKey 返回密钥的 SHA-256 十六进制摘要，用于入库与比对。
@@ -93,10 +96,10 @@ func (s *Store) CreateAPIKey(ctx context.Context, settings APIKeySettings) (stri
 	}
 	defer func() { _ = tx.Rollback() }()
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO api_keys (name,key_hash,prefix,status,created_at,last_used_at,expires_at,token_limit,token_period,allowed_models)
-		 VALUES (?,?,?,?,?,0,?,?,?,?)`,
+		`INSERT INTO api_keys (name,key_hash,prefix,status,created_at,last_used_at,expires_at,token_limit,token_period,allowed_models,
+		 max_concurrency,rpm) VALUES (?,?,?,?,?,0,?,?,?,?,?,?)`,
 		k.Name, HashAPIKey(plain), k.Prefix, k.Status, k.CreatedAt,
-		k.ExpiresAt, k.TokenLimit, k.TokenPeriod, marshalModels(k.AllowedModels))
+		k.ExpiresAt, k.TokenLimit, k.TokenPeriod, marshalModels(k.AllowedModels), k.MaxConcurrency, k.RPM)
 	if err != nil {
 		return "", nil, err
 	}
@@ -120,8 +123,9 @@ func (s *Store) UpdateAPIKey(ctx context.Context, id int64, settings APIKeySetti
 	}
 	defer func() { _ = tx.Rollback() }()
 	res, err := tx.ExecContext(ctx,
-		`UPDATE api_keys SET name=?,expires_at=?,token_limit=?,token_period=?,allowed_models=? WHERE id=?`,
-		settings.Name, settings.ExpiresAt, settings.TokenLimit, settings.TokenPeriod, marshalModels(settings.AllowedModels), id)
+		`UPDATE api_keys SET name=?,expires_at=?,token_limit=?,token_period=?,allowed_models=?,max_concurrency=?,rpm=? WHERE id=?`,
+		settings.Name, settings.ExpiresAt, settings.TokenLimit, settings.TokenPeriod, marshalModels(settings.AllowedModels),
+		settings.MaxConcurrency, settings.RPM, id)
 	if err != nil {
 		return err
 	}
@@ -149,13 +153,13 @@ func setKeyGroups(ctx context.Context, tx *sql.Tx, keyID int64, groups []int64) 
 }
 
 const apiKeyCols = `id,name,prefix,status,created_at,last_used_at,expires_at,token_limit,token_period,allowed_models,
-	(SELECT json_group_array(group_id) FROM (SELECT group_id FROM api_key_groups g WHERE g.api_key_id = api_keys.id ORDER BY group_id))`
+	max_concurrency,rpm,(SELECT json_group_array(group_id) FROM (SELECT group_id FROM api_key_groups g WHERE g.api_key_id = api_keys.id ORDER BY group_id))`
 
 func scanAPIKey(row interface{ Scan(...any) error }, extra ...any) (*APIKey, error) {
 	var k APIKey
 	var models, groups string
 	dest := append([]any{&k.ID, &k.Name, &k.Prefix, &k.Status, &k.CreatedAt, &k.LastUsedAt,
-		&k.ExpiresAt, &k.TokenLimit, &k.TokenPeriod, &models, &groups}, extra...)
+		&k.ExpiresAt, &k.TokenLimit, &k.TokenPeriod, &models, &k.MaxConcurrency, &k.RPM, &groups}, extra...)
 	if err := row.Scan(dest...); err != nil {
 		return nil, err
 	}

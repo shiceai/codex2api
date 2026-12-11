@@ -27,6 +27,9 @@ const (
 	maxTokenLimit      = 1_000_000_000_000_000
 	keyModelsMax       = 100
 	keyModelPatternMax = 128
+	// keyConcurrencyMax、keyRPMMax 只防明显的误输入。
+	keyConcurrencyMax = 1000
+	keyRPMMax         = 100_000
 )
 
 // apiKeyView 是管理端的 Key：名称和限制，加上是否已过期、本周期已用 Token 和下次重置时间（设了上限时；
@@ -87,12 +90,16 @@ type apiKeyRequest struct {
 	TokenPeriod   string   `json:"token_period"`
 	AllowedModels []string `json:"allowed_models"`
 	GroupIDs      []int64  `json:"group_ids"`
+	// MaxConcurrency、RPM 是并发和每分钟请求数上限，0 表示不限。
+	MaxConcurrency int `json:"max_concurrency"`
+	RPM            int `json:"rpm"`
 }
 
 // settings 校验并规范化名称和限制：没设上限时清掉周期；模型名去空白、去重（不分大小写）；分组去重、排序
 // （分组是否存在由调用方查库确认，见 checkGroups）。
 func (req apiKeyRequest) settings() (store.APIKeySettings, error) {
-	out := store.APIKeySettings{Name: strings.TrimSpace(req.Name), ExpiresAt: req.ExpiresAt, TokenLimit: req.TokenLimit}
+	out := store.APIKeySettings{Name: strings.TrimSpace(req.Name), ExpiresAt: req.ExpiresAt, TokenLimit: req.TokenLimit,
+		MaxConcurrency: req.MaxConcurrency, RPM: req.RPM}
 	if utf8.RuneCountInString(out.Name) > keyNameMax {
 		return out, fmt.Errorf("名称最多 %d 个字", keyNameMax)
 	}
@@ -101,6 +108,12 @@ func (req apiKeyRequest) settings() (store.APIKeySettings, error) {
 	}
 	if out.TokenLimit < 0 || out.TokenLimit > maxTokenLimit {
 		return out, errors.New("填写的 Token 上限不正确")
+	}
+	if out.MaxConcurrency < 0 || out.MaxConcurrency > keyConcurrencyMax {
+		return out, fmt.Errorf("并发上限应在 0～%d 之间", keyConcurrencyMax)
+	}
+	if out.RPM < 0 || out.RPM > keyRPMMax {
+		return out, fmt.Errorf("每分钟请求数应在 0～%d 之间", keyRPMMax)
 	}
 	if out.TokenLimit > 0 {
 		switch req.TokenPeriod {

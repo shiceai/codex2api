@@ -340,7 +340,8 @@ export interface RecheckResult {
 // TokenPeriod 是 Token 上限的周期，按服务器时区划分。
 export type TokenPeriod = 'day' | 'month' | 'total'
 // ApiKeySettings 是 Key 可修改的名称和限制：expires_at 为 0 表示永不过期，token_limit 为 0 表示不限，
-// allowed_models 为空表示不限制（支持 * 通配），group_ids 为空表示用全部账号。
+// allowed_models 为空表示不限制（支持 * 通配），group_ids 为空表示用全部账号；max_concurrency、rpm 是同时执行的请求数和
+// 每分钟请求数上限，0 表示不限。
 export interface ApiKeySettings {
   name: string
   expires_at: number
@@ -348,6 +349,8 @@ export interface ApiKeySettings {
   token_period: TokenPeriod | ''
   allowed_models: string[]
   group_ids: number[]
+  max_concurrency: number
+  rpm: number
 }
 // ApiKey 是管理端的 Key：period_used 是本周期已用 Token（设了上限时），period_reset_at 是下次重置时间
 // （每天、每月；总量为 0），recent 是近 30 天的请求数和 Token 数。
@@ -418,9 +421,10 @@ export interface UsageRecord {
   // cost_nanos 是费用（十亿分之一美元）；null 表示没有算：没有 token，或还没有这个模型的价格。
   cost_nanos: number | null
 }
-// UsageTimings 是最终那次尝试的耗时明细（毫秒）：cooldown_wait_ms（整个请求累计等冷却）、acquire_ms、token_ms、upstream_ms、
-// max_gap_ms 是时长，其余是从收到请求起算的时间点。
+// UsageTimings 是最终那次尝试的耗时明细（毫秒）：key_wait_ms（等 Key 的并发名额）、cooldown_wait_ms（整个请求累计等冷却）、
+// acquire_ms、token_ms、upstream_ms、max_gap_ms 是时长，其余是从收到请求起算的时间点。
 export interface UsageTimings {
+  key_wait_ms?: number
   cooldown_wait_ms?: number
   acquire_ms?: number
   token_ms?: number
@@ -670,6 +674,10 @@ export interface Scheduling {
   // 新对话最多等连接建好的毫秒数（0～15000），等不到的这次走 HTTP。
   upstream_websocket: boolean
   upstream_websocket_wait_ms: number
+  // key_queue、key_queue_wait 是 API Key 并发满了时每个 Key 最多排队的请求数（0～100）和最多等的秒数（0～120），
+  // 任一为 0 时不排队、立即拒绝。
+  key_queue: number
+  key_queue_wait: number
 }
 export type StickyMode = 'off' | 'preferred' | 'strict'
 export type Strategy = 'round_robin' | 'smart' | 'reset_first'

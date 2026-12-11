@@ -59,7 +59,9 @@ type Relay struct {
 	prices *pricing.Service
 
 	affinity *affinityStore // 会话粘性：对话上次用的账号
-	tokens   *tokenCache    // 各账号的访问令牌（见 token.go）
+	// keyLimits 是 API Key 的并发和每分钟请求数计数（见 keylimit.go）。
+	keyLimits *keyLimiter
+	tokens    *tokenCache // 各账号的访问令牌（见 token.go）
 	// quotaHeaders 是响应头里的额度落库的限频和后台写（见 quotaheader.go）。
 	quotaHeaders *quotaHeaders
 	// catalogTags 是按生成响应里的目录版本标记刷新模型目录（见 catalogtag.go）。
@@ -95,7 +97,7 @@ func (r *Relay) SetPricing(p *pricing.Service) {
 // 用完调用 Close。
 func New(up upstream.Upstream, routes *outbound.Routes, st *store.Store, enc store.Encryptor) *Relay {
 	r := &Relay{up: up, upKinds: adapterKinds(up), routes: routes, pool: pool.New(st, enc), store: st, enc: enc, usage: newUsageWriter(st),
-		capture: newCapturer(st), affinity: newAffinityStore(affinityLimit), tokens: newTokenCache(),
+		capture: newCapturer(st), affinity: newAffinityStore(affinityLimit), keyLimits: newKeyLimiter(), tokens: newTokenCache(),
 		quotaHeaders: newQuotaHeaders(), catalogTags: newCatalogTags()}
 	r.cfg.Store(&runtimeConfig{})
 	r.SetPolicy(DefaultPolicy())
@@ -351,6 +353,8 @@ type Request struct {
 	Header http.Header
 	// ClientWebSocket 为 true 时客户端经 WebSocket 连进来（见 upstream.Request.ClientWebSocket），记进用量详情。
 	ClientWebSocket bool
+	// KeyLimits 是 API Key 的并发和每分钟请求数上限（见 keylimit.go），按 APIKeyID 计数。
+	KeyLimits KeyLimits
 }
 
 // clientTransport 返回客户端的连接方式（store.TransportHTTP 等），记进用量详情。
@@ -384,6 +388,8 @@ type Response struct {
 	trace     *trace
 	call      *call
 	closed    bool
+	// release 归还 API Key 的执行名额（见 keylimit.go），为 nil 时不用归还。
+	release func()
 	// clientDone 是客户端请求的 ctx.Done()：流式没读完就关闭时据此区分客户端断开和上游断开。
 	clientDone <-chan struct{}
 }
@@ -396,6 +402,9 @@ func (resp *Response) Close() error {
 	resp.closed = true
 	err := resp.call.up.Body.Close()
 	resp.call.lease.Release()
+	if resp.release != nil {
+		resp.release()
+	}
 	resp.relay.recordUsage(resp)
 	return err
 }
@@ -432,6 +441,9 @@ func (r *Relay) check(ctx context.Context, req Request, start time.Time) *Error 
 // 请求没发到上游（连不上代理或上游、TLS 握手失败）时这个账号还能再选中一次（见 unsentRetryDelay）。
 // 流式先读到第一个事件才返回、非流式读完整个事件流才返回（见 firstFrame），这之前的错误也按上面的规则换号。
 // 请求的模型按各账号目录找，没有账号的目录里有时先刷新目录，仍不行返回 404。
+//
+// API Key 设了并发、每分钟请求数上限时先取 Key 的执行名额（见 keylimit.go），取不到时返回 429；名额在 Response.Close
+// 或失败返回时归还。
 func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 	start := time.Now()
 	// 封禁后全池暂停中：不选号，直接拒绝。
@@ -442,12 +454,33 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 	if err := r.check(ctx, req, start); err != nil {
 		return nil, err
 	}
+	release, keyWait, rej, err := r.keyLimits.admit(ctx, req.APIKeyID, req.KeyLimits, cfg.policy.KeyQueue, cfg.policy.KeyQueueWait)
+	switch {
+	case err != nil:
+		r.recordKeyRejected(ctx, req, start, keyWait, StatusClientClosed, KindCanceled, "客户端在拿到结果前断开")
+		return nil, errUnavailable(err)
+	case rej != nil:
+		slog.InfoContext(ctx, "API Key 的请求限制拒绝了请求", "key_id", req.APIKeyID, "kind", rej.kind, "waited", keyWait)
+		r.recordKeyRejected(ctx, req, start, keyWait, rej.err.Status, rej.kind, rej.err.Message)
+		return nil, rej.err
+	}
+	resp, err := r.generate(ctx, req, cfg, &trace{start: start, client: req.clientTransport(), keyWait: keyWait})
+	if err != nil {
+		release()
+		return nil, err
+	}
+	resp.release = release
+	return resp, nil
+}
+
+// generate 是 Generate 取到 Key 名额以后的部分：选号、发请求、按失败换号重试。
+func (r *Relay) generate(ctx context.Context, req Request, cfg *runtimeConfig, tr *trace) (*Response, error) {
+	start := tr.start
 	scope := pool.Scope(req.Groups)
 	model := req.Model
 	p := cfg.policy
 	refreshed := false
 	tried := map[int64]bool{}
-	tr := &trace{start: start, client: req.clientTransport()}
 	// 会话粘性：同一对话优先用绑定的账号。
 	stickyKey, stickySource := "", ""
 	var prefer int64

@@ -126,6 +126,8 @@ type UsageCost struct {
 // UsageTimings 是最终那次尝试的耗时明细，单位毫秒。AcquireMs、TokenMs 是时长；其余是从收到请求起算的时间点
 // （首字、总耗时在 UsageRecord 里）。nil 表示没有这项（如非流式没有首个上游事件）。
 type UsageTimings struct {
+	// KeyWaitMs 是等 API Key 并发名额的时长（Key 设了并发上限、排了队时才有）。
+	KeyWaitMs *int64 `json:"key_wait_ms,omitempty"`
 	// CooldownWaitMs 是等冷却的累计时长：账号都在冷却、最早的很快恢复时先等再试（整个请求累计，不含在 AcquireMs 里）。
 	CooldownWaitMs *int64 `json:"cooldown_wait_ms,omitempty"`
 	AcquireMs      *int64 `json:"acquire_ms,omitempty"`     // 选号（含等并发名额）用时

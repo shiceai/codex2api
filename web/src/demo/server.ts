@@ -202,9 +202,9 @@ interface DemoKey extends ApiKeySettings {
   last_used_at: number
 }
 let keys: DemoKey[] = [
-  { id: 1, name: '自用', prefix: 'codex-8fK2', status: 'enabled', created_at: start - 8 * DAY, last_used_at: 0, expires_at: 0, token_limit: 0, token_period: '', allowed_models: [], group_ids: [] },
-  { id: 2, name: '团队共享', prefix: 'codex-Qw71', status: 'enabled', created_at: start - 7 * DAY, last_used_at: 0, expires_at: 0, token_limit: 2_000_000, token_period: 'day', allowed_models: ['gpt-*-luna'], group_ids: [2] },
-  { id: 3, name: '临时测试', prefix: 'codex-Zp03', status: 'enabled', created_at: start - 6 * DAY, last_used_at: 0, expires_at: start - 2 * DAY, token_limit: 0, token_period: '', allowed_models: [], group_ids: [] },
+  { id: 1, name: '自用', prefix: 'codex-8fK2', status: 'enabled', created_at: start - 8 * DAY, last_used_at: 0, expires_at: 0, token_limit: 0, token_period: '', allowed_models: [], group_ids: [], max_concurrency: 0, rpm: 0 },
+  { id: 2, name: '团队共享', prefix: 'codex-Qw71', status: 'enabled', created_at: start - 7 * DAY, last_used_at: 0, expires_at: 0, token_limit: 2_000_000, token_period: 'day', allowed_models: ['gpt-*-luna'], group_ids: [2], max_concurrency: 4, rpm: 60 },
+  { id: 3, name: '临时测试', prefix: 'codex-Zp03', status: 'enabled', created_at: start - 6 * DAY, last_used_at: 0, expires_at: start - 2 * DAY, token_limit: 0, token_period: '', allowed_models: [], group_ids: [], max_concurrency: 0, rpm: 0 },
 ]
 let nextKeyId = 4
 
@@ -517,6 +517,7 @@ const schedulingDefaults: Scheduling = {
   quota_refresh: 900, low_quota: 10, stream_idle: 300,
   require_proxy: false, strategy: 'round_robin', sticky: true, sticky_mode: 'strict', sticky_ttl: 3600,
   tos_pause: false, tos_pause_hours: 6, upstream_websocket: true, upstream_websocket_wait_ms: 2000,
+  key_queue: 10, key_queue_wait: 30,
 }
 let scheduling: Scheduling = { ...schedulingDefaults }
 // 按套餐档次的默认并发上限，和服务端一样认不出档次的按 Pro。
@@ -603,7 +604,7 @@ function keyView(k: DemoKey): ApiKey {
   }
 }
 // 失败分类的来源，同服务端 relay.failureSources（以服务端为准）。
-const gatewayKinds = ['key_quota', 'model_not_allowed', 'invalid_request', 'request_too_large', 'pool_paused', 'model_not_found', 'no_account', 'stream_idle']
+const gatewayKinds = ['key_quota', 'key_concurrency', 'key_rate', 'model_not_allowed', 'invalid_request', 'request_too_large', 'pool_paused', 'model_not_found', 'no_account', 'stream_idle']
 function failureSource(r: UsageRecord): FailureSource | undefined {
   const kind = r.status_code >= 200 && r.status_code < 300 ? '' : r.detail?.error?.kind
   if (!kind) return undefined
@@ -671,7 +672,7 @@ const demoArchived: UsageSummary = {
   total_tokens: 428_000_000, cost_nanos: 612_400_000_000, unpriced: 0,
 }
 // callerKinds 同服务端 relay.CallerFailure：调用方自己造成的失败，不算进可用率；localKinds 是网关和网络的失败。
-const callerKinds = new Set(['client_error', 'invalid_request', 'request_too_large', 'canceled', 'key_quota', 'model_not_allowed', 'model_not_found'])
+const callerKinds = new Set(['client_error', 'invalid_request', 'request_too_large', 'canceled', 'key_quota', 'key_concurrency', 'key_rate', 'model_not_allowed', 'model_not_found'])
 const localKinds = new Set(['no_account', 'pool_paused', 'stream_idle', 'transport', 'proxy'])
 function summarize(rs: typeof usage): UsageSummary {
   const u: UsageSummary = { requests: 0, successes: 0, prompt_tokens: 0, output_tokens: 0, cached_tokens: 0, total_tokens: 0, cost_nanos: 0, unpriced: 0 }
@@ -1173,7 +1174,14 @@ on('GET', '/keys', () => ({ keys: keys.map(keyView) }))
 function keySettings(b: Body): ApiKeySettings {
   const name = String(b.name ?? '').trim()
   if (!name) fail(400, 'name is required')
+  const count = (v: unknown, max: number, label: string) => {
+    const n = Number(v ?? 0)
+    if (!Number.isInteger(n) || n < 0 || n > max) fail(400, `${label}应在 0～${max} 之间`)
+    return n
+  }
   return {
+    max_concurrency: count(b.max_concurrency, 1000, '并发上限'),
+    rpm: count(b.rpm, 100_000, '每分钟请求数'),
     name, expires_at: Number(b.expires_at) || 0, token_limit: Math.max(0, Number(b.token_limit) || 0),
     token_period: (b.token_period as ApiKeySettings['token_period']) ?? '', allowed_models: (b.allowed_models as string[]) ?? [],
     group_ids: [...new Set(((b.group_ids as number[]) ?? []).map((id) => groupIdOrFail(Number(id))))].sort((x, y) => x - y),

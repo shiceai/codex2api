@@ -100,6 +100,7 @@ func inboundRequest(r *http.Request, requested string, stream bool) relay.Reques
 	if key := apiKeyFromContext(r.Context()); key != nil {
 		req.APIKeyID = key.ID
 		req.Groups = key.GroupIDs
+		req.KeyLimits = relay.KeyLimits{Concurrency: key.MaxConcurrency, RPM: key.RPM}
 	}
 	return req
 }

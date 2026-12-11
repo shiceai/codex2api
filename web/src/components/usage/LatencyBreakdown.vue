@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import type { UsageLog } from '@/api/client'
 import { fmtDuration } from '@/lib/utils'
 
-// 一条用量的耗时明细：上游自报的处理时长、请求阶段（首个输出、正文、完成）、传输阶段（等冷却、选号、取令牌、
+// 一条用量的耗时明细：上游自报的处理时长、请求阶段（首个输出、正文、完成）、传输阶段（Key 排队、等冷却、选号、取令牌、
 // 响应头、首个上游帧、流式的上游最长空闲、并发占用）。耗时悬浮和详情弹窗共用。老记录没有详情时只有首字和总耗时。
 const props = defineProps<{ record: UsageLog }>()
 
@@ -39,6 +39,7 @@ const sections = computed<Section[]>(() => {
   out.push({ title: '请求阶段', source: '本地', rows: req })
   if (t) {
     const tr: Row[] = []
+    if (t.key_wait_ms != null) tr.push({ label: '密钥排队', value: fmtDuration(t.key_wait_ms) })
     if (t.cooldown_wait_ms != null) tr.push({ label: '等冷却', value: fmtDuration(t.cooldown_wait_ms) })
     if (t.acquire_ms != null) tr.push({ label: '选号等待', value: fmtDuration(t.acquire_ms) })
     if (t.token_ms != null) tr.push({ label: '取令牌', value: fmtDuration(t.token_ms) })

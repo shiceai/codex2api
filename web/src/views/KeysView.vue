@@ -5,7 +5,7 @@ import { FileText, Plug, Plus, Trash2, Power, PowerOff } from '@lucide/vue'
 import { api, errorMessage, type AccountGroup, type ApiKey } from '@/api/client'
 import { fmtAgo, fmtTime, fmtTokens } from '@/lib/utils'
 import { fmtCost } from '@/lib/cost'
-import { expiryText, fmtCompact, keyState, keyStateBadge, periodLabels } from '@/lib/keys'
+import { expiryText, fmtCompact, keyState, keyStateBadge, limitText, periodLabels } from '@/lib/keys'
 import { useConfirm } from '@/lib/confirm'
 import { toastError } from '@/lib/toast'
 import { stickyActionCell, stickyActionHead, useColumnPrefs, type ColumnDef } from '@/lib/columns'
@@ -135,6 +135,7 @@ const keyLink =
           </div>
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
             <span class="font-mono">{{ k.prefix }}…</span>
+            <span v-if="limitText(k)">{{ limitText(k) }}</span>
             <span>{{ k.expires_at ? `到期：${expiryText(k)}` : '不过期' }}</span>
             <span>{{ k.last_used_at ? `${fmtAgo(k.last_used_at)}使用` : '未使用' }}</span>
             <span v-if="k.recent.cost_nanos != null">近 30 天 {{ fmtCost(k.recent.cost_nanos) }}</span>
@@ -179,7 +180,10 @@ const keyLink =
           <TableRow v-for="k in pageItems" :key="k.id" class="group">
             <TableCell class="pl-4">
               <button type="button" :class="['block', keyLink]" @click="detail = k">{{ k.name || '（未命名）' }}</button>
-              <div class="font-mono text-xs text-muted-foreground">{{ k.prefix }}…</div>
+              <div class="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+                <span class="font-mono">{{ k.prefix }}…</span>
+                <span v-if="limitText(k)">{{ limitText(k) }}</span>
+              </div>
             </TableCell>
             <template v-for="key in columns.visible" :key="key">
               <TableCell v-if="key === 'status'"><DotBadge :tone="badge(k).tone">{{ badge(k).label }}</DotBadge></TableCell>

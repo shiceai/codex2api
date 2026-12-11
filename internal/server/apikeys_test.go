@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -401,5 +402,103 @@ func TestTouchFlushedOnClose(t *testing.T) {
 	}
 	if keys[0].LastUsedAt == 0 {
 		t.Fatal("Close 返回前应已写入最近使用时间")
+	}
+}
+
+// Key 的请求限制：每分钟请求数满了回 429 和 Retry-After（Responses、Messages 各按自己的错误格式），记一条 key_rate；
+// 并发上限、每分钟请求数随 Key 保存和列出，超出范围 400；排队参数在调度设置里。
+func TestKeyRequestLimits(t *testing.T) {
+	svc, st := newTestService(t)
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	if resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, `{"credential":"rt"}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("import: %d", resp.StatusCode)
+	}
+	var created struct {
+		Key struct {
+			ID             int64 `json:"id"`
+			MaxConcurrency int   `json:"max_concurrency"`
+			RPM            int   `json:"rpm"`
+		} `json:"key"`
+		Secret string `json:"secret"`
+	}
+	decode(t, doReq(t, srv, http.MethodPost, "/api/admin/keys", nil, `{"name":"rpm","max_concurrency":3,"rpm":1}`), &created)
+	if created.Key.MaxConcurrency != 3 || created.Key.RPM != 1 {
+		t.Fatalf("created: %+v", created.Key)
+	}
+	auth := map[string]string{"x-api-key": created.Secret}
+	if resp := doReq(t, srv, http.MethodPost, "/v1/responses", auth, `{"model":"mock-standard","input":"hi"}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("first: %d %s", resp.StatusCode, readBody(resp))
+	}
+	resp := doReq(t, srv, http.MethodPost, "/v1/responses", map[string]string{"Authorization": "Bearer " + created.Secret},
+		`{"model":"mock-standard","input":"hi"}`)
+	body := readBody(resp)
+	if ra, _ := strconv.Atoi(resp.Header.Get("Retry-After")); resp.StatusCode != http.StatusTooManyRequests || ra < 1 || ra > 60 ||
+		!strings.Contains(body, "rate limit") {
+		t.Fatalf("over rpm: %d retry-after %q %s", resp.StatusCode, resp.Header.Get("Retry-After"), body)
+	}
+	resp = doReq(t, srv, http.MethodPost, "/v1/messages", auth, `{"model":"mock-standard","max_tokens":10,"messages":[{"role":"user","content":"hi"}]}`)
+	if body := readBody(resp); resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" ||
+		!strings.Contains(body, `"type":"error"`) {
+		t.Fatalf("messages over rpm: %d %s", resp.StatusCode, body)
+	}
+	for i := 0; ; i++ {
+		recs, _ := st.RecentUsage(context.Background(), 10)
+		n := 0
+		for _, r := range recs {
+			if strings.Contains(string(r.Detail), `"kind":"key_rate"`) && r.StatusCode == http.StatusTooManyRequests && r.APIKeyID == created.Key.ID {
+				n++
+			}
+		}
+		if n == 2 {
+			break
+		}
+		if i == 100 {
+			t.Fatalf("key_rate records: %d", n)
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+
+	keyPath := fmt.Sprintf("/api/admin/keys/%d", created.Key.ID)
+	for _, b := range []string{`{"max_concurrency":-1}`, `{"max_concurrency":1001}`, `{"rpm":100001}`} {
+		if resp := doReq(t, srv, http.MethodPut, keyPath, nil, b); resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("%s: want 400, got %d", b, resp.StatusCode)
+		}
+	}
+	// 放开每分钟请求数后立即能用。
+	if resp := doReq(t, srv, http.MethodPut, keyPath, nil, `{"name":"rpm","max_concurrency":2}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("update: %d", resp.StatusCode)
+	}
+	if resp := doReq(t, srv, http.MethodPost, "/v1/responses", auth, `{"model":"mock-standard","input":"hi"}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("after update: %d", resp.StatusCode)
+	}
+	var keys struct {
+		Keys []struct {
+			MaxConcurrency int `json:"max_concurrency"`
+			RPM            int `json:"rpm"`
+		} `json:"keys"`
+	}
+	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/keys", nil, ""), &keys)
+	if keys.Keys[0].MaxConcurrency != 2 || keys.Keys[0].RPM != 0 {
+		t.Fatalf("list: %+v", keys.Keys[0])
+	}
+
+	// 调度设置里的排队参数：默认 10 个、30 秒，超出范围 400。
+	var sched struct {
+		Settings struct {
+			KeyQueue     int `json:"key_queue"`
+			KeyQueueWait int `json:"key_queue_wait"`
+		} `json:"settings"`
+	}
+	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/settings/scheduling", nil, ""), &sched)
+	if sched.Settings.KeyQueue != 10 || sched.Settings.KeyQueueWait != 30 {
+		t.Fatalf("scheduling defaults: %+v", sched.Settings)
+	}
+	if resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil, `{"key_queue":101}`); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("key_queue 101: %d", resp.StatusCode)
+	}
+	decode(t, doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil, `{"key_queue":0,"key_queue_wait":5}`), &sched)
+	if p := svc.relay.Policy(); p.KeyQueue != 0 || p.KeyQueueWait != 5*time.Second || sched.Settings.KeyQueueWait != 5 {
+		t.Fatalf("policy: %d %v", p.KeyQueue, p.KeyQueueWait)
 	}
 }

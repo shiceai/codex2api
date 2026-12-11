@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ArrowRight, Pencil } from '@lucide/vue'
 import { api, type AccountGroup, type ApiKey, type KeyModelStat } from '@/api/client'
-import { expiryText, fmtCompact, fmtLeft, keyState, keyStateBadge, periodLabels } from '@/lib/keys'
+import { expiryText, fmtCompact, fmtLeft, keyState, keyStateBadge, limitText, periodLabels } from '@/lib/keys'
 import { cn, fmtAgo, fmtDuration, fmtNum, fmtTime, fmtTokens } from '@/lib/utils'
 import { fmtCost, sumCost } from '@/lib/cost'
 import { Button } from '@/components/ui/button'
@@ -13,7 +13,7 @@ import DotBadge from '@/components/DotBadge.vue'
 import QuotaMeter from '@/components/QuotaMeter.vue'
 import SegmentedControl from '@/components/SegmentedControl.vue'
 
-// API Key 详情：在 Key 列表点"详情"打开（右侧面板，手机上占满）。上半部分是限制（到期、Token 上限和本周期用量、
+// API Key 详情：在 Key 列表点"详情"打开（右侧面板，手机上占满）。上半部分是限制（到期、Token 上限和本周期用量、请求限制、
 // 允许的模型、可用分组），下半部分是所选时间范围内的用量（按最终请求统计：请求、成功率、Token、平均耗时、各模型明细），
 // 可以跳到用量页按这个 Key 筛选。groups 是账号分组，用来显示分组名称。
 const key = defineModel<ApiKey | null>('apiKey', { required: true })
@@ -132,6 +132,9 @@ function openUsage() {
                   </div>
                   <span v-else>不限</span>
                 </dd>
+
+                <dt class="text-muted-foreground">请求限制</dt>
+                <dd>{{ limitText(shown) || '不限' }}</dd>
 
                 <dt class="text-muted-foreground">允许的模型</dt>
                 <dd>

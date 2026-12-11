@@ -23,6 +23,8 @@ const (
 	KindTransport       = "transport"         // 尝试过的账号都连不上上游（或取不到令牌）
 	KindProxy           = "proxy"             // 最后尝试的账号连不上它绑定的代理（请求没到上游）
 	KindKeyQuota        = "key_quota"         // API Key 的 Token 额度用完
+	KindKeyConcurrency  = "key_concurrency"   // API Key 的并发满了，没排上或等超时（见 keylimit.go）
+	KindKeyRate         = "key_rate"          // API Key 的每分钟请求数满了
 	KindModelNotAllowed = "model_not_allowed" // API Key 不允许请求这个模型
 	KindInvalidRequest  = "invalid_request"   // 请求本身有问题，转换成上游请求时就发现了（没有发往上游）
 	KindRequestTooLarge = "request_too_large" // 请求体超过入站上限（没读完，没有发往上游）
@@ -48,6 +50,8 @@ var failureSources = map[string]string{
 	string(upstream.KindServerError):    SourceUpstream,
 	string(upstream.KindClientError):    SourceUpstream,
 	KindKeyQuota:                        SourceGateway,
+	KindKeyConcurrency:                  SourceGateway,
+	KindKeyRate:                         SourceGateway,
 	KindModelNotAllowed:                 SourceGateway,
 	KindInvalidRequest:                  SourceGateway,
 	KindRequestTooLarge:                 SourceGateway,
@@ -84,14 +88,16 @@ func (r *Relay) FailureSource(kind string) string {
 	return ""
 }
 
-// callerKinds 是调用方自己造成的失败：请求本身有错（上游回 4xx 或转换时就发现）、客户端断开、被 Key 的额度或允许的
-// 模型拦下、模型不存在。概览的请求健康不把它们算进可用率。
+// callerKinds 是调用方自己造成的失败：请求本身有错（上游回 4xx 或转换时就发现）、客户端断开、被 Key 的额度、请求限制或
+// 允许的模型拦下、模型不存在。概览的请求健康不把它们算进可用率。
 var callerKinds = map[string]bool{
 	string(upstream.KindClientError): true,
 	KindInvalidRequest:               true,
 	KindRequestTooLarge:              true,
 	KindCanceled:                     true,
 	KindKeyQuota:                     true,
+	KindKeyConcurrency:               true,
+	KindKeyRate:                      true,
 	KindModelNotAllowed:              true,
 	KindModelNotFound:                true,
 }
@@ -177,13 +183,25 @@ func (r *Relay) recordNoResponse(ctx context.Context, req Request, tr *trace, er
 		status, msg = StatusClientClosed, "客户端在拿到结果前断开"
 	}
 	var timings *store.UsageTimings
-	if wait := tr.cooldownWaitMs(); wait != nil {
-		timings = &store.UsageTimings{CooldownWaitMs: wait}
+	if wait, key := tr.cooldownWaitMs(), tr.keyWaitMs(); wait != nil || key != nil {
+		timings = &store.UsageTimings{CooldownWaitMs: wait, KeyWaitMs: key}
 	}
 	r.enqueueUsage(r.rejectedRecord(ctx, req, tr.start, accountID, status, store.UsageDetail{
 		Timings:  timings,
 		Attempts: tr.attempts,
 		Error:    &store.UsageError{Kind: kind, Message: msg},
+	}))
+}
+
+// recordKeyRejected 记一条被 Key 的请求限制拒绝（或排队时客户端断开）的请求，详情里带排队等了多久。
+func (r *Relay) recordKeyRejected(ctx context.Context, req Request, start time.Time, waited time.Duration, status int, kind, message string) {
+	var timings *store.UsageTimings
+	if waited > 0 {
+		timings = &store.UsageTimings{KeyWaitMs: ms(waited)}
+	}
+	r.enqueueUsage(r.rejectedRecord(ctx, req, start, 0, status, store.UsageDetail{
+		Timings: timings,
+		Error:   &store.UsageError{Kind: kind, Message: message},
 	}))
 }
 

@@ -37,6 +37,8 @@ interface Form {
   stickyMin: number
   tosPause: boolean
   tosHours: number
+  keyQueue: number
+  keyQueueWait: number
 }
 const MIN = 60
 const MS = 1000
@@ -89,6 +91,8 @@ function toForm(s: Scheduling): Form {
     stickyMin: s.sticky_ttl / MIN,
     tosPause: s.tos_pause,
     tosHours: s.tos_pause_hours,
+    keyQueue: s.key_queue,
+    keyQueueWait: s.key_queue_wait,
   }
 }
 function toApi(f: Form): Scheduling {
@@ -116,6 +120,8 @@ function toApi(f: Form): Scheduling {
     tos_pause_hours: r(f.tosHours),
     upstream_websocket: f.upstreamWs,
     upstream_websocket_wait_ms: r(f.wsWait * MS),
+    key_queue: r(f.keyQueue),
+    key_queue_wait: r(f.keyQueueWait),
   }
 }
 
@@ -139,6 +145,8 @@ const problem = computed(() => {
   const checks: [boolean, string][] = [
     [inRange(f.concFree, 1, 64) && inRange(f.concPro, 1, 64) && inRange(f.concUltra, 1, 64), '并发上限应在 1～64'],
     [inRange(f.slotWait, 0, 120), '等待时间应在 0～120 秒'],
+    [inRange(f.keyQueue, 0, 100), '每个密钥最多排队 0～100 个'],
+    [inRange(f.keyQueueWait, 0, 120), '密钥排队等待应在 0～120 秒'],
     [!f.idleOn || inRange(f.idleSecs, 30, 600), '流式空闲超时应在 30～600 秒'],
     [inRange(f.wsWait, 0, 15), '建连等待应在 0～15 秒'],
     [!f.quotaOn || inRange(f.quotaEvery, 5, 120), '额度刷新间隔应在 5～120 分钟'],
@@ -193,7 +201,7 @@ function restoreDefaults() {
 }
 </script>
 
-<!-- 设置页"账号调度"标签：选号（选号方式、会话粘性）、并发、代理、流式、额度、重试与冷却、封禁保护。 -->
+<!-- 设置页"账号调度"标签：选号（选号方式、会话粘性）、并发、密钥排队、代理、流式、额度、重试与冷却、封禁保护。 -->
 <template>
   <div v-if="form" class="space-y-6">
     <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
@@ -239,6 +247,19 @@ function restoreDefaults() {
         </SettingRow>
         <SettingRow label="并发满时最多等待" description="超时返回 429，0 表示不等" input-id="sched-wait">
           <UnitInput id="sched-wait" v-model="form.slotWait" unit="秒" :min="0" :max="120" />
+        </SettingRow>
+      </SettingCard>
+
+      <SettingCard title="密钥排队">
+        <template #info>
+          <p>密钥设了并发上限时，超出的请求按先后排队，有名额空出来就放行；排满了或等超时返回 429。</p>
+          <p>每分钟请求数满了不排队，直接返回 429，并用 Retry-After 告诉客户端多久后再试。两个上限在"密钥"页给每个密钥单独设。</p>
+        </template>
+        <SettingRow label="每个密钥最多排队" description="0 表示不排队，满了直接拒绝" input-id="sched-key-queue">
+          <UnitInput id="sched-key-queue" v-model="form.keyQueue" unit="个" :min="0" :max="100" />
+        </SettingRow>
+        <SettingRow label="排队最多等待" description="超时返回 429" input-id="sched-key-wait">
+          <UnitInput id="sched-key-wait" v-model="form.keyQueueWait" unit="秒" :min="0" :max="120" />
         </SettingRow>
       </SettingCard>
 

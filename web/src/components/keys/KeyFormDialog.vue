@@ -5,7 +5,7 @@ import { Check, Copy } from '@lucide/vue'
 import { api, type AccountGroup, type ApiKey, type ApiKeySettings, type TokenPeriod } from '@/api/client'
 import { copyText } from '@/lib/clipboard'
 import { guideKey } from '@/lib/guide'
-import { fmtCompact, parseTokens, periodLabels } from '@/lib/keys'
+import { fmtCompact, parseCount, parseTokens, periodLabels } from '@/lib/keys'
 import { fmtTime } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -15,7 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import BaseDialog from '@/components/BaseDialog.vue'
 import SuggestTagsInput from '@/components/SuggestTagsInput.vue'
 
-// 新建、编辑 API Key：名称、到期、Token 上限和周期、允许的模型、可用分组。新建成功后在同一个弹窗里显示明文（只这一次）。
+// 新建、编辑 API Key：名称、到期、Token 上限和周期、请求限制（并发、每分钟请求数）、允许的模型、可用分组。新建成功后在同一个弹窗里显示明文（只这一次）。
 // editing 为 null 时是新建；groups 是账号分组，没有分组时不显示"可用分组"。
 const open = defineModel<boolean>('open', { required: true })
 const props = defineProps<{ editing: ApiKey | null; groups: AccountGroup[] }>()
@@ -36,6 +36,8 @@ const expiryMode = ref<ExpiryMode>('never')
 const expiryDate = ref('') // YYYY-MM-DD，到这一天结束为止有效
 const limitInput = ref('')
 const period = ref<TokenPeriod>('month')
+const concurrencyInput = ref('')
+const rpmInput = ref('')
 const models = ref<string[]>([])
 const groupIds = ref<number[]>([])
 const error = ref('')
@@ -63,6 +65,8 @@ watch(open, async (o) => {
   expiryDate.value = k?.expires_at ? toDateInput(k.expires_at) : ''
   limitInput.value = k?.token_limit ? fmtCompact(k.token_limit) : ''
   period.value = (k?.token_period || 'month') as TokenPeriod
+  concurrencyInput.value = k?.max_concurrency ? String(k.max_concurrency) : ''
+  rpmInput.value = k?.rpm ? String(k.rpm) : ''
   models.value = [...(k?.allowed_models ?? [])]
   groupIds.value = [...(k?.group_ids ?? [])]
   error.value = ''
@@ -112,6 +116,16 @@ async function save() {
     error.value = 'Token 上限格式不对，例如 500K、5M、1000000'
     return
   }
+  const concurrency = parseCount(concurrencyInput.value, 1000)
+  if (concurrency == null) {
+    error.value = '并发上限填 0～1000 的整数'
+    return
+  }
+  const rpm = parseCount(rpmInput.value, 100000)
+  if (rpm == null) {
+    error.value = '每分钟请求数填 0～100000 的整数'
+    return
+  }
   const body: ApiKeySettings = {
     name: name.value.trim(),
     expires_at: at,
@@ -120,6 +134,8 @@ async function save() {
     allowed_models: models.value,
     // 只提交还存在的分组（打开弹窗后分组可能被删了）
     group_ids: groupIds.value.filter((id) => props.groups.some((g) => g.id === id)),
+    max_concurrency: concurrency,
+    rpm,
   }
   busy.value = true
   try {
@@ -158,7 +174,7 @@ async function copy() {
     v-model:open="open"
     :title="secret ? '密钥已创建' : editing ? '编辑密钥' : '新建密钥'"
     :description="
-      secret ? '请立即复制，密钥只显示这一次。在客户端里填到 API Key 处（请求头 Authorization: Bearer）。' : '限制都可以留空：不过期、不限 Token、不限模型。修改后立即生效。'
+      secret ? '请立即复制，密钥只显示这一次。在客户端里填到 API Key 处（请求头 Authorization: Bearer）。' : '限制都可以留空：不过期、不限量、不限模型。修改后立即生效。'
     "
     size="lg"
   >
@@ -196,6 +212,18 @@ async function copy() {
         <p class="text-xs text-muted-foreground">
           按输入 + 输出 + 推理的 Token 计，可以写 500K、5M；每天、每月按服务器时区划分。用完后从下一个请求开始拒绝。
         </p>
+      </div>
+
+      <div class="grid grid-cols-2 gap-x-4 gap-y-2">
+        <div class="grid gap-2">
+          <Label for="key-concurrency">并发上限</Label>
+          <Input id="key-concurrency" v-model="concurrencyInput" placeholder="不限" class="w-32" inputmode="numeric" autocomplete="off" />
+        </div>
+        <div class="grid gap-2">
+          <Label for="key-rpm">每分钟请求数</Label>
+          <Input id="key-rpm" v-model="rpmInput" placeholder="不限" class="w-32" inputmode="numeric" autocomplete="off" />
+        </div>
+        <p class="col-span-2 text-xs text-muted-foreground">并发满了排队等名额，每分钟请求数满了直接拒绝。</p>
       </div>
 
       <div class="grid gap-2">

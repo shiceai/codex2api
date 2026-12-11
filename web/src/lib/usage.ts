@@ -21,6 +21,8 @@ export const resultLabels: Record<string, string> = {
   model_not_found: '模型不存在',
   canceled: '客户端取消',
   key_quota: '密钥额度用完',
+  key_concurrency: '密钥并发已满',
+  key_rate: '密钥请求频率超限',
   model_not_allowed: '密钥不允许该模型',
   stream_idle: '流式空闲超时',
   pool_paused: '号池暂停',
