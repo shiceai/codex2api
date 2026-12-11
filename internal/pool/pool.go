@@ -7,6 +7,7 @@ package pool
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -97,6 +98,17 @@ func NewAccount(a *store.Account) *Account {
 	}
 	return &Account{Account: a, catalog: catalog, models: models, known: len(models) > 0,
 		quota: upstream.UnmarshalQuota(a.QuotaJSON)}
+}
+
+// attachNatives 给目录里的模型接上原样对象（按 NativeID），库里没有的留空。只在账号放进快照之前调用。
+func (a *Account) attachNatives(natives map[string]json.RawMessage) {
+	for i := range a.catalog {
+		m := &a.catalog[i]
+		if raw, ok := natives[m.NativeID]; ok && m.NativeID != "" {
+			m.Native = raw
+			a.models[m.ID] = *m
+		}
+	}
 }
 
 // Upstream 返回适配看到的账号（身份和凭据）。
@@ -245,6 +257,9 @@ type Pool struct {
 	// reloadMu 串行化 Reload，保证后发起的重新加载不会被先发起的旧快照覆盖。
 	reloadMu sync.Mutex
 	accounts atomic.Pointer[[]*Account] // 按 ID 升序
+	// natives 是目录里模型的原样对象（键是内容标识，见 upstream.Model.Native），只留快照里用到的；Reload 时只从库取
+	// 新出现的。同样的对象各账号共用一份。持有 reloadMu 时读写。
+	natives map[string]json.RawMessage
 
 	cursor       atomic.Uint64
 	defaultLimit atomic.Pointer[TierConcurrency]
@@ -304,8 +319,46 @@ func (p *Pool) Reload(ctx context.Context) error {
 	for _, a := range rows {
 		accounts = append(accounts, NewAccount(a))
 	}
+	natives, err := p.loadNatives(ctx, accounts)
+	if err != nil {
+		return err
+	}
+	for _, a := range accounts {
+		a.attachNatives(natives)
+	}
+	p.natives = natives
 	p.accounts.Store(&accounts)
 	return nil
+}
+
+// loadNatives 返回账号目录里用到的原样对象：上次加载过的沿用，新出现的从库取。调用方持有 reloadMu。
+func (p *Pool) loadNatives(ctx context.Context, accounts []*Account) (map[string]json.RawMessage, error) {
+	out := map[string]json.RawMessage{}
+	var missing []string
+	for _, a := range accounts {
+		for _, m := range a.catalog {
+			if m.NativeID == "" {
+				continue
+			}
+			if _, ok := out[m.NativeID]; ok {
+				continue
+			}
+			if raw, ok := p.natives[m.NativeID]; ok {
+				out[m.NativeID] = raw
+			} else if !slices.Contains(missing, m.NativeID) {
+				missing = append(missing, m.NativeID)
+			}
+		}
+	}
+	if len(missing) == 0 {
+		return out, nil
+	}
+	got, err := p.store.ModelNatives(ctx, missing)
+	if err != nil {
+		return nil, err
+	}
+	maps.Copy(out, got)
+	return out, nil
 }
 
 // SetQuota 换上账号的额度窗口（生成请求的响应头里带来的），只改内存快照：复制一份账号换掉额度，其余不变；
@@ -692,6 +745,26 @@ func (p *Pool) Models(scope Scope) []upstream.Model {
 		out = append(out, m)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// NativeModels 返回 scope 里启用账号目录中有原样对象（upstream.Model.Native）的模型：账号按 ID、各账号按目录的顺序，
+// 同一个模型取第一个有原样对象的账号的条目。
+func (p *Pool) NativeModels(scope Scope) []upstream.Model {
+	var out []upstream.Model
+	seen := map[string]bool{}
+	for _, a := range p.snapshot() {
+		if !scope.Allows(a.Account) {
+			continue
+		}
+		for _, m := range a.catalog {
+			if len(m.Native) == 0 || seen[m.ID] {
+				continue
+			}
+			seen[m.ID] = true
+			out = append(out, m)
+		}
+	}
 	return out
 }
 

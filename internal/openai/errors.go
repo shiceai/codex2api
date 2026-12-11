@@ -35,6 +35,13 @@ func ErrorBody(status int, message string) map[string]any {
 	return map[string]any{"error": map[string]any{"message": message, "type": ErrorType(status), "param": nil, "code": nil}}
 }
 
+// ErrorBodyCode 同 ErrorBody，带上错误代码（code）。
+func ErrorBodyCode(status int, message, code string) map[string]any {
+	body := ErrorBody(status, message)
+	body["error"].(map[string]any)["code"] = code
+	return body
+}
+
 // modelCreated 是模型记录的 created：上游没有发布时间，填固定值（2026-01-01）。
 const modelCreated = 1767225600
 

@@ -63,6 +63,9 @@ func (s *Service) importCredential(ctx context.Context, raw string, proxy *store
 		return importResult{}, err
 	}
 	rec := relay.SnapshotRecord(imp.Snapshot)
+	if err := s.store.SaveModelNatives(ctx, rec.Natives); err != nil {
+		return importResult{}, err
+	}
 	out := importResult{}
 	var id int64
 	if existing == nil {

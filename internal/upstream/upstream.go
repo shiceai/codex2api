@@ -7,6 +7,7 @@ package upstream
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -91,6 +92,12 @@ type Model struct {
 	MaxOutputTokens int    `json:"max_output_tokens,omitempty"`
 	// Efforts 是模型支持的推理强度档位，按从低到高排；上游没给时为空。入站转换把客户端要的强度换成模型支持的档位时用。
 	Efforts []string `json:"efforts,omitempty"`
+	// Native 是这个模型在 Codex 模型目录格式（官方 Codex CLI 取的模型目录 {"models":[…]} 里的一项）里的原样对象：
+	// 上游的目录就是这个格式时由适配给出，官方 Codex CLI 来取模型目录时原样转出（CLI 按它定模型的能力、提示词等）；
+	// 给不出时为空。它不随目录存进 JSON：按内容另存一份（同样的对象只存一份，见 NativeID），号池加载时取回。
+	Native json.RawMessage `json:"-"`
+	// NativeID 是 Native 的内容标识（见 NativeKey），目录存库时由 MarshalModels 填上，号池按它取回 Native。
+	NativeID string `json:"native,omitempty"`
 }
 
 // Request 是一次生成请求。Body 是客户端的 Responses 请求体（入站已转好），Model 是要用的模型（别名解析后，

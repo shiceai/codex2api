@@ -209,17 +209,25 @@ func (a *Adapter) Token(ctx context.Context, hc *http.Client, acc upstream.Accou
 	return upstream.Token{Access: acc.Credential}, nil
 }
 
-// Refresh 取模型目录（/v1/models）和额度（/v1/quota，带邮箱和套餐）。
+// Refresh 取模型目录（/v1/models，每个模型的原始对象就是它的原样对象 Native）和额度（/v1/quota，带邮箱和套餐）。
 func (a *Adapter) Refresh(ctx context.Context, hc *http.Client, _ upstream.Account, token string, what upstream.Parts) (upstream.Snapshot, error) {
 	var snap upstream.Snapshot
 	if what&upstream.PartModels != 0 {
 		var out struct {
-			Models []upstream.Model `json:"models"`
+			Models []json.RawMessage `json:"models"`
 		}
 		if err := a.get(ctx, hc, token, "/v1/models", &out); err != nil {
 			return snap, err
 		}
-		snap.Models = out.Models
+		snap.Models = make([]upstream.Model, 0, len(out.Models))
+		for _, raw := range out.Models {
+			var m upstream.Model
+			if err := json.Unmarshal(raw, &m); err != nil {
+				return snap, err
+			}
+			m.Native = raw
+			snap.Models = append(snap.Models, m)
+		}
 	}
 	if what&upstream.PartQuota != 0 {
 		var out struct {

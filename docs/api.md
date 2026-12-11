@@ -20,7 +20,8 @@
   - `POST /v1/responses`：流式和非流式，只支持无状态的用法（每轮带上完整对话）。
   - `GET /v1/responses`：升级成 WebSocket，一条连接上逐个发请求，见[客户端经 WebSocket 连接](#客户端经-websocket-连接)。
 - `GET /v1/models`、`GET /v1/models/{id}`：模型列表和单个模型，各接口共用。带 `anthropic-version` 或 `x-api-key` 头
-  （Anthropic SDK、Claude Code 都带）时返回 Anthropic 格式，否则返回 OpenAI 格式。
+  （Anthropic SDK、Claude Code 都带）时返回 Anthropic 格式，否则返回 OpenAI 格式；带 `client_version` 参数时返回官方
+  Codex CLI 用的模型目录（见[模型](#模型)）。
 - API Key 放在 `x-api-key` 或 `Authorization: Bearer` 里。请求体最大 32 MiB（和官方一样），超过时返回 413，用量里记一条
   "请求体太大"（模型取请求体前面读到的部分，取不到时为空）。
 - 请求体可以按 `Content-Encoding` 压缩（`gzip`、`deflate`、`zstd`，Codex 会压缩请求体），32 MiB 的上限按解压后算；
@@ -48,6 +49,10 @@
   （保留规则里的大小写）。只列不带 `*` 的、按名字调用真能用的别名：对应的模型在号池里（Key 选了分组时在这些分组的账号里）；
   和号池模型的 ID 相同的、被前面的规则抢先的不列。号池本来就认的名字（如去掉日期后就是号池里的模型，见下面的"模型名"）
   不走规则，照它实际对应的模型列出。Key 限制了模型时按对应的模型判断，和调用时一样；隐藏规则对别名同样生效。
+- **Codex CLI 的模型目录**：官方 Codex CLI 的服务商配置里写了 `model_catalog_url`（如
+  `https://api.example.com/v1/models`）时，按它取模型目录（`/v1/models?client_version=<CLI 版本>`），网关返回号池里
+  上游目录的原样内容（模型的能力、推理档位、提示词等），CLI 照它用模型；不写时 CLI 用内置的元数据。列哪些模型和上面的
+  模型列表一样，别名的内容同它对应的模型。还没取到目录时返回 503，CLI 退回通用元数据并提示可能影响效果。
 - **模型名**：不在号池目录里的名字，去掉末尾的 `[...]`（如 Claude Code 长上下文写法的 `[1m]`）和 `-YYYYMMDD` 日期后
   再找一次，不分大小写。
 - **模型别名**：还不在号池目录里的名字，按"设置 → 模型 → 模型别名"里的规则映射（每行 `别名 => 目标`，可用 `*`
@@ -263,6 +268,8 @@ base_url = "https://api.example.com/v1"
 env_key = "CODEX2API_KEY"
 wire_api = "responses"
 supports_websockets = true
+# 取网关的模型目录，见"模型"
+model_catalog_url = "https://api.example.com/v1/models"
 ```
 
 - **请求**：客户端每发一条 `{"type":"response.create", ...}`（后面是 Responses 请求体），网关当作一个流式请求处理：检查、

@@ -25,11 +25,15 @@ func modelRecord(protocol, id, displayName string) map[string]any {
 
 // listModels 返回对外列出的模型（上游目录里的 ID）：Key 限定了分组时只列这些分组的账号支持的，Key 限制了模型时只列
 // 允许的；设置里隐藏的模型不列（见 modellist.go，按名字照样能调用）；打开"列出自定义别名"时，能用的自定义别名排在
-// 后面，显示名就是别名（见 aliasModels）。
+// 后面，显示名就是别名（见 aliasModels）。带 client_version 的是官方 Codex CLI 取模型目录（见 codexCatalog）。
 func (s *Service) listModels(w http.ResponseWriter, r *http.Request) {
 	key := apiKeyFromContext(r.Context())
 	scope := keyScope(r.Context())
 	protocol := inboundProtocol(r)
+	if v := r.URL.Query().Get("client_version"); protocol == store.ProtocolOpenAI && strings.TrimSpace(v) != "" {
+		s.codexCatalog(w, r, v)
+		return
+	}
 	listed := s.relay.Models(scope)
 	models := make([]map[string]any, 0, len(listed))
 	for _, m := range listed {

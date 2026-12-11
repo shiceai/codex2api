@@ -1,6 +1,8 @@
 package upstream
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"time"
@@ -102,13 +104,39 @@ func UnmarshalQuota(raw string) []QuotaWindow {
 	return out
 }
 
-// MarshalModels 把模型目录序列化成存库的 JSON。
+// MarshalModels 把模型目录序列化成存库的 JSON：原样对象（Native）不进 JSON，只记内容标识（NativeID），对象本身
+// 另存（见 ModelNatives）。
 func MarshalModels(models []Model) string {
-	if models == nil {
-		models = []Model{}
+	out := make([]Model, len(models))
+	for i, m := range models {
+		if len(m.Native) > 0 {
+			m.NativeID = NativeKey(m.Native)
+		}
+		out[i] = m
 	}
-	raw, _ := json.Marshal(models)
+	raw, _ := json.Marshal(out)
 	return string(raw)
+}
+
+// ModelNatives 返回目录里各模型的原样对象，键是内容标识（见 NativeKey），没有时为 nil。
+func ModelNatives(models []Model) map[string]string {
+	var out map[string]string
+	for _, m := range models {
+		if len(m.Native) == 0 {
+			continue
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[NativeKey(m.Native)] = string(m.Native)
+	}
+	return out
+}
+
+// NativeKey 是原样对象的内容标识：SHA-256 的十六进制。
+func NativeKey(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }
 
 // UnmarshalModels 解析存下来的模型目录，解析失败时返回 nil。

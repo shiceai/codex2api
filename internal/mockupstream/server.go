@@ -286,7 +286,9 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 	}
 	models := make([]any, 0, len(ids))
 	for _, id := range ids {
-		m := map[string]any{"id": id, "name": id, "max_input_tokens": 200000, "max_output_tokens": 64000}
+		// slug、visibility 是 Codex 模型目录格式里的字段（适配把整个对象当原样对象）。
+		m := map[string]any{"id": id, "name": id, "max_input_tokens": 200000, "max_output_tokens": 64000,
+			"slug": id, "visibility": "list"}
 		if id == "mock-standard" { // 只有它声明推理强度档位（测按档位换强度）
 			m["efforts"] = []string{"low", "medium", "high"}
 		}

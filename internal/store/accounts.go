@@ -205,11 +205,13 @@ func (s *Store) SetAccountCredential(ctx context.Context, enc Encryptor, id int6
 	return err
 }
 
-// AccountSnapshot 是一次刷新拿到的上游快照（见 UpdateAccountSnapshot）。空串的字段这次没取到，不改。
+// AccountSnapshot 是一次刷新拿到的上游快照（见 UpdateAccountSnapshot）。空串的字段这次没取到，不改。Natives 是
+// 目录里模型的原样对象（键是内容标识），不随快照写，先用 SaveModelNatives 存。
 type AccountSnapshot struct {
 	Email, Plan, Tier string
 	ModelsJSON        string
 	QuotaJSON         string
+	Natives           map[string]string
 }
 
 // UpdateAccountSnapshot 回写一次刷新拿到的快照，更新对应部分的刷新时间；synced 为真（导入、手动同步）时同时记同步时间。

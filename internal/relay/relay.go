@@ -161,6 +161,11 @@ func (r *Relay) Models(scope pool.Scope) []upstream.Model {
 	return r.pool.Models(scope)
 }
 
+// NativeModels 返回 scope 里启用账号目录中有原样对象的模型（官方 Codex CLI 取模型目录时用，见 pool.NativeModels）。
+func (r *Relay) NativeModels(scope pool.Scope) []upstream.Model {
+	return r.pool.NativeModels(scope)
+}
+
 // KnownModel 报告号池目录里有没有这个模型，只查内存、不刷新目录。
 // 模型别名解析用它判断客户端的模型名要不要映射。
 func (r *Relay) KnownModel(requested string) bool {
@@ -288,8 +293,11 @@ func (r *Relay) refreshAccount(ctx context.Context, a *store.Account, what upstr
 		return snap, false, err
 	}
 	rec := SnapshotRecord(snap)
-	if rec == (store.AccountSnapshot{}) && !synced {
+	if rec.Email == "" && rec.Plan == "" && rec.Tier == "" && rec.ModelsJSON == "" && rec.QuotaJSON == "" && !synced {
 		return snap, false, nil
+	}
+	if err := r.store.SaveModelNatives(ctx, rec.Natives); err != nil {
+		return snap, false, fmt.Errorf("保存失败：%w", err)
 	}
 	if err := r.store.UpdateAccountSnapshot(ctx, a.ID, rec, synced); err != nil {
 		return snap, false, fmt.Errorf("保存失败：%w", err)
@@ -301,7 +309,7 @@ func (r *Relay) refreshAccount(ctx context.Context, a *store.Account, what upstr
 func SnapshotRecord(s upstream.Snapshot) store.AccountSnapshot {
 	rec := store.AccountSnapshot{Email: s.Email, Plan: s.Plan, Tier: s.Tier}
 	if len(s.Models) > 0 {
-		rec.ModelsJSON = upstream.MarshalModels(s.Models)
+		rec.ModelsJSON, rec.Natives = upstream.MarshalModels(s.Models), upstream.ModelNatives(s.Models)
 	}
 	if s.Quota != nil {
 		rec.QuotaJSON = upstream.MarshalQuota(s.Quota)
