@@ -19,7 +19,7 @@ const clientVersionMaxLen = 64
 // 别名排在后面，对象用目标模型的，只把 slug 换成别名。
 //
 // client_version 不合法时返回 400；号池里没有原样对象（还没取过目录）时返回 503，CLI 退回内置的元数据。目录经过筛选
-// 和别名改写，因人而异，不带 ETag，也不让缓存。
+// 和别名改写，因人而异，不带 ETag，也不让缓存；客户端接受时压缩（见 writeCompressedJSON）。
 func (s *Service) codexCatalog(w http.ResponseWriter, r *http.Request, version string) {
 	if !validClientVersion(version) {
 		writeJSON(w, http.StatusBadRequest, openai.ErrorBodyCode(http.StatusBadRequest, "Invalid client_version.",
@@ -54,7 +54,7 @@ func (s *Service) codexCatalog(w http.ResponseWriter, r *http.Request, version s
 		}
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
-	writeJSON(w, http.StatusOK, map[string]any{"models": models})
+	writeCompressedJSON(w, r, http.StatusOK, map[string]any{"models": models})
 }
 
 // validClientVersion 报告 client_version 是否合法：不超过 clientVersionMaxLen，只有字母、数字和 .-+。

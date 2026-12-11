@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -59,6 +60,27 @@ func TestCodexCatalog(t *testing.T) {
 	got := catalog(auth)
 	if slugs(got) != "mock-mini,mock-standard,mock-max" || got[0].ID != "mock-mini" || got[0].Visibility != "list" {
 		t.Fatalf("目录应按上游的顺序给原样对象：%+v", got)
+	}
+
+	// 按 Accept-Encoding 压缩，解开后内容一样。
+	plain := ""
+	for _, enc := range []string{"identity", "zstd,gzip", "gzip"} {
+		resp := doReq(t, srv, http.MethodGet, path, map[string]string{"Authorization": "Bearer " + key, "Accept-Encoding": enc}, "")
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		want := map[string]string{"identity": "", "zstd,gzip": "zstd", "gzip": "gzip"}[enc]
+		if ce := resp.Header.Get("Content-Encoding"); ce != want || resp.Header.Get("Vary") != "Accept-Encoding" {
+			t.Fatalf("Accept-Encoding %q：Content-Encoding = %q，Vary = %q", enc, ce, resp.Header.Get("Vary"))
+		}
+		body, err := decodeBody(resp.Header.Values("Content-Encoding"), raw, 1<<24)
+		if err != nil {
+			t.Fatalf("%s 解不开：%v", enc, err)
+		}
+		if plain == "" {
+			plain = string(body)
+		} else if string(body) != plain {
+			t.Fatalf("%s 解开后内容不一样", enc)
+		}
 	}
 
 	for _, v := range []string{"0.175.0 ", "1/2", strings.Repeat("1", 65)} {
