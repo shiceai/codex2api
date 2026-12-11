@@ -1,6 +1,7 @@
 package outbound
 
 import (
+	"bufio"
 	"context"
 	"encoding/binary"
 	"encoding/hex"
@@ -164,6 +165,99 @@ func TestFingerprintRoundTrip(t *testing.T) {
 	}
 	if resp.Header.Get("X-Proto") != "HTTP/1.1" {
 		t.Fatalf("proto %s, want HTTP/1.1", resp.Header.Get("X-Proto"))
+	}
+}
+
+// clearProxyEnv 清掉所有代理相关环境变量（大小写都清），避免本机真有代理时干扰。
+func clearProxyEnv(t *testing.T) {
+	t.Helper()
+	for _, k := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"} {
+		t.Setenv(k, "")
+	}
+}
+
+// TestEnvProxy 验证 envProxy 按 HTTPS_PROXY 选代理、按 NO_PROXY 和回环地址跳过。
+func TestEnvProxy(t *testing.T) {
+	clearProxyEnv(t)
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:3128")
+	if got := envProxy("chatgpt.com:443"); got == nil || got.Host != "127.0.0.1:3128" {
+		t.Fatalf("应走 HTTPS_PROXY，得到 %v", got)
+	}
+	if got := envProxy("localhost:443"); got != nil {
+		t.Fatalf("回环地址应直连，得到 %v", got)
+	}
+	t.Setenv("NO_PROXY", "chatgpt.com")
+	if got := envProxy("chatgpt.com:443"); got != nil {
+		t.Fatalf("NO_PROXY 应跳过代理，得到 %v", got)
+	}
+}
+
+// TestFingerprintDialViaEnvProxy 验证没有账号绑定代理时，指纹出网的拨号会经环境代理（CONNECT 隧道）。
+func TestFingerprintDialViaEnvProxy(t *testing.T) {
+	// 目标服务：连上就回一行，用来确认隧道通了。
+	target, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.Close()
+	go func() {
+		c, err := target.Accept()
+		if err != nil {
+			return
+		}
+		c.Write([]byte("hi\n"))
+		c.Close()
+	}()
+
+	// 假 CONNECT 代理：记下 CONNECT 的目标，然后把隧道接到上面的目标服务。
+	var gotConnect string
+	proxy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proxy.Close()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c, err := proxy.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		br := bufio.NewReader(c)
+		req, err := http.ReadRequest(br)
+		if err != nil {
+			return
+		}
+		gotConnect = req.Host
+		up, err := net.Dial("tcp", target.Addr().String())
+		if err != nil {
+			c.Write([]byte("HTTP/1.1 502 Bad Gateway\r\n\r\n"))
+			return
+		}
+		defer up.Close()
+		c.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
+		go io.Copy(up, br)
+		io.Copy(c, up)
+	}()
+
+	clearProxyEnv(t)
+	t.Setenv("HTTPS_PROXY", "http://"+proxy.Addr().String())
+
+	d := &fpDialer{net: net.Dialer{Timeout: 5 * time.Second}}
+	// 用非回环的目标名，才不会被回环直连规则跳过代理（代理忽略 CONNECT 目标，固定接到测试服务）。
+	conn, err := d.dialRaw(context.Background(), "tcp", "upstream.test:443")
+	if err != nil {
+		t.Fatalf("经环境代理拨号失败：%v", err)
+	}
+	defer conn.Close()
+	line, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil || line != "hi\n" {
+		t.Fatalf("隧道没通：%q %v", line, err)
+	}
+	<-done
+	if gotConnect != "upstream.test:443" {
+		t.Fatalf("代理收到的 CONNECT 目标 = %q，应为 upstream.test:443", gotConnect)
 	}
 }
 

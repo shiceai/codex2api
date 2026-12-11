@@ -18,6 +18,7 @@ import (
 	"time"
 
 	utls "github.com/refraction-networking/utls"
+	"golang.org/x/net/http/httpproxy"
 	xproxy "golang.org/x/net/proxy"
 )
 
@@ -87,29 +88,44 @@ func (d *fpDialer) dialTLSContext(ctx context.Context, network, addr string) (ne
 	return dialTLS(ctx, raw, host, d.fp)
 }
 
-// dialRaw 连到 addr，必要时经代理。代理故障包成 ProxyError（不回落直连）。
+// dialRaw 连到 addr，必要时经代理。没有账号绑定代理时，和非指纹路径一样认环境代理（HTTP_PROXY、HTTPS_PROXY、
+// NO_PROXY）——设了 DialTLSContext 后 http.Transport 自己不再处理代理，所以这里要补上。代理故障包成 ProxyError（不回落直连）。
 func (d *fpDialer) dialRaw(ctx context.Context, network, addr string) (net.Conn, error) {
-	if d.proxy == nil {
+	proxy := d.proxy
+	if proxy == nil {
+		proxy = envProxy(addr)
+	}
+	if proxy == nil {
 		return d.net.DialContext(ctx, network, addr)
 	}
-	switch d.proxy.Scheme {
+	switch proxy.Scheme {
 	case "socks5", "socks5h":
-		return d.dialSOCKS(ctx, network, addr)
+		return d.dialSOCKS(ctx, proxy, network, addr)
 	case "http", "https":
-		return d.dialHTTPConnect(ctx, addr)
+		return d.dialHTTPConnect(ctx, proxy, addr)
 	default:
-		return nil, &ProxyError{Err: fmt.Errorf("不支持的代理协议 %q", d.proxy.Scheme)}
+		return nil, &ProxyError{Err: fmt.Errorf("不支持的代理协议 %q", proxy.Scheme)}
 	}
 }
 
+// envProxy 按环境变量给出 addr（host:port）该走的代理，没有或被 NO_PROXY 排除时返回 nil。每次现读环境，和 net/http
+// 的 ProxyFromEnvironment 规则一致（上游都是 https，按 https 判）。
+func envProxy(addr string) *url.URL {
+	u, err := httpproxy.FromEnvironment().ProxyFunc()(&url.URL{Scheme: "https", Host: addr})
+	if err != nil {
+		return nil
+	}
+	return u
+}
+
 // dialSOCKS 经 SOCKS5 代理连 addr（域名交给代理解析，和直连模式一致）。
-func (d *fpDialer) dialSOCKS(ctx context.Context, network, addr string) (net.Conn, error) {
+func (d *fpDialer) dialSOCKS(ctx context.Context, proxy *url.URL, network, addr string) (net.Conn, error) {
 	var auth *xproxy.Auth
-	if u := d.proxy.User; u != nil {
+	if u := proxy.User; u != nil {
 		pw, _ := u.Password()
 		auth = &xproxy.Auth{User: u.Username(), Password: pw}
 	}
-	pd, err := xproxy.SOCKS5(network, d.proxy.Host, auth, &d.net)
+	pd, err := xproxy.SOCKS5(network, proxy.Host, auth, &d.net)
 	if err != nil {
 		return nil, &ProxyError{Err: err}
 	}
@@ -121,13 +137,13 @@ func (d *fpDialer) dialSOCKS(ctx context.Context, network, addr string) (net.Con
 }
 
 // dialHTTPConnect 经 HTTP(S) 代理用 CONNECT 隧道连 addr。https 代理先对代理做普通 TLS（到代理这一跳的指纹不重要）。
-func (d *fpDialer) dialHTTPConnect(ctx context.Context, addr string) (net.Conn, error) {
-	conn, err := d.net.DialContext(ctx, "tcp", d.proxy.Host)
+func (d *fpDialer) dialHTTPConnect(ctx context.Context, proxy *url.URL, addr string) (net.Conn, error) {
+	conn, err := d.net.DialContext(ctx, "tcp", proxy.Host)
 	if err != nil {
 		return nil, &ProxyError{Err: err}
 	}
-	if d.proxy.Scheme == "https" {
-		host, _, _ := net.SplitHostPort(d.proxy.Host)
+	if proxy.Scheme == "https" {
+		host, _, _ := net.SplitHostPort(proxy.Host)
 		tc := tls.Client(conn, &tls.Config{ServerName: host})
 		if err := tc.HandshakeContext(ctx); err != nil {
 			conn.Close()
@@ -136,7 +152,7 @@ func (d *fpDialer) dialHTTPConnect(ctx context.Context, addr string) (net.Conn, 
 		conn = tc
 	}
 	req := &http.Request{Method: http.MethodConnect, URL: &url.URL{Opaque: addr}, Host: addr, Header: make(http.Header)}
-	if u := d.proxy.User; u != nil {
+	if u := proxy.User; u != nil {
 		req.SetBasicAuth(u.Username(), passwordOf(u))
 		req.Header.Set("Proxy-Authorization", req.Header.Get("Authorization"))
 		req.Header.Del("Authorization")
