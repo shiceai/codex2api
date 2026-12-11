@@ -71,7 +71,9 @@ type Server struct {
 	mu       sync.Mutex
 	script   map[string][]int
 	catalogs map[string][]string
-	quota    map[string][]Window
+	// modelsTag 为 true 时生成响应带目录的版本标记（见 ReportModelsTag）。
+	modelsTag bool
+	quota     map[string][]Window
 	// headerQuota 是在生成请求的响应头里带的额度窗口（X-Mock-Quota，见 SetHeaderQuota）。
 	headerQuota map[string][]Window
 	plans       map[string]Plan
@@ -140,6 +142,31 @@ func (s *Server) Script(token string, statuses ...int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.script[token] = append(s.script[token], statuses...)
+}
+
+// ModelsTagHeader 是生成响应里的模型目录版本标记：和取目录时响应的 ETag 一样，按账号当前的目录算（见 catalogTag），
+// 测试改了目录后，下一个生成响应就报新的标记。ReportModelsTag 之后才报（报了通用层会刷新目录，别的测试不要它）。
+const ModelsTagHeader = "X-Models-Etag"
+
+// ReportModelsTag 让生成响应带上模型目录的版本标记（ModelsTagHeader）。
+func (s *Server) ReportModelsTag() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.modelsTag = true
+}
+
+// catalogTag 是模型目录的版本标记。
+func catalogTag(ids []string) string {
+	sum := sha256.Sum256([]byte(strings.Join(ids, ",")))
+	return fmt.Sprintf("W/\"%x\"", sum[:8])
+}
+
+// catalogFor 返回账号的模型目录，没设置时是 DefaultModels。调用方持有 s.mu。
+func (s *Server) catalogFor(token string) []string {
+	if ids, ok := s.catalogs[token]; ok {
+		return ids
+	}
+	return DefaultModels
 }
 
 // SetCatalog 设置账号的模型目录。
@@ -279,11 +306,9 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	ids, ok := s.catalogs[token]
+	ids := s.catalogFor(token)
 	s.mu.Unlock()
-	if !ok {
-		ids = DefaultModels
-	}
+	w.Header().Set("ETag", catalogTag(ids))
 	models := make([]any, 0, len(ids))
 	for _, id := range ids {
 		// slug、visibility 是 Codex 模型目录格式里的字段（适配把整个对象当原样对象）。
@@ -315,7 +340,14 @@ func (s *Server) generate(w http.ResponseWriter, r *http.Request) {
 		s.revoked[token] = true
 	}
 	hq, hasHQ := s.headerQuota[token]
+	tag := ""
+	if s.modelsTag {
+		tag = catalogTag(s.catalogFor(token))
+	}
 	s.mu.Unlock()
+	if tag != "" {
+		w.Header().Set(ModelsTagHeader, tag)
+	}
 	if hasHQ {
 		raw, _ := json.Marshal(windowList(hq))
 		w.Header().Set("X-Mock-Quota", string(raw))

@@ -209,16 +209,19 @@ func (a *Adapter) Token(ctx context.Context, hc *http.Client, acc upstream.Accou
 	return upstream.Token{Access: acc.Credential}, nil
 }
 
-// Refresh 取模型目录（/v1/models，每个模型的原始对象就是它的原样对象 Native）和额度（/v1/quota，带邮箱和套餐）。
+// Refresh 取模型目录（/v1/models，每个模型的原始对象就是它的原样对象 Native，响应的 ETag 是目录的版本标记）和额度
+// （/v1/quota，带邮箱和套餐）。
 func (a *Adapter) Refresh(ctx context.Context, hc *http.Client, _ upstream.Account, token string, what upstream.Parts) (upstream.Snapshot, error) {
 	var snap upstream.Snapshot
 	if what&upstream.PartModels != 0 {
 		var out struct {
 			Models []json.RawMessage `json:"models"`
 		}
-		if err := a.get(ctx, hc, token, "/v1/models", &out); err != nil {
+		h, err := a.get(ctx, hc, token, "/v1/models", &out)
+		if err != nil {
 			return snap, err
 		}
+		snap.ModelsTag = h.Get("ETag")
 		snap.Models = make([]upstream.Model, 0, len(out.Models))
 		for _, raw := range out.Models {
 			var m upstream.Model
@@ -236,7 +239,7 @@ func (a *Adapter) Refresh(ctx context.Context, hc *http.Client, _ upstream.Accou
 			Tier    string                 `json:"tier"`
 			Windows []upstream.QuotaWindow `json:"windows"`
 		}
-		if err := a.get(ctx, hc, token, "/v1/quota", &out); err != nil {
+		if _, err := a.get(ctx, hc, token, "/v1/quota", &out); err != nil {
 			return snap, err
 		}
 		snap.Email, snap.Plan, snap.Tier = out.Email, out.Plan, out.Tier
@@ -249,29 +252,29 @@ func (a *Adapter) Refresh(ctx context.Context, hc *http.Client, _ upstream.Accou
 }
 
 // get 发一个控制面 GET，2xx 时把正文解到 out；非 2xx 返回分好类的 *upstream.Failure。
-func (a *Adapter) get(ctx context.Context, hc *http.Client, token, path string, out any) error {
+func (a *Adapter) get(ctx context.Context, hc *http.Client, token, path string, out any) (http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.Base+path, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := hc.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if resp.StatusCode/100 != 2 {
 		f := a.Classify(resp.StatusCode, resp.Header, raw, time.Now())
-		return &f
+		return nil, &f
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("mock: decode %s: %w", path, err)
+		return nil, fmt.Errorf("mock: decode %s: %w", path, err)
 	}
-	return nil
+	return resp.Header, nil
 }
 
 // SessionStateHeader 是假上游签发的会话状态：每个生成响应都带（值认得出账号），适配回给客户端；客户端带回来时原样
@@ -322,7 +325,7 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, _ upstream.Account,
 		return nil, err
 	}
 	call := &upstream.Call{Status: resp.StatusCode, Proto: resp.Proto, Header: resp.Header, HeaderAt: time.Now(),
-		RequestID: resp.Header.Get("X-Request-Id"), Body: resp.Body, Sent: sent}
+		RequestID: resp.Header.Get("X-Request-Id"), Body: resp.Body, Sent: sent, ModelsTag: resp.Header.Get(ModelsTagHeader)}
 	if v := resp.Header.Get(SessionStateHeader); v != "" {
 		call.ClientHeader = http.Header{SessionStateHeader: {v}}
 	}

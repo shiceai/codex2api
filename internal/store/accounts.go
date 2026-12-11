@@ -32,6 +32,8 @@ type Account struct {
 	ModelsJSON     string // 模型目录（JSON，见 upstream.MarshalModels）
 	// ModelsRefreshedAt 是模型目录上次刷新的 Unix 毫秒。
 	ModelsRefreshedAt int64
+	// ModelsTag 是模型目录的版本标记（上游给的，如 ETag），不知道时为空。
+	ModelsTag string
 	// QuotaJSON 是额度窗口（JSON，见 upstream.MarshalQuota），还没查过时为空串；QuotaRefreshedAt 是上次查询的 Unix 毫秒。
 	QuotaJSON        string
 	QuotaRefreshedAt int64
@@ -75,11 +77,11 @@ func (s *Store) CreateAccount(ctx context.Context, enc Encryptor, a *Account) er
 	res, err := s.execCtx(ctx, `
 		INSERT INTO accounts
 		  (identity,credential_enc,credential_hint,email,name,plan,tier,status,disabled_reason,models_json,models_refreshed_at,
-		   quota_json,quota_refreshed_at,synced_at,proxy_id,created_at,updated_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		   models_tag,quota_json,quota_refreshed_at,synced_at,proxy_id,created_at,updated_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(identity) DO NOTHING`,
 		a.Identity, credEnc, a.CredentialHint, a.Email, a.Name, a.Plan, a.Tier, a.Status, a.DisabledReason, a.ModelsJSON,
-		a.ModelsRefreshedAt, a.QuotaJSON, a.QuotaRefreshedAt, a.SyncedAt, nullID(a.ProxyID), a.CreatedAt, a.UpdatedAt)
+		a.ModelsRefreshedAt, a.ModelsTag, a.QuotaJSON, a.QuotaRefreshedAt, a.SyncedAt, nullID(a.ProxyID), a.CreatedAt, a.UpdatedAt)
 	if err != nil {
 		return err
 	}
@@ -101,7 +103,7 @@ func scanAccount(enc Encryptor, row interface{ Scan(...any) error }) (*Account, 
 	var a Account
 	var credEnc, proxyEnc, tags string
 	if err := row.Scan(&a.ID, &a.Identity, &credEnc, &a.CredentialHint, &a.Email, &a.Name, &a.Plan, &a.Tier, &a.Status,
-		&a.DisabledReason, &a.MaxConcurrency, &a.ModelsJSON, &a.ModelsRefreshedAt, &a.QuotaJSON, &a.QuotaRefreshedAt,
+		&a.DisabledReason, &a.MaxConcurrency, &a.ModelsJSON, &a.ModelsRefreshedAt, &a.ModelsTag, &a.QuotaJSON, &a.QuotaRefreshedAt,
 		&a.SyncedAt, &a.CreatedAt, &a.UpdatedAt, &a.ProxyID, &proxyEnc, &a.ProxyDisabled, &a.GroupID, &tags); err != nil {
 		return nil, err
 	}
@@ -122,7 +124,7 @@ func scanAccount(enc Encryptor, row interface{ Scan(...any) error }) (*Account, 
 }
 
 const accountCols = `id,identity,credential_enc,credential_hint,email,name,plan,tier,status,disabled_reason,max_concurrency,
-	models_json,models_refreshed_at,quota_json,quota_refreshed_at,synced_at,created_at,updated_at,COALESCE(proxy_id,0),
+	models_json,models_refreshed_at,models_tag,quota_json,quota_refreshed_at,synced_at,created_at,updated_at,COALESCE(proxy_id,0),
 	COALESCE((SELECT p.url_enc FROM proxies p WHERE p.id = accounts.proxy_id),''),
 	COALESCE((SELECT p.status = 'disabled' FROM proxies p WHERE p.id = accounts.proxy_id),0),COALESCE(group_id,0),
 	(SELECT json_group_array(tag) FROM (SELECT tag FROM account_tags t WHERE t.account_id = accounts.id ORDER BY t.rowid))`
@@ -205,11 +207,13 @@ func (s *Store) SetAccountCredential(ctx context.Context, enc Encryptor, id int6
 	return err
 }
 
-// AccountSnapshot 是一次刷新拿到的上游快照（见 UpdateAccountSnapshot）。空串的字段这次没取到，不改。Natives 是
-// 目录里模型的原样对象（键是内容标识），不随快照写，先用 SaveModelNatives 存。
+// AccountSnapshot 是一次刷新拿到的上游快照（见 UpdateAccountSnapshot）。空串的字段这次没取到，不改；ModelsTag 是
+// 目录的版本标记，随 ModelsJSON 一起写（目录没有标记时写成空串）。Natives 是目录里模型的原样对象（键是内容标识），
+// 不随快照写，先用 SaveModelNatives 存。
 type AccountSnapshot struct {
 	Email, Plan, Tier string
 	ModelsJSON        string
+	ModelsTag         string
 	QuotaJSON         string
 	Natives           map[string]string
 }
@@ -225,12 +229,13 @@ func (s *Store) UpdateAccountSnapshot(ctx context.Context, id int64, snap Accoun
 		  tier = COALESCE(NULLIF(?3,''), tier),
 		  models_json = COALESCE(NULLIF(?4,''), models_json),
 		  models_refreshed_at = CASE WHEN ?4 <> '' THEN ?6 ELSE models_refreshed_at END,
+		  models_tag = CASE WHEN ?4 <> '' THEN ?9 ELSE models_tag END,
 		  quota_json = COALESCE(NULLIF(?5,''), quota_json),
 		  quota_refreshed_at = CASE WHEN ?5 <> '' THEN ?6 ELSE quota_refreshed_at END,
 		  synced_at = CASE WHEN ?7 THEN ?6 ELSE synced_at END,
 		  updated_at = ?6
 		WHERE id = ?8`,
-		snap.Email, snap.Plan, snap.Tier, snap.ModelsJSON, snap.QuotaJSON, now, synced, id)
+		snap.Email, snap.Plan, snap.Tier, snap.ModelsJSON, snap.QuotaJSON, now, synced, id, snap.ModelsTag)
 	if err != nil {
 		return err
 	}

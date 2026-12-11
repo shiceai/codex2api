@@ -74,7 +74,10 @@ type Snapshot struct {
 	Plan   string
 	Tier   string
 	Models []Model
-	Quota  []QuotaWindow
+	// ModelsTag 是 Models 的版本标记（上游给的，如目录响应的 ETag），上游不给时为空；生成响应里报的标记（Call.ModelsTag）
+	// 和它不同时，通用层刷新这个账号的目录。
+	ModelsTag string
+	Quota     []QuotaWindow
 }
 
 // 套餐档次：通用层按档次取默认并发上限，适配把上游的套餐归到其中一档。
@@ -138,6 +141,9 @@ type Call struct {
 	Body io.ReadCloser
 	// Stream 是 2xx 时的 Responses 事件流，非 2xx 时为 nil。
 	Stream *Stream
+	// ModelsTag 是上游在这次响应里报的模型目录版本标记（和 Snapshot.ModelsTag 同一种），和账号记的不同时通用层在后台
+	// 刷新这个账号的目录；没报时为空。
+	ModelsTag string
 	// Sent 是实际发给上游的请求体（失败时做请求摘要、保存正文用）。
 	Sent []byte
 	// ClientHeader 是要回给客户端的响应头（如上游签发、客户端下次要带回来的会话状态），由适配从上游响应里挑出；

@@ -61,6 +61,8 @@ type Relay struct {
 	tokens   *tokenCache    // 各账号的访问令牌（见 token.go）
 	// quotaHeaders 是响应头里的额度落库的限频和后台写（见 quotaheader.go）。
 	quotaHeaders *quotaHeaders
+	// catalogTags 是按生成响应里的目录版本标记刷新模型目录（见 catalogtag.go）。
+	catalogTags *catalogTags
 
 	// onEvent 是值得告警的事件回调（见 events.go），SetEventHandler 在开始服务前设置；为 nil 时不通知。
 	onEvent func(Event)
@@ -93,9 +95,10 @@ func (r *Relay) SetPricing(p *pricing.Service) {
 func New(up upstream.Upstream, routes *outbound.Routes, st *store.Store, enc store.Encryptor) *Relay {
 	r := &Relay{up: up, upKinds: adapterKinds(up), routes: routes, pool: pool.New(st, enc), store: st, enc: enc, usage: newUsageWriter(st),
 		capture: newCapturer(st), affinity: newAffinityStore(affinityLimit), tokens: newTokenCache(),
-		quotaHeaders: newQuotaHeaders()}
+		quotaHeaders: newQuotaHeaders(), catalogTags: newCatalogTags()}
 	r.cfg.Store(&runtimeConfig{})
 	r.SetPolicy(DefaultPolicy())
+	r.startCatalogTags()
 	return r
 }
 
@@ -129,9 +132,10 @@ func (r *Relay) Cooldowns() map[int64][]pool.CooldownInfo {
 	return r.pool.Cooldowns()
 }
 
-// Close 停止后台额度刷新、接收用量记录和失败请求正文，等排队的写完；ctx 到期则不再等待。应在 HTTP 服务停止后调用。
+// Close 停止后台额度和目录刷新、接收用量记录和失败请求正文，等排队的写完；ctx 到期则不再等待。应在 HTTP 服务停止后调用。
 func (r *Relay) Close(ctx context.Context) error {
 	r.stopQuotaRefresh(ctx)
+	r.stopCatalogTags(ctx)
 	r.stopPauseTimer()
 	r.quotaHeaders.close(ctx)
 	err := r.usage.Close(ctx)
@@ -309,7 +313,7 @@ func (r *Relay) refreshAccount(ctx context.Context, a *store.Account, what upstr
 func SnapshotRecord(s upstream.Snapshot) store.AccountSnapshot {
 	rec := store.AccountSnapshot{Email: s.Email, Plan: s.Plan, Tier: s.Tier}
 	if len(s.Models) > 0 {
-		rec.ModelsJSON, rec.Natives = upstream.MarshalModels(s.Models), upstream.ModelNatives(s.Models)
+		rec.ModelsJSON, rec.ModelsTag, rec.Natives = upstream.MarshalModels(s.Models), s.ModelsTag, upstream.ModelNatives(s.Models)
 	}
 	if s.Quota != nil {
 		rec.QuotaJSON = upstream.MarshalQuota(s.Quota)
@@ -879,6 +883,7 @@ func (r *Relay) callAccount(ctx context.Context, cfg *runtimeConfig, lease *pool
 		return nil, err
 	}
 	r.noteQuotaHeader(ctx, account, up.Header)
+	r.noteModelsTag(account, up.ModelsTag)
 	switch {
 	case up.Stream != nil && req.Stream:
 		up.Body = watchIdle(up.Stream, up.Stream.LastRead, cfg.policy.StreamIdleTimeout, cancel)
