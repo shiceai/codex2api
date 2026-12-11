@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 
 	"github.com/shiceai/codex2api/internal/outbound"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
 // 各路径的 TLS 指纹：按系统共用。HTTP 指纹按 TLS 后端分（同系统的 CLI、Desktop、VS Code 共用一个），WebSocket 的
@@ -65,6 +66,13 @@ func defaultProfile() *clientProfile { return profilesByID[defaultProfileID] }
 
 // profile 返回这次出网该用的画像。现在固定用默认画像；全局默认设置和按账号覆盖接在后续提交里。
 func (a *Adapter) profile() *clientProfile { return defaultProfile() }
+
+// Fingerprints 给出账号这次出网的 TLS 指纹（实现 upstream.Fingerprinter）：http 用于 HTTP 请求、ws 用于 WebSocket
+// 握手。现在按默认画像；按账号覆盖画像随设置一起接（存哪儿届时定），acc 先留着。
+func (a *Adapter) Fingerprints(acc upstream.Account) (http, ws *outbound.Fingerprint) {
+	p := a.profile()
+	return p.httpFP, p.wsFP
+}
 
 // userAgent 拼 UA："<originator>/<版本> (<系统> <系统版本>; <架构>) <终端>"。生成请求和 WebSocket 握手末尾多
 // "(<originator>; <版本>)"（实抓）；models、令牌、额度等请求没有这个后缀。

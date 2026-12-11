@@ -82,6 +82,7 @@ var (
 	_ upstream.Upstream       = (*Adapter)(nil)
 	_ upstream.Pinger         = (*Adapter)(nil)
 	_ upstream.VersionChecker = (*Adapter)(nil)
+	_ upstream.Fingerprinter  = (*Adapter)(nil)
 )
 
 // pingURL 是代理测试测延迟的地址：chatgpt.com 在 Cloudflare 后面，它的 trace 地址和生成请求走同一个接入点，
@@ -259,7 +260,12 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Accoun
 	h := http.Header{}
 	a.generationHeaders(h, c, req, sent, acc.ID)
 	if req.WebSocket && req.Conversation != "" {
-		if call, ok, err := a.sendWS(ctx, hc, acc, req, sent, h); ok {
+		// WebSocket 的 TLS 指纹和 HTTP 不同，用通用层给的 WS 客户端；没给时回落到 HTTP 用的客户端。
+		wsClient := hc
+		if req.WSClient != nil {
+			wsClient = req.WSClient
+		}
+		if call, ok, err := a.sendWS(ctx, wsClient, acc, req, sent, h); ok {
 			return call, err
 		}
 	}

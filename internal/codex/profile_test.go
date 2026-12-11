@@ -15,6 +15,8 @@ import (
 	"testing"
 
 	utls "github.com/refraction-networking/utls"
+
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
 func TestProfileFingerprintsJA4(t *testing.T) {
@@ -76,6 +78,17 @@ func TestProfilesWellFormed(t *testing.T) {
 		if profilesByID[p.id] != p {
 			t.Errorf("profilesByID 没索引到 %s", p.id)
 		}
+	}
+}
+
+func TestAdapterFingerprints(t *testing.T) {
+	a := &Adapter{}
+	httpFP, wsFP := a.Fingerprints(upstream.Account{})
+	if httpFP != defaultProfile().httpFP || wsFP != defaultProfile().wsFP {
+		t.Fatalf("Fingerprints 应返回默认画像的指纹")
+	}
+	if httpFP == nil || wsFP == nil {
+		t.Fatalf("默认画像指纹不应为 nil")
 	}
 }
 
