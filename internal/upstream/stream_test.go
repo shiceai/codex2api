@@ -50,7 +50,7 @@ func TestStreamCompleted(t *testing.T) {
 	}
 }
 
-// 改写钩子：返回非 nil 的事件按新的 data 重新编码，返回 nil 的原样交出；用量照常取。
+// 改写钩子：返回非 nil 的事件按新的 data 重新编码，返回 nil 的原样交出，返回空的不交出；用量照常取。
 func TestStreamRewrite(t *testing.T) {
 	evMeta := `{"type":"response.metadata","headers":{"secret":"x"}}`
 	s := newTestStream(sse(evCreated, evMeta, evCompleted))
@@ -67,6 +67,19 @@ func TestStreamRewrite(t *testing.T) {
 	}
 	if s.Usage() == nil {
 		t.Fatal("没取到用量")
+	}
+
+	// 返回空的不交出这个事件，用量照常取。
+	s = newTestStream(sse(evCreated, evMeta, evCompleted))
+	s.SetRewrite(func(typ string, data []byte) []byte {
+		if typ == "response.metadata" {
+			return []byte{}
+		}
+		return nil
+	})
+	out, err = io.ReadAll(s)
+	if err != nil || string(out) != sse(evCreated, evCompleted) || s.Usage() == nil {
+		t.Fatalf("丢掉事件：%v\n%s", err, out)
 	}
 }
 

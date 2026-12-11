@@ -61,7 +61,8 @@ func NewStream(src io.ReadCloser, headerAt time.Time, classify func(data []byte)
 }
 
 // SetRewrite 设置改写事件的钩子（适配用，如去掉事件里不该交给客户端的字段）：f 收到事件类型和 data，返回 nil 时
-// 原样交出，否则用返回的 data（单行 JSON）重新编码这个事件。错误事件不经过它。在第一次读之前设置。
+// 原样交出，返回空的（非 nil）时不交出这个事件，否则用返回的 data（单行 JSON）重新编码这个事件。不交出的事件照样
+// 记用量、结果等。错误事件不经过它。在第一次读之前设置。
 func (s *Stream) SetRewrite(f func(typ string, data []byte) []byte) { s.rewrite = f }
 
 type readFunc func([]byte) (int, error)
@@ -170,6 +171,9 @@ func (s *Stream) handle(raw []byte, event string, data []byte) {
 	}
 	if s.rewrite != nil {
 		if d := s.rewrite(typ, data); d != nil {
+			if len(d) == 0 {
+				return
+			}
 			raw = encodeEvent(event, d)
 		}
 	}
