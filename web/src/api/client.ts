@@ -714,8 +714,9 @@ export interface PriceBand extends PriceRates {
 }
 // PriceBandName 是计价档位：标准、Flex、Fast（请求写 priority 或 fast）、Ultrafast。
 export type PriceBandName = 'standard' | 'flex' | 'fast' | 'ultrafast'
-// Price 是一个模型的价格：各档位的价格（没有的档位缺省），web_search 是每次网页搜索的价格（百万分之一美元）。
-export type Price = Partial<Record<PriceBandName, PriceBand>> & { web_search?: number }
+// Price 是一个模型的价格：各档位的价格（没有的档位缺省），web_search 是每次网页搜索的价格（百万分之一美元）；
+// ref 是手动价按哪个模型计价（这时没有档位，用那个模型的价格）。
+export type Price = Partial<Record<PriceBandName, PriceBand>> & { web_search?: number; ref?: string }
 export interface PriceEntry {
   model: string
   source: PriceSource
@@ -725,12 +726,19 @@ export interface PriceEntry {
   updated_at: number
 }
 // PriceRow 是价格页的一行：号池里的一个模型（ids 是号池里的模型 ID），或只剩手动价的模型。manual 是手动价（只含
-// 设了的档位），official 是官方价；每个档位手动价优先。
+// 设了的档位），official 是官方价；每个档位手动价优先。手动价按别的模型计价时 ref 是那个模型现在生效的价格（那个
+// 模型没有价格时为 null）。
 export interface PriceRow {
   model: string
   ids: string[]
   manual: PriceEntry | null
   official: PriceEntry | null
+  ref: PriceTarget | null
+}
+// PriceTarget 是一个模型和它现在生效的价格（各档位手动价优先于官方价）。
+export interface PriceTarget {
+  model: string
+  price: Price
 }
 export interface PriceSourceStatus {
   vendor: string
@@ -745,6 +753,8 @@ export interface PricesView {
   status: { attempt_at: number; sources?: PriceSourceStatus[] | null }
   auto_sync: boolean
   models: PriceRow[]
+  // targets 是可以被参照的模型（有价格、自己不按别的模型计价），按名字排序。
+  targets: PriceTarget[]
 }
 
 // --- 代理 ---

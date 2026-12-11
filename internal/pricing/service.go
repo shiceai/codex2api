@@ -38,6 +38,12 @@ var ErrInvalidModel = errors.New("pricing: invalid model name")
 // ErrInvalidPrice 表示手动设的价格不合法。
 var ErrInvalidPrice = errors.New("pricing: invalid price")
 
+// ErrInvalidRef 表示按别的模型计价时指的模型不合用：是它自己、没有价格，或它自己也按别的模型计价。
+var ErrInvalidRef = errors.New("pricing: invalid reference model")
+
+// ErrReferenced 表示有别的模型按这个模型计价，它不能再按别的模型计价（只跟一层）。
+var ErrReferenced = errors.New("pricing: model is referenced by other models")
+
 var manualModelRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
 // source 是一个官方价格来源：一个价格页和它的解析。
@@ -306,7 +312,8 @@ func (s *Service) fetch(ctx context.Context, src source) ([]Entry, []Skip, error
 	return src.parse(body)
 }
 
-// SetManual 手动设置一个模型的价格（号池里的模型名），设了的档位优先于官方价。之后补算还没算费用的用量记录。
+// SetManual 手动设置一个模型的价格（号池里的模型名），设了的档位优先于官方价；也可以按别的模型计价（Price.Ref，
+// 那个模型要有价格、不能也按别的模型计价，这个模型也不能正被别的模型参照）。之后补算还没算费用的用量记录。
 func (s *Service) SetManual(ctx context.Context, model string, p Price) error {
 	if !manualModelRe.MatchString(model) {
 		return ErrInvalidModel
@@ -314,8 +321,20 @@ func (s *Service) SetManual(ctx context.Context, model string, p Price) error {
 	if !p.Valid() {
 		return ErrInvalidPrice
 	}
+	if p.Ref != "" && (!manualModelRe.MatchString(p.Ref) || p.Ref == model) {
+		return ErrInvalidRef
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if p.Ref != "" {
+		book := s.Book()
+		if _, ok := book.Effective(p.Ref); !ok {
+			return ErrInvalidRef
+		}
+		if len(book.Referrers(model)) > 0 {
+			return ErrReferenced
+		}
+	}
 	raw, _ := json.Marshal(p)
 	if err := s.store.UpsertModelPrices(ctx, []store.ModelPrice{{Model: model, Source: SourceManual, PriceJSON: string(raw)}}); err != nil {
 		return err

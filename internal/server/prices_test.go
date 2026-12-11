@@ -66,7 +66,18 @@ func TestPricesEndpoints(t *testing.T) {
 			Manual *struct {
 				Source string `json:"source"`
 			} `json:"manual"`
+			Ref *struct {
+				Model string `json:"model"`
+				Price struct {
+					Standard *struct {
+						Input int64 `json:"input"`
+					} `json:"standard"`
+				} `json:"price"`
+			} `json:"ref"`
 		} `json:"models"`
+		Targets []struct {
+			Model string `json:"model"`
+		} `json:"targets"`
 	}
 	getView := func(resp *http.Response) view {
 		t.Helper()
@@ -147,6 +158,31 @@ func TestPricesEndpoints(t *testing.T) {
 		`{"standard":{"input":1,"output":2,"long":{"threshold":0,"input":2,"output":4}}}`); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("zero long context threshold: %d", resp.StatusCode)
 	}
+	// 按别的模型计价：行里带上那个模型生效的价格；可参照的模型不含按别的模型计价的；参照没有价格的模型时 400。
+	v = getView(doReq(t, srv, http.MethodPut, "/api/admin/prices/mock-review", nil, `{"ref":" mock-standard "}`))
+	refModel, refInput := "", int64(0)
+	for _, m := range v.Models {
+		if m.Model == "mock-review" && m.Ref != nil && m.Ref.Price.Standard != nil {
+			refModel, refInput = m.Ref.Model, m.Ref.Price.Standard.Input
+		}
+	}
+	if refModel != "mock-standard" || refInput != 1_000_000 {
+		t.Fatalf("ref row: %+v", v)
+	}
+	targets := map[string]bool{}
+	for _, x := range v.Targets {
+		targets[x.Model] = true
+	}
+	if !targets["mock-standard"] || targets["mock-review"] {
+		t.Fatalf("targets: %+v", v.Targets)
+	}
+	if resp := doReq(t, srv, http.MethodPut, "/api/admin/prices/mock-other", nil, `{"ref":"mock-unpriced"}`); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("ref to an unpriced model: %d", resp.StatusCode)
+	}
+	if resp := doReq(t, srv, http.MethodPut, "/api/admin/prices/mock-other", nil, `{"ref":"mock-standard","standard":{"input":1,"output":2}}`); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("ref with bands: %d", resp.StatusCode)
+	}
+
 	v = getView(doReq(t, srv, http.MethodDelete, "/api/admin/prices/mock-standard", nil, ""))
 	if _, source, _ := row(v, "mock-standard"); source != "" {
 		t.Fatalf("after delete: %+v", v)

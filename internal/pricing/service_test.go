@@ -198,3 +198,43 @@ func TestManualPrice(t *testing.T) {
 		t.Fatalf("delete missing: %v", err)
 	}
 }
+
+// 按别的模型计价：用那个模型的价格补算，费用里的型号和来源是那个模型的；参照的模型要有价格、不能是自己、不能也按
+// 别的模型计价，被参照的模型不能再按别的模型计价。
+func TestManualRef(t *testing.T) {
+	ctx := context.Background()
+	s, st := newTestService(t, pageValue(readFixture(t, "openai_pricing.md")))
+	if _, err := s.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	id := insertUsage(t, st, "codex-auto-review", "", 2000, 1000)
+	if nanos, _ := usageCost(t, st, id); nanos != nil {
+		t.Fatalf("priced without a price: %d", *nanos)
+	}
+	if err := s.SetManual(ctx, "codex-auto-review", Price{Ref: "gpt-6-luna"}); err != nil {
+		t.Fatal(err)
+	}
+	// 按 gpt-6-luna 的官方价：2000 × $0.1/M + 1000 × $0.5/M = $0.0007，网页搜索 2 次 $0.02。
+	if nanos, cost := usageCost(t, st, id); nanos == nil || *nanos != 20_700_000 || cost.Model != "gpt-6-luna" ||
+		cost.Source != SourceOfficial {
+		t.Fatalf("ref backfill: %v %+v", nanos, cost)
+	}
+	cases := []struct {
+		model, ref string
+		want       error
+	}{
+		{"codex-auto-review", "codex-auto-review", ErrInvalidRef},
+		{"x", "gpt-unknown", ErrInvalidRef},
+		{"x", "codex-auto-review", ErrInvalidRef},
+		{"x", "bad name!", ErrInvalidRef},
+		{"gpt-6-luna", "gpt-5.6-luna", ErrReferenced},
+	}
+	for _, c := range cases {
+		if err := s.SetManual(ctx, c.model, Price{Ref: c.ref}); err != c.want {
+			t.Errorf("SetManual(%q, ref %q) = %v, want %v", c.model, c.ref, err, c.want)
+		}
+	}
+	if err := s.SetManual(ctx, "x", Price{Ref: "gpt-6-luna", Standard: &Band{Rates: Rates{Input: 1, Output: 1}}}); err != ErrInvalidPrice {
+		t.Fatalf("ref with bands: %v", err)
+	}
+}

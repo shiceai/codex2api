@@ -2,6 +2,7 @@ package pricing
 
 import (
 	"regexp"
+	"sort"
 )
 
 // 价格来源和官方来源的厂商。
@@ -96,13 +97,26 @@ type Quote struct {
 }
 
 // Quote 返回模型（号池里的模型 ID）在请求的服务档位（见 BandOf）下的价格：按 Candidates 的顺序，同一个名字手动价
-// 优先于官方价，手动价没设这一档时用官方价。档位认不出、或都没有这一档的价格时返回 false。
+// 优先于官方价，手动价没设这一档时用官方价；手动价是按别的模型计价时（Price.Ref）换成那个模型的价格，返回的型号和
+// 来源是那个模型的。档位认不出、或都没有这一档的价格时返回 false。
 func (b *Book) Quote(model, tier string) (Quote, bool) {
 	band, ok := BandOf(tier)
 	if b == nil || model == "" || !ok {
 		return Quote{}, false
 	}
+	return b.quote(model, band, true)
+}
+
+// quote 按 Candidates 的顺序查一个计价档位的价格。follow 为 false 时（已经是在查参照的模型）遇到按别的模型计价的
+// 手动价不再往下跟，当作没有价格。
+func (b *Book) quote(model, band string, follow bool) (Quote, bool) {
 	for _, name := range Candidates(model) {
+		if e, ok := b.manual[name]; ok && e.Price.Ref != "" {
+			if !follow {
+				return Quote{}, false
+			}
+			return b.quote(e.Price.Ref, band, false)
+		}
 		for _, set := range []map[string]Entry{b.manual, b.official} {
 			e, ok := set[name]
 			if !ok {
@@ -114,6 +128,46 @@ func (b *Book) Quote(model, tier string) (Quote, bool) {
 		}
 	}
 	return Quote{}, false
+}
+
+// Effective 返回模型现在生效的价格（各档位按 Quote 的规则取手动价或官方价，附带网页搜索价），用来当别的模型的参照：
+// 模型自己按别的模型计价、或哪一档都没有价格时返回 false。
+func (b *Book) Effective(model string) (Price, bool) {
+	if b == nil || model == "" {
+		return Price{}, false
+	}
+	var p Price
+	has := false
+	for _, band := range Bands {
+		if q, ok := b.quote(model, band, false); ok {
+			r := q.Rates
+			p.setBand(band, &r)
+			has = true
+		}
+	}
+	if !has {
+		return Price{}, false
+	}
+	if b.webSearch > 0 {
+		ws := b.webSearch
+		p.WebSearch = &ws
+	}
+	return p, true
+}
+
+// Referrers 返回按这个模型计价的模型（手动价的 Ref 是它），按名字排序。
+func (b *Book) Referrers(model string) []string {
+	if b == nil {
+		return nil
+	}
+	var out []string
+	for name, e := range b.manual {
+		if e.Price.Ref == model {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Manual 返回模型名上的手动价（只按名字本身查）。

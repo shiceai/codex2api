@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { Pencil, RefreshCw, RotateCcw } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { api, errorMessage, type MeteringView, type PriceRow, type PriceSourceStatus, type PricesView } from '@/api/client'
-import { bandNames, bandOrder, cacheRates, effectiveBand, fmtRate } from '@/lib/cost'
+import { bandNames, bandOrder, cacheRates, effectiveBand, fmtRate, refOf } from '@/lib/cost'
 import { setMetering } from '@/lib/metering'
 import { toastError } from '@/lib/toast'
 import { fmtAgo } from '@/lib/utils'
@@ -21,8 +21,8 @@ import LoadError from '@/components/LoadError.vue'
 import PriceDialog from './PriceDialog.vue'
 
 // 价格：上面是官方价格页的同步状态（可立即同步）和下游计费倍率（用量口径设置，用保存栏保存）；下面是号池里各模型的
-// 价格，有价格的列成表格（标准档、短上下文的单价），没有价格的排成标签，点一行打开价格弹窗看各档位、手动设价，手动价
-// 可恢复官方价。价格只用来估算用量的费用，不扣费。
+// 价格，有价格的列成表格（标准档、短上下文的单价），没有价格的排成标签，点一行打开价格弹窗看各档位、手动设价或按
+// 其他模型计价，手动价可恢复官方价。价格只用来估算用量的费用，不扣费。
 const router = useRouter()
 const view = ref<PricesView | null>(null)
 const loadError = ref('')
@@ -117,13 +117,14 @@ function edit(row: PriceRow) {
   editing.value = row
   dialogOpen.value = true
 }
-// 删除手动价：有官方价时恢复官方价，没有时这个模型之后不再计费。
+// 删除手动价（含按其他模型计价）：有官方价时恢复官方价，没有时这个模型之后不再计费。
+const revertLabel = (row: PriceRow) => (row.official ? '恢复官方价' : refOf(row) ? '取消参照' : '删除手动价')
 async function revert(row: PriceRow) {
   busy.value = row.model
   try {
     view.value = await api.del<PricesView>(`/api/admin/prices/${encodeURIComponent(row.model)}`)
   } catch (e) {
-    toastError(`${row.official ? '恢复官方价' : '删除手动价'}失败：${row.model}`, e)
+    toastError(`${revertLabel(row)}失败：${row.model}`, e)
   } finally {
     busy.value = ''
   }
@@ -134,6 +135,8 @@ const allRows = computed(() => [...(view.value?.models ?? [])].sort((a, b) => a.
 const priced = (r: PriceRow) => bandOrder.some((b) => effectiveBand(r, b))
 const rows = computed(() => allRows.value.filter(priced).map((row) => ({ row, rates: standardRates(row), note: note(row) })))
 const unpriced = computed(() => allRows.value.filter((r) => !priced(r)))
+// 弹窗里可参照的模型分组用：号池里的模型名。
+const poolModels = computed(() => allRows.value.filter((r) => r.ids.length).map((r) => r.model))
 
 // standardRates 是表格里显示的单价：标准档、短上下文；没有标准档时为 null。
 function standardRates(row: PriceRow) {
@@ -141,11 +144,13 @@ function standardRates(row: PriceRow) {
   return b ? { ...b, ...cacheRates(b) } : null
 }
 const kTokens = (n: number) => `${Math.round(n / 1000)}K`
-// 模型名下面的补充说明：用的是别的型号的官方价（别名、快照）、标准之外有哪些档位、长上下文加价、号池里已经没有。
+// 模型名下面的补充说明：按其他模型计价、用的是别的型号的官方价（别名、快照）、标准之外有哪些档位、长上下文加价、
+// 号池里已经没有。
 function note(row: PriceRow): string {
   const parts: string[] = []
   const official = row.official
-  if (official && official.model !== row.model) parts.push(`按 ${official.model} 的官方价`)
+  if (refOf(row)) parts.push(`按 ${refOf(row)} 计价`)
+  else if (official && official.model !== row.model) parts.push(`按 ${official.model} 的官方价`)
   const others = bandOrder.filter((b) => b !== 'standard' && effectiveBand(row, b)).map((b) => bandNames[b])
   const long = effectiveBand(row, 'standard')?.band.long
   const tail = [others.join('、'), long ? `超过 ${kTokens(long.threshold)} 加价` : ''].filter(Boolean).join(' · ')
@@ -154,7 +159,12 @@ function note(row: PriceRow): string {
   return parts.join('；')
 }
 function sourceText(row: PriceRow): string {
-  return row.manual ? '手动' : '官方'
+  return refOf(row) ? '参照' : row.manual ? '手动' : '官方'
+}
+// 没有价格的标签的悬停说明。
+function chipTitle(row: PriceRow): string {
+  if (refOf(row)) return `按 ${refOf(row)} 计价，它现在没有价格；点击修改`
+  return row.ids.length ? `点击设置 ${row.model} 的价格` : '号池里没有这个模型；点击设置价格'
 }
 // 价格表空着时的说明：号池里没有模型，或模型都还没有价格（都在下面的标签里）。
 const emptyText = computed(() => (allRows.value.length ? '还没有模型有价格' : '号池里还没有模型'))
@@ -204,6 +214,7 @@ const emptyText = computed(() => (allRows.value.length ? '还没有模型有价�
         <p>表格是标准档、短上下文的单价，缓存写入是 30 分钟档 / 12 小时档；点一行看 Flex、Fast 等档位和长上下文价。</p>
         <p>请求按它写的服务档位（service_tier）计价，推理 Token 按输出价算，网页搜索按官方价另算。</p>
         <p>手动价优先于官方价，没设的档位用官方价；没有价格的模型或档位不计费用，设价后之前的调用记录会补算，已算过的不变。</p>
+        <p>官方没有价格的模型（如 codex-auto-review）可以按其他模型计价，跟着那个模型的价格变。</p>
       </template>
       <!-- 窄屏：卡片列表（只列有价格的，没有价格的在最下面排成标签） -->
       <div class="divide-y border-t sm:hidden">
@@ -223,7 +234,7 @@ const emptyText = computed(() => (allRows.value.length ? '还没有模型有价�
             <IconAction label="价格明细" @click.stop="edit(row)"><Pencil /></IconAction>
             <IconAction
               v-if="row.manual"
-              :label="row.official ? '恢复官方价' : '删除手动价'"
+              :label="revertLabel(row)"
               tone="warning"
               :disabled="busy === row.model"
               @click.stop="revert(row)"
@@ -267,7 +278,7 @@ const emptyText = computed(() => (allRows.value.length ? '还没有模型有价�
                   <IconAction label="价格明细" @click.stop="edit(row)"><Pencil /></IconAction>
                   <IconAction
                     v-if="row.manual"
-                    :label="row.official ? '恢复官方价' : '删除手动价'"
+                    :label="revertLabel(row)"
                     tone="warning"
                     :disabled="busy === row.model"
                     @click.stop="revert(row)"
@@ -294,7 +305,7 @@ const emptyText = computed(() => (allRows.value.length ? '还没有模型有价�
             :key="row.model"
             type="button"
             class="inline-flex cursor-pointer items-center rounded-md border px-2 py-0.5 text-xs outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
-            :title="row.ids.length ? `点击设置 ${row.model} 的价格` : '号池里没有这个模型；点击设置价格'"
+            :title="chipTitle(row)"
             @click="edit(row)"
           >
             {{ row.model }}
@@ -303,7 +314,7 @@ const emptyText = computed(() => (allRows.value.length ? '还没有模型有价�
       </div>
     </SettingCard>
 
-    <PriceDialog v-model:open="dialogOpen" :row="editing" @saved="(v) => (view = v)" />
+    <PriceDialog v-model:open="dialogOpen" :row="editing" :targets="view?.targets ?? []" :pool="poolModels" @saved="(v) => (view = v)" />
     <UnsavedBar :dirty="dirty" :saving="saving" :problem="problem" @save="saveMetering" @discard="discardMetering" />
   </div>
 </template>

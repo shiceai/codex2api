@@ -74,6 +74,9 @@ type Price struct {
 	Ultrafast *Band `json:"ultrafast,omitempty"`
 	// WebSearch 是每次网页搜索的价格，百万分之一美元（$10 / 千次存 10000）；官方价附带，手动价不设。
 	WebSearch *int64 `json:"web_search,omitempty"`
+	// Ref 是按哪个模型计价，只用于手动价：设了时不设档位，各档位、长上下文、网页搜索都用那个模型现在生效的价格，
+	// 跟着它变；那个模型没有价格、或它自己也按别的模型计价时不计价（只跟一层）。
+	Ref string `json:"ref,omitempty"`
 }
 
 // Band 返回一个计价档位的价格，没有时为 nil。
@@ -159,8 +162,12 @@ func (b Band) valid() bool {
 	return b.Rates.valid() && (b.Long == nil || b.Long.Threshold > 0 && b.Long.valid())
 }
 
-// Valid 报告价格是否可用：至少有一个档位，各档位可用，网页搜索价不为负。
+// Valid 报告价格是否可用：按别的模型计价时不设档位和网页搜索价；否则至少有一个档位，各档位可用，网页搜索价不为负。
+// Ref 指的模型有没有价格要对着价格表查，不在这里。
 func (p Price) Valid() bool {
+	if p.Ref != "" {
+		return p.Standard == nil && p.Flex == nil && p.Fast == nil && p.Ultrafast == nil && p.WebSearch == nil
+	}
 	has := false
 	for _, name := range Bands {
 		if b := p.Band(name); b != nil {

@@ -39,6 +39,8 @@ import type {
   PriceBandName,
   PriceEntry,
   PriceRates,
+  PriceRow,
+  PriceSource,
   PricesView,
   ProbeResult,
   Proxy,
@@ -61,7 +63,7 @@ import type {
   WarmupState,
 } from '@/api/client'
 import { upstreamAccount } from '@/lib/brand'
-import { bandOf, bandOrder, cacheRates, effectiveBand } from '@/lib/cost'
+import { bandOf, bandOrder, cacheRates, effectiveBand, refOf } from '@/lib/cost'
 
 export const DEMO_PASSWORD = 'demo'
 
@@ -212,22 +214,70 @@ const prices: PricesView = structuredClone(catalog.prices)
 // 快照里的同步时间是取快照的时刻，换成和后台任务列表一致的"5 小时前"
 prices.status.attempt_at = start - 5 * HOUR
 for (const src of prices.status.sources ?? []) src.success_at = start - 5 * HOUR
-// DemoQuote 是查到的价格：价格条目（型号、来源）、计价档位和这一档的单价。
+// DemoQuote 是查到的价格：价格对应的型号和来源、计价档位和这一档的单价。
 interface DemoQuote {
-  entry: PriceEntry
+  model: string
+  source: PriceSource
   band: PriceBandName
   rates: PriceBand
 }
-// priceOf 同服务端查价：号池里的模型 ID（价格表每行的 ids）在请求的服务档位下的价格，每个档位手动价优先。
+// quoteRow 查价格表一行在一个档位上的价格（不跟按其他模型计价），每个档位手动价优先。
+function quoteRow(row: PriceRow, band: PriceBandName): DemoQuote | null {
+  if (refOf(row)) return null
+  const eff = effectiveBand(row, band)
+  const entry: PriceEntry | null = eff?.source === 'manual' ? row.manual : row.official
+  return eff && entry ? { model: entry.model, source: entry.source, band, rates: eff.band } : null
+}
+// priceOf 同服务端查价：号池里的模型 ID（价格表每行的 ids）在请求的服务档位下的价格；按其他模型计价时用那个模型的
+// 价格（只跟一层），快照里号池外的型号按官方价。
 function priceOf(model: string, tier: string): DemoQuote | null {
   const row = prices.models.find((r) => r.model === model || r.ids.includes(model))
   const band = bandOf(tier)
-  const eff = row && band ? effectiveBand(row, band) : null
-  const entry = eff?.source === 'manual' ? row?.manual : row?.official
-  return eff && entry && band ? { entry, band, rates: eff.band } : null
+  if (!row || !band) return null
+  const ref = refOf(row)
+  if (!ref) return quoteRow(row, band)
+  const target = prices.models.find((r) => r.model === ref)
+  if (target) return quoteRow(target, band)
+  const rates = prices.targets.find((t) => t.model === ref)?.price[band]
+  return rates ? { model: ref, source: 'official', band, rates } : null
 }
 // webSearchPrice 同服务端：官方价附带的网页搜索单价（各型号相同）。
 const webSearchPrice = () => Math.max(0, ...prices.models.map((r) => r.official?.price.web_search ?? 0))
+// effectivePrice 同服务端 Book.Effective：一行现在生效的价格（各档位手动价优先，附带网页搜索价），按其他模型计价的
+// 和没有价格的为 null。
+function effectivePrice(row: PriceRow): Price | null {
+  if (refOf(row)) return null
+  const p: Price = {}
+  for (const b of bandOrder) {
+    const eff = effectiveBand(row, b)
+    if (eff) p[b] = eff.band
+  }
+  if (!Object.keys(p).length) return null
+  const ws = webSearchPrice()
+  return ws ? { ...p, web_search: ws } : p
+}
+// 快照里号池外有价格的型号（官方价），可参照的模型里除了号池的就是它们。
+const outsideTargets = (prices.targets ?? []).filter((t) => !prices.models.some((r) => r.model === t.model))
+// refreshRefs 改价后重算可参照的模型和各行参照的模型现在的价格（同服务端 pricesView）。
+function refreshRefs() {
+  const targets = new Map(outsideTargets.map((t) => [t.model, t.price]))
+  for (const r of prices.models) {
+    const p = effectivePrice(r)
+    if (p) targets.set(r.model, p)
+  }
+  prices.targets = [...targets].map(([model, price]) => ({ model, price })).sort((a, b) => a.model.localeCompare(b.model))
+  for (const r of prices.models) {
+    const ref = refOf(r)
+    const price = ref ? targets.get(ref) : undefined
+    r.ref = price ? { model: ref, price } : null
+  }
+}
+// 演示：官方没有价格的 codex-auto-review 按 gpt-5.6-luna 计价。
+const reviewRow = prices.models.find((r) => r.model === 'codex-auto-review')
+if (reviewRow && !reviewRow.manual) {
+  reviewRow.manual = { model: reviewRow.model, source: 'manual', updated_at: start - 2 * DAY, price: { ref: 'gpt-5.6-luna' } }
+}
+refreshRefs()
 
 // --- 用量 ---
 
@@ -304,7 +354,7 @@ function demoCost(q: DemoQuote, t: { prompt: number; cached: number; write: numb
   const web = t.searches > 0 ? webSearchPrice() : 0
   const nanos = Math.round(((t.prompt - t.cached - t.write) * r.input + t.cached * read + t.write * write + t.output * r.output) / 1000) + t.searches * web * 1000
   return {
-    nanos, model: q.entry.model, source: q.entry.source, input: r.input, cache_read: read, cache_write: write, cache_write_long: writeLong, output: r.output,
+    nanos, model: q.model, source: q.source, input: r.input, cache_read: read, cache_write: write, cache_write_long: writeLong, output: r.output,
     ...(long ? { long: true } : {}), ...(q.band !== 'standard' ? { band: q.band } : {}), ...(web ? { web_search: web } : {}),
   }
 }
@@ -1392,6 +1442,15 @@ on('PUT', '/prices/(.+)', (m, _q, b) => {
   const model = decodeURIComponent(m[1])
   const row = prices.models.find((r) => r.model === model) ?? fail(404, 'model not found')
   // 管理端按档位传每百万 token 的美元，存成微美元（同服务端）；缓存单价留空的不存，算费用时按输入价补
+  const ref = typeof b.ref === 'string' ? b.ref.trim() : ''
+  if (ref) {
+    // 同服务端的校验：参照的模型要有价格、不能是自己、不能也按别的模型计价；被参照的模型不能再参照别的。
+    if (ref === model || !prices.targets.some((t) => t.model === ref)) fail(400, '参照的模型要有价格，不能是它自己，也不能是按别的模型计价的模型')
+    if (prices.models.some((r) => refOf(r) === model)) fail(400, `有模型按 ${model} 计价，它不能再按别的模型计价`)
+    row.manual = { model, source: 'manual', updated_at: Date.now(), price: { ref } }
+    refreshRefs()
+    return prices
+  }
   const micro = (v: unknown) => Math.round((Number(v) || 0) * 1e6)
   const rates = (x: Record<string, unknown>): PriceRates => {
     const out: PriceRates = { input: micro(x.input), output: micro(x.output) }
@@ -1406,12 +1465,14 @@ on('PUT', '/prices/(.+)', (m, _q, b) => {
   }
   if (!Object.keys(price).length) fail(400, '至少设一个档位')
   row.manual = { model, source: 'manual', updated_at: Date.now(), price }
+  refreshRefs()
   return prices
 })
 on('DELETE', '/prices/(.+)', (m) => {
   const row = prices.models.find((r) => r.model === decodeURIComponent(m[1])) ?? fail(404, 'model not found')
   if (!row.manual) fail(404, '这个模型没有手动设置的价格')
   row.manual = null
+  refreshRefs()
   return prices
 })
 

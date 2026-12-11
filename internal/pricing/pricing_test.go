@@ -162,6 +162,10 @@ func TestBookQuote(t *testing.T) {
 		{Model: "gpt-6-luna", Source: SourceManual, Price: Price{Fast: std(9)}},
 		{Model: "gpt-5.6-sol", Source: SourceOfficial, Price: Price{Standard: std(5)}},
 		{Model: "gpt-reserve", Source: SourceManual, Price: Price{Standard: std(7)}},
+		{Model: "codex-auto-review", Source: SourceManual, Price: Price{Ref: "gpt-6-luna"}},
+		{Model: "gpt-5.5", Source: SourceManual, Price: Price{Ref: "gpt-reserve"}},
+		{Model: "chain", Source: SourceManual, Price: Price{Ref: "codex-auto-review"}},
+		{Model: "dangling", Source: SourceManual, Price: Price{Ref: "nothing"}},
 	})
 	cases := []struct{ model, tier, want string }{
 		{"gpt-6-luna", "", "gpt-6-luna/official/standard/1"},
@@ -172,7 +176,15 @@ func TestBookQuote(t *testing.T) {
 		{"gpt-daybreak-blue-latest", "", "gpt-5.6-sol/official/standard/5"},
 		{"gpt-reserve", "default", "gpt-reserve/manual/standard/7"},
 		{"gpt-reserve", "fast", ""},
-		{"codex-auto-review", "", ""},
+		// 按别的模型计价：用那个模型的价格（手动价覆盖官方价、没有的档位不计价），型号和来源是那个模型的。
+		{"codex-auto-review", "", "gpt-6-luna/official/standard/1"},
+		{"codex-auto-review", "priority", "gpt-6-luna/manual/fast/9"},
+		{"codex-auto-review", "flex", ""},
+		{"gpt-5.5", "", "gpt-reserve/manual/standard/7"},
+		{"gpt-5.5-2026-04-23", "default", "gpt-reserve/manual/standard/7"},
+		// 只跟一层：参照的模型自己也按别的模型计价、或没有价格时不计价。
+		{"chain", "", ""},
+		{"dangling", "", ""},
 	}
 	for _, c := range cases {
 		q, ok := b.Quote(c.model, c.tier)
@@ -193,6 +205,19 @@ func TestBookQuote(t *testing.T) {
 	if _, ok := b.Manual("gpt-6-luna-2026-11-01"); ok {
 		t.Fatal("Manual looks up the name only")
 	}
+	// Effective：各档位生效的价格加网页搜索价，按别的模型计价的和没有价格的不能当参照。
+	if p, ok := b.Effective("gpt-6-luna"); !ok || p.Standard.Input != 1 || p.Fast.Input != 9 || p.Flex != nil ||
+		p.WebSearch == nil || *p.WebSearch != 10_000 {
+		t.Fatalf("Effective(gpt-6-luna) = %+v %v", p, ok)
+	}
+	for _, m := range []string{"codex-auto-review", "gpt-5.5", "nothing", ""} {
+		if _, ok := b.Effective(m); ok {
+			t.Errorf("Effective(%q) should be unpriced", m)
+		}
+	}
+	if got := b.Referrers("codex-auto-review"); len(got) != 1 || got[0] != "chain" {
+		t.Errorf("Referrers = %v", got)
+	}
 }
 
 // 价格校验：至少一个档位，各档位单价可用，长上下文阈值为正。
@@ -210,6 +235,9 @@ func TestPriceValid(t *testing.T) {
 		{Price{Standard: &Band{Rates: ok.Rates, Long: &Long{Threshold: 0, Rates: ok.Rates}}}, false},
 		{Price{Standard: &Band{Rates: ok.Rates, Long: &Long{Threshold: 1, Rates: ok.Rates}}}, true},
 		{Price{Standard: ok, WebSearch: i64(-1)}, false},
+		{Price{Ref: "gpt-6-luna"}, true},
+		{Price{Ref: "gpt-6-luna", Standard: ok}, false},
+		{Price{Ref: "gpt-6-luna", WebSearch: i64(1)}, false},
 	}
 	for i, c := range cases {
 		if got := c.p.Valid(); got != c.want {

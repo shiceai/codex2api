@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -24,6 +25,14 @@ type priceRow struct {
 	// Manual 是手动价（只含设了的档位），Official 是官方价；每个档位手动价优先，都没有时为空。
 	Manual   *pricing.Entry `json:"manual"`
 	Official *pricing.Entry `json:"official"`
+	// Ref 是手动价按别的模型计价（Manual.Price.Ref）时那个模型现在生效的价格；不是、或那个模型没有价格时为空。
+	Ref *priceTarget `json:"ref"`
+}
+
+// priceTarget 是一个模型和它现在生效的价格（各档位手动价优先于官方价）。
+type priceTarget struct {
+	Model string        `json:"model"`
+	Price pricing.Price `json:"price"`
 }
 
 // pricesView 是价格页的数据。
@@ -31,6 +40,8 @@ type pricesView struct {
 	Status   pricing.Status `json:"status"`
 	AutoSync bool           `json:"auto_sync"`
 	Models   []priceRow     `json:"models"`
+	// Targets 是可以被参照的模型（有价格、自己不按别的模型计价）：号池里的模型和有官方价、手动价的型号，按名字排序。
+	Targets []priceTarget `json:"targets"`
 }
 
 func (s *Service) pricesView(ctx context.Context) (*pricesView, error) {
@@ -54,18 +65,35 @@ func (s *Service) pricesView(ctx context.Context) (*pricesView, error) {
 		}
 	}
 	out := make([]priceRow, 0, len(rows))
+	names := map[string]bool{}
 	for _, row := range rows {
 		sort.Strings(row.IDs)
 		if e, ok := book.Manual(row.Model); ok {
 			row.Manual = &e
+			if ref := e.Price.Ref; ref != "" {
+				if p, ok := book.Effective(ref); ok {
+					row.Ref = &priceTarget{Model: ref, Price: p}
+				}
+			}
 		}
 		if e, ok := book.Official(row.Model); ok {
 			row.Official = &e
 		}
 		out = append(out, *row)
+		names[row.Model] = true
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Model < out[j].Model })
-	return &pricesView{Status: status, AutoSync: s.cfg.PriceSync, Models: out}, nil
+	for _, e := range book.Entries() {
+		names[e.Model] = true
+	}
+	targets := []priceTarget{}
+	for name := range names {
+		if p, ok := book.Effective(name); ok {
+			targets = append(targets, priceTarget{Model: name, Price: p})
+		}
+	}
+	sort.Slice(targets, func(i, j int) bool { return targets[i].Model < targets[j].Model })
+	return &pricesView{Status: status, AutoSync: s.cfg.PriceSync, Models: out, Targets: targets}, nil
 }
 
 func (s *Service) writePrices(w http.ResponseWriter, r *http.Request) {
@@ -124,12 +152,13 @@ type manualBand struct {
 	} `json:"long"`
 }
 
-// manualPriceRequest 是手动设价：各服务档位，没设的档位用官方价。
+// manualPriceRequest 是手动设价：各服务档位，没设的档位用官方价；或者只写 ref，按那个模型计价。
 type manualPriceRequest struct {
 	Standard  *manualBand `json:"standard"`
 	Flex      *manualBand `json:"flex"`
 	Fast      *manualBand `json:"fast"`
 	Ultrafast *manualBand `json:"ultrafast"`
+	Ref       string      `json:"ref"`
 }
 
 func (req manualPriceRequest) price() pricing.Price {
@@ -143,10 +172,12 @@ func (req manualPriceRequest) price() pricing.Price {
 		}
 		return b
 	}
-	return pricing.Price{Standard: band(req.Standard), Flex: band(req.Flex), Fast: band(req.Fast), Ultrafast: band(req.Ultrafast)}
+	return pricing.Price{Standard: band(req.Standard), Flex: band(req.Flex), Fast: band(req.Fast), Ultrafast: band(req.Ultrafast),
+		Ref: strings.TrimSpace(req.Ref)}
 }
 
-// adminSetPrice 手动设置一个模型（号池里的模型名）的价格，设了的档位优先于官方价；之后补算还没算费用的用量记录。
+// adminSetPrice 手动设置一个模型（号池里的模型名）的价格，设了的档位优先于官方价，或者按别的模型计价；之后补算
+// 还没算费用的用量记录。
 func (s *Service) adminSetPrice(w http.ResponseWriter, r *http.Request) {
 	model := chi.URLParam(r, "model")
 	var req manualPriceRequest
@@ -159,7 +190,13 @@ func (s *Service) adminSetPrice(w http.ResponseWriter, r *http.Request) {
 		adminError(w, http.StatusBadRequest, "模型名只能包含字母、数字和 . _ : -")
 		return
 	case errors.Is(err, pricing.ErrInvalidPrice):
-		adminError(w, http.StatusBadRequest, "至少设一个档位；单价不能为负，输入和输出不能都为 0，最多 100 万美元；长上下文阈值要大于 0")
+		adminError(w, http.StatusBadRequest, "至少设一个档位（按别的模型计价时不设档位）；单价不能为负，输入和输出不能都为 0，最多 100 万美元；长上下文阈值要大于 0")
+		return
+	case errors.Is(err, pricing.ErrInvalidRef):
+		adminError(w, http.StatusBadRequest, "参照的模型要有价格，不能是它自己，也不能是按别的模型计价的模型")
+		return
+	case errors.Is(err, pricing.ErrReferenced):
+		adminError(w, http.StatusBadRequest, "有模型按 "+model+" 计价，它不能再按别的模型计价")
 		return
 	case err != nil:
 		adminError(w, http.StatusInternalServerError, err.Error())

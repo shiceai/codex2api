@@ -59,8 +59,16 @@ export function tierLabel(tier: string | undefined): string {
   return band ? bandNames[band] : tier
 }
 
-// effectiveBand 返回价格页一行在一个档位上生效的价格和来源：手动价优先，没有时为官方价，都没有为 null。
-export function effectiveBand(row: PriceRow, band: PriceBandName): { band: PriceBand; source: PriceSource } | null {
+// refOf 返回价格页一行按哪个模型计价，不是时为空串。
+export const refOf = (row: PriceRow) => row.manual?.price.ref ?? ''
+
+// effectiveBand 返回价格页一行在一个档位上生效的价格和来源：按别的模型计价时是那个模型的价格（来源 ref），否则
+// 手动价优先，没有时为官方价；都没有为 null。
+export function effectiveBand(row: PriceRow, band: PriceBandName): { band: PriceBand; source: PriceSource | 'ref' } | null {
+  if (refOf(row)) {
+    const b = row.ref?.price[band]
+    return b ? { band: b, source: 'ref' } : null
+  }
   const manual = row.manual?.price[band]
   if (manual) return { band: manual, source: 'manual' }
   const official = row.official?.price[band]

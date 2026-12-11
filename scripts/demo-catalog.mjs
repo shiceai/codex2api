@@ -28,7 +28,13 @@ const catalog = {
   models: source.models.map((m) => ({
     id: m.id, name: m.name, max_input_tokens: m.max_input_tokens, max_output_tokens: m.max_output_tokens,
   })),
-  prices: { status: prices.status, auto_sync: prices.auto_sync, models: prices.models },
+  // 价格只留官方价：手动价（含按其他模型计价）是这台服务自己的设置，演示后端另有自己的。
+  prices: {
+    status: prices.status,
+    auto_sync: prices.auto_sync,
+    models: prices.models.map((r) => ({ ...r, manual: null, ref: null })),
+    targets: prices.targets,
+  },
   model_names: await get('/models'),
 }
 
