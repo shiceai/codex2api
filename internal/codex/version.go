@@ -44,9 +44,14 @@ func (a *Adapter) ClientVersion() string {
 	return baseClientVersion
 }
 
-// userAgent 是现在的客户端 UA："originator/版本 (系统 系统版本; 架构) 终端"。
+// userAgent 是非生成请求（models、令牌、额度）的客户端 UA：按画像拼，不带生成请求的应用后缀。
 func (a *Adapter) userAgent() string {
-	return clientOriginator + "/" + a.ClientVersion() + " (Linux 6.8.0; x86_64) unknown"
+	return a.profile().userAgent(a.ClientVersion(), false)
+}
+
+// userAgentGen 是生成请求和 WebSocket 握手的 UA：末尾多 "(<originator>; <版本>)"（实抓）。
+func (a *Adapter) userAgentGen() string {
+	return a.profile().userAgent(a.ClientVersion(), true)
 }
 
 // CheckVersion 查一次 npm 上的正式版，比现在声明的新就换用。

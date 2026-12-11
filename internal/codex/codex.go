@@ -305,6 +305,8 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Accoun
 // （按账号映射），请求 ID、安装身份、路由提示，账号的 Cookie。
 func (a *Adapter) generationHeaders(h http.Header, c *credential, req *upstream.Request, sent []byte, accountID int64) {
 	a.modelHeaders(h, c)
+	// 生成请求和 WebSocket 握手的 UA 带应用后缀（实抓），models 不带，所以这里覆盖 modelHeaders 设的 UA。
+	h.Set("User-Agent", a.userAgentGen())
 	a.forwardHeaders(h, req.Header, c.InstallationID, accountID)
 	// 官方 CLI 的请求 ID 就是会话 ID（实抓）；客户端没给时依次用线程 ID、会话 ID（都已映射），再没有就随机生成。
 	if h.Get("X-Client-Request-Id") == "" {

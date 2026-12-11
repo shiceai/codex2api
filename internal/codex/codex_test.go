@@ -334,7 +334,7 @@ func TestSend(t *testing.T) {
 	}
 	h := f.lastHeader
 	for k, want := range map[string]string{"Authorization": "Bearer at-live", "Chatgpt-Account-Id": "acct-1", "Originator": clientOriginator,
-		"Version": baseClientVersion, "User-Agent": "codex_cli_rs/" + baseClientVersion + " (Linux 6.8.0; x86_64) unknown", "Accept": "text/event-stream", "Content-Encoding": "zstd",
+		"Version": baseClientVersion, "User-Agent": "codex_cli_rs/" + baseClientVersion + " (Mac OS 15.7.2; arm64) xterm-256color (codex_cli_rs; " + baseClientVersion + ")", "Accept": "text/event-stream", "Content-Encoding": "zstd",
 		"X-Codex-Installation-Id": "inst-1", "X-Codex-Routing-Hint": "model=gpt-5.5;tier=priority"} {
 		if got := h.Get(k); got != want {
 			t.Errorf("请求头 %s = %q，应为 %q", k, got, want)

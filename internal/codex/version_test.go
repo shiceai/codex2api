@@ -102,7 +102,7 @@ func TestCheckVersion(t *testing.T) {
 	}
 	h := http.Header{}
 	a.modelHeaders(h, &credential{AccessToken: "at", AccountID: "acct"})
-	if h.Get("Version") != "0.180.0" || h.Get("User-Agent") != "codex_cli_rs/0.180.0 (Linux 6.8.0; x86_64) unknown" {
+	if h.Get("Version") != "0.180.0" || h.Get("User-Agent") != "codex_cli_rs/0.180.0 (Mac OS 15.7.2; arm64) xterm-256color" {
 		t.Fatalf("headers: %v", h)
 	}
 
