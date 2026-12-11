@@ -35,7 +35,7 @@ func TestClientSession(t *testing.T) {
 }
 
 // 端到端：用量详情的会话一节记下按什么认的对话：Claude Code 的会话头和子代理、通用会话头、请求体的
-// prompt_cache_key；都没有时不粘，不记。
+// prompt_cache_key；都没有时按对话开头的内容。
 func TestSessionSourceInUsage(t *testing.T) {
 	svc, _ := newTestService(t)
 	srv := httptest.NewServer(svc.Router())
@@ -80,8 +80,8 @@ func TestSessionSourceInUsage(t *testing.T) {
 	if len(logs.Records) != len(reqs) {
 		t.Fatalf("records = %d", len(logs.Records))
 	}
-	// 列表按时间倒序；空表示不粘。
-	want := []string{"", store.SessionPromptCacheKey, store.SessionHeader, store.SessionClaudeCodeAgent, store.SessionClaudeCode}
+	// 列表按时间倒序；没有会话标识的按对话开头的内容。
+	want := []string{store.SessionContent, store.SessionPromptCacheKey, store.SessionHeader, store.SessionClaudeCodeAgent, store.SessionClaudeCode}
 	for i, rec := range logs.Records {
 		var one struct {
 			Record struct {
@@ -90,12 +90,6 @@ func TestSessionSourceInUsage(t *testing.T) {
 		}
 		decode(t, doReq(t, srv, http.MethodGet, fmt.Sprintf("/api/admin/usage/logs/%d", rec.ID), nil, ""), &one)
 		a := one.Record.Detail.Affinity
-		if want[i] == "" {
-			if a != nil {
-				t.Fatalf("record %d: no session should not be sticky: %+v", i, a)
-			}
-			continue
-		}
 		if a == nil || a.Source != want[i] || a.Result != "new" {
 			t.Fatalf("record %d: affinity = %+v, want source %s", i, a, want[i])
 		}

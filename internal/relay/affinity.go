@@ -16,7 +16,7 @@ import (
 // 会话粘性：同一对话优先用上次的账号。上游的隐式缓存按账号，换号就命中不了；绑了代理时还会在几个出口之间跳。
 //
 // 对话按"API Key + 请求的模型名 + 会话标识"认：会话标识由入站给（Claude Code 的会话头、X-Session-Id、
-// prompt_cache_key，见 Request.Session），没有时不粘。记下对话绑定的账号。只在内存里，闲置超过 Policy.StickyTTL 失效，最多 affinityLimit
+// prompt_cache_key，见 Request.Session），没有时按对话开头的内容（Request.ContentKey），也没有时不粘。记下对话绑定的账号。只在内存里，闲置超过 Policy.StickyTTL 失效，最多 affinityLimit
 // 个对话，重启后清空（对话重新选号）。
 //
 // 绑定的账号这次接不了时换号：它在 pool.HoldWindow 内能恢复（并发满、短冷却、代理暂停）就只是临时借号，
@@ -106,15 +106,23 @@ func (s *affinityStore) touch(key string, now time.Time) {
 	}
 }
 
-// affinityKey 返回请求所属对话的粘性键和认对话的依据（store.Session*）：客户端给的会话标识，没给时不粘（返回空）。
-// 依据也进哈希，不同来源的标识不会撞在一起。
+// affinityKey 返回请求所属对话的粘性键和认对话的依据（store.Session*）：客户端给的会话标识，没给时按对话开头的内容，
+// 都没有时不粘（返回空）。依据也进哈希，不同来源的标识不会撞在一起。
 func affinityKey(req Request) (key, source string) {
 	id, source := req.Session, req.SessionSource
+	if id == "" {
+		id, source = req.ContentKey, store.SessionContent
+	}
 	if id == "" {
 		return "", ""
 	}
 	sum := sha256.Sum256([]byte(fmt.Sprintf("key:%d", req.APIKeyID) + "\x00" + req.Model + "\x00" + source + "\x00" + id))
 	return hex.EncodeToString(sum[:16]), source
+}
+
+// waitPrefer 报告绑定的账号并发满时要不要先等它：严格方式才等，按内容认的对话不等（开头相同的不一定是同一个对话）。
+func waitPrefer(p Policy, source string) bool {
+	return p.Sticky == StickyStrict && source != store.SessionContent
 }
 
 // affinityDetail 是用量详情里的会话粘性：prefer 是绑定的账号（0 表示新对话），lease 是这次选中的账号，

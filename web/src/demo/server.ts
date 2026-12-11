@@ -444,17 +444,18 @@ function fakeRecord(at: number): UsageRecord {
   const price = ok ? priceOf(m.id, serviceTier) : null
   const cost = price ? demoCost(price, { ...tokens, searches }) : undefined
   // 会话粘性的依据：Claude Code 带会话头（部分是子代理），Codex 在 prompt_cache_key 里带会话 ID，SDK 部分带 X-Session-Id
-  // 或 prompt_cache_key；其余没有会话标识，不粘
-  const affinitySource = client === 'claude_code' ? (rand() < 0.2 ? 'claude_code_agent' as const : 'claude_code' as const)
+  // 或 prompt_cache_key；其余没有会话标识，按对话开头的内容粘（不算对话，上游不走 WebSocket）
+  const sessionSource = client === 'claude_code' ? (rand() < 0.2 ? 'claude_code_agent' as const : 'claude_code' as const)
     : client === 'codex' ? 'prompt_cache_key' as const
     : client === 'sdk' && rand() < 0.4 ? 'header' as const : client === 'openai' && rand() < 0.5 ? 'prompt_cache_key' as const : undefined
+  const affinitySource = sessionSource ?? ('content' as const)
   const reasoning = client === 'claude_code' ? (m === demoModels.small ? '' : m === demoModels.large ? 'high' : 'medium')
     : client === 'codex' ? weighted([['medium', 3], ['high', 2]])
     : client === 'sdk' && m !== demoModels.small ? weighted([['', 2], ['adaptive', 2], ['budget:4096', 1]])
     : client === 'openai' && m !== demoModels.small ? weighted([['', 3], ['medium', 1], ['high', 1]]) : ''
   // 连接方式：Codex 多数经 WebSocket 连进来；认得出对话的请求上游多走 WebSocket，多数复用连接，Codex 的历史带条目 ID，
   // 复用时多数只发新增内容；其余走 HTTP/2
-  const upWS = !!affinitySource && rand() < 0.9
+  const upWS = !!sessionSource && rand() < 0.9
   const reused = upWS && rand() < 0.8
   const transport = {
     client: client === 'codex' && rand() < 0.7 ? 'websocket' : 'http',

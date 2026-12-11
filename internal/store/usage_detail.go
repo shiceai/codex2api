@@ -94,12 +94,13 @@ type UsageAffinity struct {
 	Source        string `json:"source,omitempty"`
 }
 
-// 会话粘性认对话的依据（UsageAffinity.Source）：客户端给的会话标识，没有时不粘。
+// 会话粘性认对话的依据（UsageAffinity.Source）：客户端给的会话标识，没有时按对话开头的内容。
 const (
 	SessionClaudeCode      = "claude_code"       // 请求头 X-Claude-Code-Session-Id
 	SessionClaudeCodeAgent = "claude_code_agent" // 同上，另有 X-Claude-Code-Agent-Id（子代理）
 	SessionHeader          = "header"            // 请求头 X-Session-Id
 	SessionPromptCacheKey  = "prompt_cache_key"  // OpenAI 请求体的 prompt_cache_key
+	SessionContent         = "content"           // 没有会话标识时按对话开头的内容（只用来选号，见 relay.Request.ContentKey）
 )
 
 // UsageCost 是一条用量的费用和算法。单价是美元每百万 token，按百万分之一美元存整数。

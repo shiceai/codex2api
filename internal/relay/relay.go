@@ -349,6 +349,9 @@ type Request struct {
 	// SessionSource 是它的来源（store.SessionClaudeCode 等），记进用量详情。
 	Session       string
 	SessionSource string
+	// ContentKey 是没有会话标识时按对话开头的内容算的指纹（入站给，见 server.contentKey）：会话粘性按它认对话，但开头
+	// 一字不差的不同对话也会认成一个，所以只按优先粘（见 waitPrefer），也不当对话标识交给上游（不影响续接）。
+	ContentKey string
 	// Header 是客户端的请求头（已去掉下游的鉴权头和 Cookie），原样交给上游适配（见 upstream.Request.Header）。
 	Header http.Header
 	// ClientWebSocket 为 true 时客户端经 WebSocket 连进来（见 upstream.Request.ClientWebSocket），记进用量详情。
@@ -537,13 +540,13 @@ func (r *Relay) generate(ctx context.Context, req Request, cfg *runtimeConfig, t
 		if held != nil {
 			lease, held = held, nil
 		} else {
-			lease, err = r.acquire(ctx, scope, model, tried, prefer, p.Sticky == StickyStrict, &refreshed, p.SlotWait)
+			lease, err = r.acquire(ctx, scope, model, tried, prefer, waitPrefer(p, stickySource), &refreshed, p.SlotWait)
 			// 选不到账号、而最早恢复的账号很快就能用：等到那时再选一轮，试过的账号也重新参与。
 			for err != nil && waitCooldown(ctx, err, readyAt, &waitLeft, tr, model) {
 				clear(tried)
 				readyAt = time.Time{}
 				attemptStart = time.Now()
-				lease, err = r.acquire(ctx, scope, model, tried, prefer, p.Sticky == StickyStrict, &refreshed, p.SlotWait)
+				lease, err = r.acquire(ctx, scope, model, tried, prefer, waitPrefer(p, stickySource), &refreshed, p.SlotWait)
 			}
 		}
 		acquireDur := time.Since(attemptStart)

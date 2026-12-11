@@ -29,10 +29,11 @@ type streamConverter interface {
 	Err() error
 }
 
-// generateConverted 检查 Key 的模型限制和额度后交给执行层，把返回的 Responses 结果转回入站接口的格式：非流式用
+// generateConverted 没有会话标识时按内容认对话（见 withContentAffinity），检查 Key 的模型限制和额度后交给执行层，把返回的 Responses 结果转回入站接口的格式：非流式用
 // convertFinal 转响应对象，流式用 newStreamer 创建的转换器，上游太久没数据时补 ping。
 func (s *Service) generateConverted(w http.ResponseWriter, r *http.Request, req relay.Request, start time.Time,
 	convertFinal func(raw []byte) ([]byte, error), newStreamer func(out io.Writer) streamConverter, ping []byte) {
+	withContentAffinity(&req)
 	if !keyAllowsModel(apiKeyFromContext(r.Context()), req.Model) {
 		s.relay.RecordRejected(r.Context(), req, start, http.StatusForbidden,
 			relay.KindModelNotAllowed, "model "+req.Model+" is not allowed for this API key")

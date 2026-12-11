@@ -139,6 +139,7 @@ const affinitySources: Record<string, string> = {
   claude_code_agent: '按 Claude Code 子代理',
   header: '按 X-Session-Id',
   prompt_cache_key: '按 prompt_cache_key',
+  content: '按对话开头的内容',
 }
 
 // clientWS 表示客户端经 WebSocket 连进来（这样的请求都是流式的，列表里用"ws"代替"流"标签）。

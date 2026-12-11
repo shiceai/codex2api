@@ -250,15 +250,18 @@ Plus、Team 等为 5，Pro、Business、Enterprise 为 10（设置里分别是 F
 3. `prompt_cache_key`：OpenAI 接口（Chat Completions、Responses）请求体里的缓存路由字段，同一个值的请求认作一个对话；
    Codex 在这里填会话 ID。
 
-都没有时不粘，每个请求按选号方式选账号。Anthropic Messages 和 Chat Completions 的请求体里没有 `prompt_cache_key` 时，
-请求头的会话标识也作为上游的缓存路由键发出去。
+都没有时按对话开头的内容认：instructions、第一条用户消息之前的 system 和 developer 消息、第一条用户消息的文字都相同的
+请求认作一个对话，后面的消息和工具不算。开头一字不差的不同对话也会认成一个，所以这样认的对话只用来选号：即使方式是严格也按
+"优先"处理，不当上游的对话标识（不走上游 WebSocket、不增量续接）。没有带文字的用户消息时不粘。
+
+Anthropic Messages 和 Chat Completions 的请求体里没有 `prompt_cache_key` 时，请求头的会话标识也作为上游的缓存路由键发出去。
 
 用量详情的"会话"一行显示沿用绑定的账号、临时借号、换号并改绑还是新对话，以及按什么认的对话。绑定只在内存里，
 重启后对话重新选号。
 
 ## 上游 WebSocket
 
-默认开，在"设置 → 账号调度 → 流式"里关。认得出对话（见[会话粘性](#会话粘性)）的请求和官方 Codex CLI 一样经 WebSocket
+默认开，在"设置 → 账号调度 → 流式"里关。带会话标识（见[会话粘性](#会话粘性)，按内容认的不算）的请求和官方 Codex CLI 一样经 WebSocket
 发给上游：同一账号、同一对话、同一模型复用一条连接，闲置 5 分钟或用满 55 分钟后关掉。客户端感觉不到区别，响应照常按各接口
 的格式返回，额度和轮次状态也照常更新。
 

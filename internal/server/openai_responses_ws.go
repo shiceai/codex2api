@@ -384,6 +384,7 @@ func (s *Service) serveWSRequest(ctx context.Context, r *http.Request, c *wsClie
 		req.Header.Del(headerTurnState)
 	}
 	withPromptCacheKey(&req, in.Get("prompt_cache_key").String())
+	withContentAffinity(&req)
 	if !keyAllowsModel(rec, model) {
 		msg := "model " + model + " is not allowed for this API key"
 		s.relay.RecordRejected(ctx, req, start, http.StatusForbidden, relay.KindModelNotAllowed, msg)

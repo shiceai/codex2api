@@ -197,3 +197,57 @@ func TestAffinityKeyScope(t *testing.T) {
 		t.Fatal("same session should give the same key")
 	}
 }
+
+// 没有会话标识时按内容指纹粘：同一个指纹的请求粘在同一个账号上，用量详情记"按内容"；内容指纹和同值的会话标识认成不同
+// 对话；按内容认的对话在严格方式下也不等绑定的账号。
+func TestContentAffinity(t *testing.T) {
+	e := stickyEnv(t, "a", "b")
+	e.setCatalog("a", "m1")
+	e.setCatalog("b", "m1")
+	byContent := func(fp string) Request {
+		return Request{Body: reqBody("m1"), Model: "m1", ContentKey: fp}
+	}
+	served := map[string]bool{}
+	for c := range 4 {
+		var first string
+		for n := 1; n <= 3; n++ {
+			status, _, rt, err := e.generateReq(context.Background(), byContent(fmt.Sprintf("fp %d", c)))
+			if err != nil || status != http.StatusOK {
+				t.Fatalf("content %d turn %d: %d %v", c, n, status, err)
+			}
+			if n == 1 {
+				first = rt
+			} else if rt != first {
+				t.Fatalf("content %d turn %d moved from %s to %s", c, n, first, rt)
+			}
+		}
+		served[first] = true
+	}
+	if len(served) != 2 {
+		t.Fatalf("different contents should spread over accounts: %v", served)
+	}
+	if _, _, _, err := e.generateReq(withRequestID("content-detail"), byContent("fp 0")); err != nil {
+		t.Fatal(err)
+	}
+	_, d := e.usageByRequest("content-detail")
+	if d.Affinity == nil || d.Affinity.Result != AffinityHit || d.Affinity.Source != store.SessionContent {
+		t.Fatalf("affinity detail: %+v", d.Affinity)
+	}
+
+	key, source := affinityKey(byContent("x"))
+	if source != store.SessionContent || key == "" || key == keyOf(turn("x")) {
+		t.Fatalf("content key %q source %q", key, source)
+	}
+	// 会话标识优先。
+	if _, source := affinityKey(Request{Session: "s", SessionSource: store.SessionHeader, ContentKey: "x"}); source != store.SessionHeader {
+		t.Fatalf("session should win, got %s", source)
+	}
+	strict := Policy{Sticky: StickyStrict}
+	if !waitPrefer(strict, store.SessionHeader) || waitPrefer(strict, store.SessionContent) || waitPrefer(Policy{Sticky: StickyPreferred}, store.SessionHeader) {
+		t.Fatal("waitPrefer")
+	}
+	// 内容指纹不当对话标识。
+	if conversationID(7, byContent("x").Session) != "" {
+		t.Fatal("content key leaked into the conversation id")
+	}
+}
