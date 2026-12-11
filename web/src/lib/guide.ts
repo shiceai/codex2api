@@ -33,11 +33,12 @@ export interface GuideClient {
   id: string
   label: string
   intro: string // 一句话步骤
+  steps?: string[] // 没有代码时的分步说明（Cherry Studio）
   snippets: Snippet[]
   notes: string[] // 要点，最多三条
 }
 
-// buildClients 按接口地址、Key、模型生成各客户端的示例。base 不带结尾的 /。入站接口目前只有 OpenAI Responses。
+// buildClients 按接口地址、Key、模型生成各客户端的示例。base 不带结尾的 /。
 export function buildClients(base: string, key: string, model: string): GuideClient[] {
   const k = key || keyPlaceholder
   return [
@@ -47,27 +48,78 @@ export function buildClients(base: string, key: string, model: string): GuideCli
       intro: '把 Key 放进环境变量 CODEX2API_KEY，再在 ~/.codex/config.toml 里加一个服务商。',
       snippets: [
         { label: 'bash / zsh', code: `export CODEX2API_KEY=${k}` },
+        { label: 'PowerShell', code: `$env:CODEX2API_KEY = "${k}"` },
         {
           label: '~/.codex/config.toml',
-          code: `model = "${model}"\nmodel_provider = "codex2api"\n\n[model_providers.codex2api]\nname = "Codex2API"\nbase_url = "${base}/v1"\nenv_key = "CODEX2API_KEY"\nwire_api = "responses"`,
+          code: `model = "${model}"\nmodel_provider = "codex2api"\n\n[model_providers.codex2api]\nname = "Codex2API"\nbase_url = "${base}/v1"\nenv_key = "CODEX2API_KEY"\nwire_api = "responses"\nsupports_websockets = true\nmodel_catalog_url = "${base}/v1/models"`,
         },
       ],
-      notes: ['思考强度跟 model_reasoning_effort，原样交给上游。'],
+      notes: [
+        'supports_websockets 让 CLI 经 WebSocket 连，同一会话复用连接、只发新增的内容；经反向代理时要转发升级请求。',
+        'model_catalog_url 让 CLI 用网关的模型目录（能力、推理档位和上游一致）。',
+        '思考强度跟 model_reasoning_effort，原样交给上游。',
+      ],
+    },
+    {
+      id: 'claude-code',
+      label: 'Claude Code',
+      intro: `先在"设置 → 模型 → 模型别名"里加一条 claude-* => ${model}，再设好两个环境变量启动 Claude Code。`,
+      snippets: [
+        { label: 'bash / zsh', code: `export ANTHROPIC_BASE_URL=${base}\nexport ANTHROPIC_AUTH_TOKEN=${k}\nclaude` },
+        { label: 'PowerShell', code: `$env:ANTHROPIC_BASE_URL = "${base}"\n$env:ANTHROPIC_AUTH_TOKEN = "${k}"\nclaude` },
+      ],
+      notes: [
+        'Claude Code 默认发 claude-* 模型名，没有别名时找不到模型；也可以用 ANTHROPIC_MODEL 直接写号池里的模型名。',
+        'Key 要放在 ANTHROPIC_AUTH_TOKEN：放在 ANTHROPIC_API_KEY 时，没登录过的 Claude Code 会提示 Not logged in。',
+        '思考强度和思考预算换成上游的推理档位，WebSearch 转成上游的联网搜索。',
+      ],
     },
     {
       id: 'openai',
       label: 'OpenAI SDK',
-      intro: 'Base URL 填接口地址加 /v1，API Key 填你的 Key，用 Responses 接口。',
+      intro: 'Base URL 填接口地址加 /v1，API Key 填你的 Key。Responses 和 Chat Completions 都能用。',
       snippets: [
         {
-          label: 'Python',
+          label: 'Responses',
           code: `from openai import OpenAI\n\nclient = OpenAI(base_url="${base}/v1", api_key="${k}")\nresp = client.responses.create(\n    model="${model}",\n    input="你好",\n)\nprint(resp.output_text)`,
+        },
+        {
+          label: 'Chat Completions',
+          code: `resp = client.chat.completions.create(\n    model="${model}",\n    messages=[{"role": "user", "content": "你好"}],\n)\nprint(resp.choices[0].message.content)`,
         },
       ],
       notes: [
-        '要思考时传 reasoning={"effort": "high"}。',
+        '要思考时 Responses 传 reasoning={"effort": "high"}，Chat Completions 传 reasoning_effort，思考摘要在 reasoning_content。',
+        'Responses 只支持无状态的用法：每轮带上完整对话。',
         '客户端用的模型名不在号池里时，在"设置 → 模型 → 模型别名"里加规则映射。',
       ],
+    },
+    {
+      id: 'anthropic',
+      label: 'Anthropic SDK',
+      intro: 'base_url 填接口地址（不带 /v1），api_key 填你的 Key。',
+      snippets: [
+        {
+          label: 'Python',
+          code: `from anthropic import Anthropic\n\nclient = Anthropic(base_url="${base}", api_key="${k}")\nresp = client.messages.create(\n    model="${model}",\n    max_tokens=1024,\n    messages=[{"role": "user", "content": "你好"}],\n)\nprint(resp.content[0].text)`,
+        },
+      ],
+      notes: ['要思考时传 thinking 或 output_config.effort；思考块带签名，多轮对话时原样带回。'],
+    },
+    {
+      id: 'cherry-studio',
+      label: 'Cherry Studio',
+      intro: '在"设置 → 模型服务"里添加一个提供商。',
+      steps: [
+        '提供商类型选 OpenAI-Response（或 OpenAI）。',
+        `API 地址填 ${base}。`,
+        'API 密钥填你的 Key，点"管理"拉取模型列表，勾选要用的模型。',
+      ],
+      snippets: [
+        { label: 'API 地址', code: base },
+        { label: 'API 密钥', code: k },
+      ],
+      notes: [],
     },
     {
       id: 'curl',
@@ -77,6 +129,14 @@ export function buildClients(base: string, key: string, model: string): GuideCli
         {
           label: 'Responses',
           code: `curl ${base}/v1/responses \\\n  -H "Authorization: Bearer ${k}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${model}","input":"你好"}'`,
+        },
+        {
+          label: 'Chat Completions',
+          code: `curl ${base}/v1/chat/completions \\\n  -H "Authorization: Bearer ${k}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${model}","messages":[{"role":"user","content":"你好"}]}'`,
+        },
+        {
+          label: 'Anthropic Messages',
+          code: `curl ${base}/v1/messages \\\n  -H "x-api-key: ${k}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${model}","max_tokens":1024,"messages":[{"role":"user","content":"你好"}]}'`,
         },
       ],
       notes: [],

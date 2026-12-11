@@ -86,6 +86,9 @@ const client = computed({
         <Card>
           <CardContent class="space-y-4 text-sm">
             <p>{{ c.intro }}</p>
+            <ol v-if="c.steps" class="list-decimal space-y-1 pl-5">
+              <li v-for="s in c.steps" :key="s">{{ s }}</li>
+            </ol>
             <CodeBlock v-for="s in c.snippets" :key="s.label" :label="s.label" :code="s.code" />
             <ul v-if="c.notes.length" class="list-disc space-y-1 pl-5 text-muted-foreground">
               <li v-for="n in c.notes" :key="n">{{ n }}</li>
