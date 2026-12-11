@@ -124,7 +124,8 @@ Responses 是上游的格式，请求体基本原样发出，只按 Codex 的要
 - 上游总是流式返回：客户端要非流式时网关收完整个事件流再回响应对象，流式时事件原样转发。上游的 `response.metadata`
   事件（内容审核元数据，公开 API 没有）只转给官方 Codex 客户端（请求带 `originator` 头，CLI 和 IDE 插件都带），别的
   客户端收不到（OpenAI SDK 的流式助手遇到不认识的事件会报错）；Chat、Anthropic 接口忽略这个事件。事件里带的响应头去掉
-  凭据、Cookie、账号身份和逐跳头。
+  凭据、Cookie、账号身份、逐跳头和上游的模型目录版本 `x-models-etag`（网关的目录经过筛选、不带版本，CLI 拿到上游的
+  版本会以为目录变了，每个响应后都重新下载一次目录）。
 - **会话**：`prompt_cache_key` 当作会话标识（Codex 填会话 ID）。
 - **Codex 请求头**：客户端带的 Codex 协议头转给上游：`session-id`、`thread-id`、`x-client-request-id`、`x-codex-` 开头的
   （窗口 ID、turn metadata、轮次状态、测试功能、要省略的字段等），以及 `x-openai-internal-codex-responses-lite`、

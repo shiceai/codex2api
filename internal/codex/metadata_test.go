@@ -6,12 +6,12 @@ import (
 	"testing"
 )
 
-// response.metadata 的 headers 去掉凭据、账号身份和逐跳头（含 Connection 点名的），其余头和字段保留；
+// response.metadata 的 headers 去掉凭据、账号身份、逐跳头（含 Connection 点名的）和目录版本标记，其余头和字段保留；
 // 别的事件、没有 headers、没有要去掉的头时原样交出（返回 nil）。
 func TestStripMetadataHeaders(t *testing.T) {
 	data := `{"type":"response.metadata","response_id":"resp_1","metadata":{"type":"safety_buffering","note":"<a&b>"},` +
 		`"headers":{"x-codex-turn-state":"state-1","Chatgpt-Account-Id":"acct-1","set-cookie":["a=b"],` +
-		`"connection":"keep-alive, X-Hop","x-hop":"1","x-request-id":"req-1"}}`
+		`"connection":"keep-alive, X-Hop","x-hop":"1","x-request-id":"req-1","x-models-etag":"W/\"e\""}}`
 	got := stripMetadataHeaders("response.metadata", []byte(data))
 	var ev struct {
 		Type     string            `json:"type"`

@@ -13,7 +13,8 @@ import (
 //     这个事件，别的客户端不认（OpenAI SDK 的流式助手遇到不认识的事件会报错），不交给它们（见 clientRewrite）。Chat、
 //     Anthropic 入站转换时也忽略。
 //   - 事件带 headers 时，去掉不该给客户端的：逐跳头和 Connection 里点名的头、内容头、凭据和 Cookie、账号和组织身份、
-//     安装身份和轮次元数据。
+//     安装身份和轮次元数据，以及上游的模型目录版本标记（x-models-etag）：网关给 CLI 的目录经过筛选和改写，不带
+//     ETag，CLI 拿到上游的标记会以为目录变了，每个响应后都重新取一次（几百 KB）。
 
 // hiddenHeaders 是 response.metadata 的 headers 里不交给客户端的头（小写）。
 var hiddenHeaders = map[string]bool{
@@ -28,6 +29,8 @@ var hiddenHeaders = map[string]bool{
 	"chatgpt-account-id": true, "chatgpt-organization-id": true, "chatgpt-org-id": true, "chatgpt-project-id": true,
 	"openai-organization": true, "openai-project": true, "x-openai-organization": true, "x-openai-project": true,
 	"x-codex-installation-id": true, "x-codex-turn-metadata": true,
+	// 上游的模型目录版本标记
+	"x-models-etag": true,
 }
 
 // clientRewrite 返回交给这个客户端（h 是它的请求头）的事件流的改写钩子：官方 Codex 客户端的只去掉 headers 里不该给的

@@ -3,8 +3,10 @@ package codex
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/shiceai/codex2api/internal/upstream"
@@ -50,8 +52,8 @@ func TestPrewarm(t *testing.T) {
 	}
 }
 
-// 客户端是 WebSocket 时轮次状态写成 codex.response.metadata 事件：上游 WebSocket 上的照转，HTTP 响应头里的放在
-// 事件流最前面；不是时不转（HTTP 客户端从响应头拿）。
+// 客户端是 WebSocket 时轮次状态写成 codex.response.metadata 事件：上游 WebSocket 上的照转（去掉目录版本标记），
+// HTTP 响应头里的放在事件流最前面；不是时不转（HTTP 客户端从响应头拿）。
 func TestClientWebSocketTurnState(t *testing.T) {
 	ctx := context.Background()
 	f := &wsBackend{postTurnState: "ts-http"}
@@ -73,6 +75,16 @@ func TestClientWebSocketTurnState(t *testing.T) {
 	req.ClientWebSocket = true
 	if types := send(req); !slices.Contains(types, "codex.response.metadata") {
 		t.Fatalf("上游 WebSocket 的轮次状态应转给 WebSocket 客户端：%v", types)
+	}
+	// 转给客户端的事件里没有上游的目录版本标记（网关的目录不带 ETag，CLI 拿到会每次重取目录）。
+	req = wsRequest("c", "[]", nil)
+	req.ClientWebSocket = true
+	call, err := a.Send(ctx, hc, wsAccount, "at", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := io.ReadAll(call.Stream); !strings.Contains(string(raw), "x-codex-turn-state") || strings.Contains(string(raw), "x-models-etag") {
+		t.Fatalf("应转轮次状态、不转目录版本标记：%s", raw)
 	}
 	req = wsRequest("c", "[]", nil)
 	req.ClientWebSocket, req.WebSocket = true, false
