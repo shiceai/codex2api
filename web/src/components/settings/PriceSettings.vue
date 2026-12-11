@@ -3,10 +3,9 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Pencil, RefreshCw, RotateCcw } from '@lucide/vue'
 import { toast } from 'vue-sonner'
-import { api, errorMessage, type MeteringView, type Price, type PriceRow, type PriceSourceStatus, type PricesView } from '@/api/client'
-import { cacheRates, fmtRate } from '@/lib/cost'
+import { api, errorMessage, type MeteringView, type PriceRow, type PriceSourceStatus, type PricesView } from '@/api/client'
+import { bandNames, bandOrder, cacheRates, effectiveBand, fmtRate } from '@/lib/cost'
 import { setMetering } from '@/lib/metering'
-import { officialModelId } from '@/lib/models'
 import { toastError } from '@/lib/toast'
 import { fmtAgo } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -21,8 +20,9 @@ import IconAction from '@/components/IconAction.vue'
 import LoadError from '@/components/LoadError.vue'
 import PriceDialog from './PriceDialog.vue'
 
-// 价格：上面是官方价格页的同步状态（可立即同步）和下游计费倍率（用量口径设置，用保存栏保存）；下面是号池里各模型家族的
-// 价格，有价格的列成表格，没有价格的排成标签，都可手动设价，手动价可恢复官方价。价格只用来估算用量的费用，不扣费。
+// 价格：上面是官方价格页的同步状态（可立即同步）和下游计费倍率（用量口径设置，用保存栏保存）；下面是号池里各模型的
+// 价格，有价格的列成表格（标准档、短上下文的单价），没有价格的排成标签，点一行打开价格弹窗看各档位、手动设价，手动价
+// 可恢复官方价。价格只用来估算用量的费用，不扣费。
 const router = useRouter()
 const view = ref<PricesView | null>(null)
 const loadError = ref('')
@@ -31,7 +31,7 @@ const busy = ref('')
 const editing = ref<PriceRow | null>(null)
 const dialogOpen = ref(false)
 
-const vendorLabels: Record<string, string> = { anthropic: 'Anthropic' }
+const vendorLabels: Record<string, string> = { openai: 'OpenAI' }
 const vendorLabel = (v: string) => vendorLabels[v] ?? v
 
 
@@ -129,40 +129,32 @@ async function revert(row: PriceRow) {
   }
 }
 
-// 有价格的列进表格，没有价格的排成标签（点一下设价），各自按名字排。
+// 有价格（任一档位）的列进表格，没有价格的排成标签（点一下设价），各自按名字排。
 const allRows = computed(() => [...(view.value?.models ?? [])].sort((a, b) => a.model.localeCompare(b.model)))
-const rows = computed(() => allRows.value.filter((r) => r.price))
-const unpriced = computed(() => allRows.value.filter((r) => !r.price))
+const priced = (r: PriceRow) => bandOrder.some((b) => effectiveBand(r, b))
+const rows = computed(() => allRows.value.filter(priced).map((row) => ({ row, rates: standardRates(row), note: note(row) })))
+const unpriced = computed(() => allRows.value.filter((r) => !priced(r)))
 
-const tierOrder = ['low', 'medium', 'high', 'xhigh']
-// 号池里属于这个家族的档位，如 low、medium、high；没有档位的模型不显示。
-function tiersOf(row: PriceRow): string {
-  if (!row.ids.length) return '号池里没有这个模型'
-  const tiers = row.ids.filter((id) => id !== row.model).map((id) => id.slice(row.model.length + 1))
-  if (!tiers.length) return ''
-  return tiers.sort((a, b) => (tierOrder.indexOf(a) + 1 || 99) - (tierOrder.indexOf(b) + 1 || 99)).join('、')
-}
-
-const now = Date.now()
-// 当前生效的单价：限时价还没到期时用限时价。
-function current(p: Price) {
-  return p.promo && p.promo.end > now ? p.promo : p
+// standardRates 是表格里显示的单价：标准档、短上下文；没有标准档时为 null。
+function standardRates(row: PriceRow) {
+  const b = effectiveBand(row, 'standard')?.band
+  return b ? { ...b, ...cacheRates(b) } : null
 }
 const kTokens = (n: number) => `${Math.round(n / 1000)}K`
-const md = (ms: number) => `${new Date(ms).getMonth() + 1} 月 ${new Date(ms).getDate()} 日`
-// 价格下面的补充说明：用的是别的型号的官方价（别名；只是同一模型的官方写法时不提）、限时价什么时候恢复原价、长提示的分档价。
+// 模型名下面的补充说明：用的是别的型号的官方价（别名、快照）、标准之外有哪些档位、长上下文加价、号池里已经没有。
 function note(row: PriceRow): string {
-  const e = row.price
-  if (!e) return ''
-  const p = e.price
   const parts: string[] = []
-  if (e.model !== row.model && e.model !== officialModelId(row.model)) parts.push(`按 ${e.model} 的官方价`)
-  if (p.promo && p.promo.end > now) parts.push(`限时价，${md(p.promo.end)}起输入 ${fmtRate(p.input)}、输出 ${fmtRate(p.output)}`)
-  else if (p.tier) parts.push(`提示超过 ${kTokens(p.tier.threshold)} 时输入 ${fmtRate(p.tier.input)}、输出 ${fmtRate(p.tier.output)}`)
+  const official = row.official
+  if (official && official.model !== row.model) parts.push(`按 ${official.model} 的官方价`)
+  const others = bandOrder.filter((b) => b !== 'standard' && effectiveBand(row, b)).map((b) => bandNames[b])
+  const long = effectiveBand(row, 'standard')?.band.long
+  const tail = [others.join('、'), long ? `超过 ${kTokens(long.threshold)} 加价` : ''].filter(Boolean).join(' · ')
+  if (tail) parts.push(tail)
+  if (!row.ids.length) parts.push('号池里没有这个模型')
   return parts.join('；')
 }
 function sourceText(row: PriceRow): string {
-  return row.price?.source === 'manual' ? '手动' : '官方'
+  return row.manual ? '手动' : '官方'
 }
 // 价格表空着时的说明：号池里没有模型，或模型都还没有价格（都在下面的标签里）。
 const emptyText = computed(() => (allRows.value.length ? '还没有模型有价格' : '号池里还没有模型'))
@@ -175,7 +167,7 @@ const emptyText = computed(() => (allRows.value.length ? '还没有模型有价�
     <SettingGrid>
       <SettingCard title="官方价格" description="按官方 API 价格估算费用，只显示，不扣费" raw content-class="space-y-2 text-sm">
         <template #info>
-          <p>每天从 Anthropic 的官方价格页同步一次。失败或疑似改版时保留原来的价格。其他厂商的模型（GPT、Grok 等）没有官方价可同步，在下面手动设价。</p>
+          <p>每天从 OpenAI 的官方价格页同步一次，失败或疑似改版时保留原来的价格。价格页上没有的模型在下面手动设价。</p>
         </template>
         <template #actions>
           <Button variant="outline" size="sm" :disabled="syncing || !view" @click="sync">
@@ -209,32 +201,32 @@ const emptyText = computed(() => (allRows.value.length ? '还没有模型有价�
 
     <SettingCard title="模型价格" description="单价为美元每百万 token" raw content-class="px-0">
       <template #info>
-        <p>号池里的模型按家族列出，各档位同价，推理 Token 按输出价算。缓存写入是 5 分钟档的价格，悬停看 1 小时档。</p>
-        <p>手动价优先于官方价；没有价格的模型不计费用，设价后之前的调用记录会补算，已算过的不变。</p>
+        <p>表格是标准档、短上下文的单价，缓存写入是 30 分钟档 / 12 小时档；点一行看 Flex、Fast 等档位和长上下文价。</p>
+        <p>请求按它写的服务档位（service_tier）计价，推理 Token 按输出价算，网页搜索按官方价另算。</p>
+        <p>手动价优先于官方价，没设的档位用官方价；没有价格的模型或档位不计费用，设价后之前的调用记录会补算，已算过的不变。</p>
       </template>
       <!-- 窄屏：卡片列表（只列有价格的，没有价格的在最下面排成标签） -->
       <div class="divide-y border-t sm:hidden">
-        <div v-for="row in rows" :key="row.model" class="flex items-start gap-3 px-6 py-3">
+        <div v-for="{ row, rates, note: text } in rows" :key="row.model" class="flex cursor-pointer items-start gap-3 px-6 py-3" @click="edit(row)">
           <div class="min-w-0 flex-1 space-y-1">
             <div class="flex flex-wrap items-center gap-x-2">
               <span class="text-sm break-all">{{ row.model }}</span>
               <span class="text-xs text-muted-foreground">{{ sourceText(row) }}</span>
             </div>
-            <div v-if="row.price" class="text-xs tabular-nums">
-              输入 {{ fmtRate(current(row.price.price).input) }} · 写入 {{ fmtRate(cacheRates(current(row.price.price)).write) }} · 读取
-              {{ fmtRate(cacheRates(current(row.price.price)).read) }} · 输出 {{ fmtRate(current(row.price.price).output) }}
+            <div v-if="rates" class="text-xs tabular-nums">
+              输入 {{ fmtRate(rates.input) }} · 写入 {{ fmtRate(rates.write) }} / {{ fmtRate(rates.writeLong) }} · 读取
+              {{ fmtRate(rates.read) }} · 输出 {{ fmtRate(rates.output) }}
             </div>
-            <div v-if="note(row)" class="text-xs text-muted-foreground">{{ note(row) }}</div>
-            <div v-if="tiersOf(row)" class="text-xs text-muted-foreground">{{ tiersOf(row) }}</div>
+            <div v-if="text" class="text-xs text-muted-foreground">{{ text }}</div>
           </div>
           <div class="-mr-1 flex shrink-0">
-            <IconAction label="设置价格" @click="edit(row)"><Pencil /></IconAction>
+            <IconAction label="价格明细" @click.stop="edit(row)"><Pencil /></IconAction>
             <IconAction
-              v-if="row.price?.source === 'manual'"
+              v-if="row.manual"
               :label="row.official ? '恢复官方价' : '删除手动价'"
               tone="warning"
               :disabled="busy === row.model"
-              @click="revert(row)"
+              @click.stop="revert(row)"
             >
               <RotateCcw />
             </IconAction>
@@ -250,7 +242,7 @@ const emptyText = computed(() => (allRows.value.length ? '还没有模型有价�
             <TableRow>
               <TableHead class="w-full pl-6">模型</TableHead>
               <TableHead class="text-right">输入</TableHead>
-              <TableHead class="text-right whitespace-nowrap">缓存写入</TableHead>
+              <TableHead class="text-right whitespace-nowrap" title="30 分钟档 / 12 小时档">缓存写入</TableHead>
               <TableHead class="text-right whitespace-nowrap">缓存读取</TableHead>
               <TableHead class="text-right">输出</TableHead>
               <TableHead>来源</TableHead>
@@ -258,30 +250,27 @@ const emptyText = computed(() => (allRows.value.length ? '还没有模型有价�
             </TableRow>
           </TableHeader>
           <TableBody>
-            <TableRow v-for="row in rows" :key="row.model">
+            <TableRow v-for="{ row, rates, note: text } in rows" :key="row.model" class="cursor-pointer" @click="edit(row)">
               <TableCell class="pl-6">
                 <div class="break-all">{{ row.model }}</div>
-                <div v-if="note(row)" class="text-xs text-muted-foreground">{{ note(row) }}</div>
-                <div v-if="tiersOf(row)" class="text-xs text-muted-foreground">{{ tiersOf(row) }}</div>
+                <div v-if="text" class="text-xs text-muted-foreground">{{ text }}</div>
               </TableCell>
-              <template v-if="row.price">
-                <TableCell class="text-right tabular-nums">{{ fmtRate(current(row.price.price).input) }}</TableCell>
-                <TableCell class="text-right tabular-nums" :title="`1 小时写入 ${fmtRate(cacheRates(current(row.price.price)).write1h)}`">
-                  {{ fmtRate(cacheRates(current(row.price.price)).write) }}
-                </TableCell>
-                <TableCell class="text-right tabular-nums">{{ fmtRate(cacheRates(current(row.price.price)).read) }}</TableCell>
-                <TableCell class="text-right tabular-nums">{{ fmtRate(current(row.price.price).output) }}</TableCell>
-              </template>
+              <TableCell class="text-right tabular-nums">{{ fmtRate(rates?.input) }}</TableCell>
+              <TableCell class="text-right tabular-nums whitespace-nowrap">
+                {{ rates ? `${fmtRate(rates.write)} / ${fmtRate(rates.writeLong)}` : '—' }}
+              </TableCell>
+              <TableCell class="text-right tabular-nums">{{ fmtRate(rates?.read) }}</TableCell>
+              <TableCell class="text-right tabular-nums">{{ fmtRate(rates?.output) }}</TableCell>
               <TableCell class="whitespace-nowrap">{{ sourceText(row) }}</TableCell>
               <TableCell class="px-6">
                 <div class="flex justify-center gap-0.5">
-                  <IconAction label="设置价格" @click="edit(row)"><Pencil /></IconAction>
+                  <IconAction label="价格明细" @click.stop="edit(row)"><Pencil /></IconAction>
                   <IconAction
-                    v-if="row.price?.source === 'manual'"
+                    v-if="row.manual"
                     :label="row.official ? '恢复官方价' : '删除手动价'"
                     tone="warning"
                     :disabled="busy === row.model"
-                    @click="revert(row)"
+                    @click.stop="revert(row)"
                   >
                     <RotateCcw />
                   </IconAction>
@@ -305,7 +294,7 @@ const emptyText = computed(() => (allRows.value.length ? '还没有模型有价�
             :key="row.model"
             type="button"
             class="inline-flex cursor-pointer items-center rounded-md border px-2 py-0.5 text-xs outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
-            :title="tiersOf(row) ? `${tiersOf(row)}；点击设置价格` : `点击设置 ${row.model} 的价格`"
+            :title="row.ids.length ? `点击设置 ${row.model} 的价格` : '号池里没有这个模型；点击设置价格'"
             @click="edit(row)"
           >
             {{ row.model }}

@@ -110,12 +110,15 @@ type UsageCost struct {
 	Input  int64  `json:"input"`
 	// CacheRead 是命中缓存的输入的单价；官方没有单独的缓存价时与 Input 相同。
 	CacheRead int64 `json:"cache_read"`
-	// CacheWrite、CacheWrite1h 是写入缓存（5 分钟、1 小时）的输入的单价。
-	CacheWrite   int64 `json:"cache_write,omitempty"`
-	CacheWrite1h int64 `json:"cache_write_1h,omitempty"`
-	Output       int64 `json:"output"`          // 输出和思考的单价
-	Tier         bool  `json:"tier,omitempty"`  // 提示超过分档阈值，用了长提示的价格
-	Promo        bool  `json:"promo,omitempty"` // 用了限时价
+	// CacheWrite、CacheWriteLong 是写入缓存（短留存、长留存，OpenAI 是 30 分钟、12 小时）的输入的单价。
+	CacheWrite     int64 `json:"cache_write,omitempty"`
+	CacheWriteLong int64 `json:"cache_write_long,omitempty"`
+	Output         int64 `json:"output"`         // 输出和思考的单价
+	Long           bool  `json:"long,omitempty"` // 输入超过长上下文阈值，用了长上下文价
+	// Band 是计价档位（flex、fast、ultrafast），标准档为空。
+	Band string `json:"band,omitempty"`
+	// WebSearch 是每次网页搜索的价格（百万分之一美元），没有网页搜索时为 0。
+	WebSearch int64 `json:"web_search,omitempty"`
 	// Backfilled 表示记录时还没有这个模型的价格，之后按当时有效的价格补算。
 	Backfilled bool `json:"backfilled,omitempty"`
 }

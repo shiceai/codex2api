@@ -90,7 +90,7 @@ func New(st *store.Store) *Service {
 		store:  st,
 		client: &http.Client{Timeout: fetchTimeout},
 		sources: []source{
-			{Vendor: VendorAnthropic, URL: anthropicPricingURL, parse: parseAnthropic},
+			{Vendor: VendorOpenAI, URL: openaiPricingURL, parse: parseOpenAI},
 		},
 		stop: make(chan struct{}),
 		done: make(chan struct{}),
@@ -130,23 +130,32 @@ func (s *Service) Book() *Book {
 	return s.book.Load()
 }
 
-// Cost 按 at 时刻有效的价格算一条用量的费用；没有 token 或没有这个模型的价格时返回 nil。
-func (s *Service) Cost(model string, at time.Time, u Usage) *store.UsageCost {
-	return costOf(s.Book(), model, at, u)
+// Cost 按当前的价格算一条用量的费用：tier 是请求的服务档位（见 BandOf）。没有 token、档位认不出或没有这个模型
+// 这一档的价格时返回 nil。
+func (s *Service) Cost(model, tier string, u Usage) *store.UsageCost {
+	return costOf(s.Book(), model, tier, u)
 }
 
-func costOf(b *Book, model string, at time.Time, u Usage) *store.UsageCost {
+func costOf(b *Book, model, tier string, u Usage) *store.UsageCost {
 	if u.Prompt+u.Output+u.Thoughts <= 0 {
 		return nil
 	}
-	e, ok := b.Find(model)
+	q, ok := b.Quote(model, tier)
 	if !ok {
 		return nil
 	}
-	a := e.Price.At(u.Prompt, at)
-	read, write, write1h := a.cacheRates()
-	c := &store.UsageCost{Nanos: a.Nanos(u), Model: e.Model, Source: e.Source,
-		Input: a.Input, CacheRead: read, CacheWrite: write, CacheWrite1h: write1h, Output: a.Output, Tier: a.Tier, Promo: a.Promo}
+	a := q.Rates.At(u.Prompt)
+	read, write, writeLong := a.cacheRates()
+	c := &store.UsageCost{Nanos: a.Nanos(u), Model: q.Model, Source: q.Source, Input: a.Input, CacheRead: read,
+		CacheWrite: write, CacheWriteLong: writeLong, Output: a.Output, Long: a.Long}
+	if q.Band != BandStandard {
+		c.Band = q.Band
+	}
+	if u.WebSearches > 0 && q.WebSearch > 0 {
+		// 单价是百万分之一美元每次，乘 1000 得十亿分之一美元。
+		c.WebSearch = q.WebSearch
+		c.Nanos += u.WebSearches * q.WebSearch * 1000
+	}
 	return c
 }
 
@@ -223,9 +232,9 @@ func (s *Service) Sync(ctx context.Context) (st Status, err error) {
 }
 
 // vendorNames 是来源在运维页任务结果里的写法。
-var vendorNames = map[string]string{VendorAnthropic: "Anthropic"}
+var vendorNames = map[string]string{VendorOpenAI: "OpenAI"}
 
-// syncNote 是一次同步的结果说明，如"Anthropic 20 个价格"。
+// syncNote 是一次同步的结果说明，如"OpenAI 20 个价格"。
 func syncNote(st Status) string {
 	var parts []string
 	for _, src := range st.Sources {
@@ -276,7 +285,7 @@ func (s *Service) fetch(ctx context.Context, src source) ([]Entry, []Skip, error
 	if err != nil {
 		return nil, nil, err
 	}
-	// Anthropic 的地址本身就是 .md，这个请求头只是声明想要 Markdown。
+	// 价格页的地址本身就是 .md，这个请求头只是声明想要 Markdown。
 	req.Header.Set("Accept", "text/markdown")
 	req.Header.Set("User-Agent", "codex2api")
 	resp, err := s.client.Do(req)
@@ -297,7 +306,7 @@ func (s *Service) fetch(ctx context.Context, src source) ([]Entry, []Skip, error
 	return src.parse(body)
 }
 
-// SetManual 手动设置一个模型的价格（号池里的模型名或家族名），优先于官方价。之后补算还没算费用的用量记录。
+// SetManual 手动设置一个模型的价格（号池里的模型名），设了的档位优先于官方价。之后补算还没算费用的用量记录。
 func (s *Service) SetManual(ctx context.Context, model string, p Price) error {
 	if !manualModelRe.MatchString(model) {
 		return ErrInvalidModel
@@ -336,7 +345,7 @@ func (s *Service) reloadAndBackfill(ctx context.Context) error {
 	return err
 }
 
-// backfill 给还没算费用、有 token 的用量记录按记录时有效的价格补算费用，返回补算的条数。
+// backfill 给还没算费用、有 token 的用量记录按当前的价格补算费用，返回补算的条数。
 // 仍然没有价格的记录保持未算，之后有了价格再补。已算过的记录不随改价变化。
 func (s *Service) backfill(ctx context.Context) (int, error) {
 	book := s.Book()
@@ -350,8 +359,8 @@ func (s *Service) backfill(ctx context.Context) (int, error) {
 		var updates []store.UsageCostUpdate
 		for _, r := range rows {
 			after = r.ID
-			c := costOf(book, r.Model, time.UnixMilli(r.CreatedAt), Usage{Prompt: r.Prompt, Cached: r.Cached,
-				CacheWrite: r.CacheWrite, Output: r.Output, Thoughts: r.Thoughts})
+			c := costOf(book, r.Model, r.ServiceTier, Usage{Prompt: r.Prompt, Cached: r.Cached, CacheWrite: r.CacheWrite,
+				CacheWriteLong: r.CacheWriteLong, Output: r.Output, Thoughts: r.Thoughts, WebSearches: r.WebSearches})
 			if c != nil {
 				c.Backfilled = true
 				updates = append(updates, store.UsageCostUpdate{ID: r.ID, Cost: c})

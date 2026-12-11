@@ -50,21 +50,22 @@ func TestPricesEndpoints(t *testing.T) {
 		Secret string `json:"secret"`
 	}
 	decode(t, resp, &key)
-	generate := func() {
-		resp := doReq(t, srv, http.MethodPost, "/v1/responses", map[string]string{"x-api-key": key.Secret}, responsesBody("hello world"))
+	generateBody := func(body string) {
+		resp := doReq(t, srv, http.MethodPost, "/v1/responses", map[string]string{"x-api-key": key.Secret}, body)
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("generate: %d %s", resp.StatusCode, readBody(resp))
 		}
 		readBody(resp)
 	}
+	generate := func() { generateBody(responsesBody("hello world")) }
 	type view struct {
 		AutoSync bool `json:"auto_sync"`
 		Models   []struct {
-			Model string   `json:"model"`
-			IDs   []string `json:"ids"`
-			Price *struct {
+			Model  string   `json:"model"`
+			IDs    []string `json:"ids"`
+			Manual *struct {
 				Source string `json:"source"`
-			} `json:"price"`
+			} `json:"manual"`
 		} `json:"models"`
 	}
 	getView := func(resp *http.Response) view {
@@ -79,8 +80,8 @@ func TestPricesEndpoints(t *testing.T) {
 	row := func(v view, model string) (ids []string, source string, ok bool) {
 		for _, m := range v.Models {
 			if m.Model == model {
-				if m.Price != nil {
-					source = m.Price.Source
+				if m.Manual != nil {
+					source = m.Manual.Source
 				}
 				return m.IDs, source, true
 			}
@@ -101,7 +102,7 @@ func TestPricesEndpoints(t *testing.T) {
 
 	// 设价后补算：输入 × $1/M + 输出 × $2/M（每个 token 分别是 1000、2000 个十亿分之一美元）。
 	want := func(l *store.UsageLog) int64 { return l.PromptTokens*1000 + l.OutputTokens*2000 }
-	v = getView(doReq(t, srv, http.MethodPut, "/api/admin/prices/mock-standard", nil, `{"input":1,"output":2}`))
+	v = getView(doReq(t, srv, http.MethodPut, "/api/admin/prices/mock-standard", nil, `{"standard":{"input":1,"output":2}}`))
 	if _, source, _ := row(v, "mock-standard"); source != "manual" {
 		t.Fatalf("after set: %+v", v)
 	}
@@ -120,11 +121,31 @@ func TestPricesEndpoints(t *testing.T) {
 		t.Fatalf("recorded cost detail: %+v", cost)
 	}
 
-	if resp := doReq(t, srv, http.MethodPut, "/api/admin/prices/mock-standard", nil, `{"input":-1,"output":2}`); resp.StatusCode != http.StatusBadRequest {
+	// 价格按请求的服务档位：只设了标准档时 Fast 的请求不计价，设了 Fast 档后按它补算。
+	generateBody(`{"model":"mock-standard","service_tier":"priority","input":"hi"}`)
+	logs = waitUsage(t, st, 3)
+	if logs[0].ServiceTier != "priority" || logs[0].CostNanos != nil {
+		t.Fatalf("fast request without a fast price: %+v", logs[0].UsageRecord)
+	}
+	getView(doReq(t, srv, http.MethodPut, "/api/admin/prices/mock-standard", nil,
+		`{"standard":{"input":1,"output":2},"fast":{"input":2,"output":4}}`))
+	logs = waitUsage(t, st, 3)
+	if c := logs[0].CostNanos; c == nil || *c != 2*want(logs[0]) || usageDetailCost(t, logs[0]).Band != "fast" {
+		t.Fatalf("fast cost: %v %+v", c, usageDetailCost(t, logs[0]))
+	}
+
+	if resp := doReq(t, srv, http.MethodPut, "/api/admin/prices/mock-standard", nil, `{"standard":{"input":-1,"output":2}}`); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("negative price: %d", resp.StatusCode)
 	}
-	if resp := doReq(t, srv, http.MethodPut, "/api/admin/prices/bad%20name", nil, `{"input":1,"output":2}`); resp.StatusCode != http.StatusBadRequest {
+	if resp := doReq(t, srv, http.MethodPut, "/api/admin/prices/bad%20name", nil, `{"standard":{"input":1,"output":2}}`); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("bad model name: %d", resp.StatusCode)
+	}
+	if resp := doReq(t, srv, http.MethodPut, "/api/admin/prices/mock-standard", nil, `{}`); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("no band: %d", resp.StatusCode)
+	}
+	if resp := doReq(t, srv, http.MethodPut, "/api/admin/prices/mock-standard", nil,
+		`{"standard":{"input":1,"output":2,"long":{"threshold":0,"input":2,"output":4}}}`); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("zero long context threshold: %d", resp.StatusCode)
 	}
 	v = getView(doReq(t, srv, http.MethodDelete, "/api/admin/prices/mock-standard", nil, ""))
 	if _, source, _ := row(v, "mock-standard"); source != "" {

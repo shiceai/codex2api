@@ -34,7 +34,11 @@ import type {
   OpsTask,
   Overview,
   PoolStatus,
+  Price,
+  PriceBand,
+  PriceBandName,
   PriceEntry,
+  PriceRates,
   PricesView,
   ProbeResult,
   Proxy,
@@ -49,6 +53,7 @@ import type {
   SchedulingResponse,
   SystemView,
   UsageAttempt,
+  UsageCost,
   UsageLog,
   UsageRecord,
   Warmup,
@@ -56,6 +61,7 @@ import type {
   WarmupState,
 } from '@/api/client'
 import { upstreamAccount } from '@/lib/brand'
+import { bandOf, bandOrder, cacheRates, effectiveBand } from '@/lib/cost'
 
 export const DEMO_PASSWORD = 'demo'
 
@@ -157,7 +163,7 @@ let accounts: DemoAccount[] = [
     group_id: 1, tags: ['主力'], ...quota(0.55, 0.71),
     max_concurrency: 5,
     // Opus 限流：这个模型冷却几分钟，其它模型照常可用
-    cooldowns: [{ model: 'claude-opus-5.5', until: start + 4 * MIN, reason: 'rate_limit' }],
+    cooldowns: [{ model: 'gpt-5.6-terra', until: start + 4 * MIN, reason: 'rate_limit' }],
   }),
   // 刚导入的新号（上游没给邮箱，按凭据标识称呼）：打开"设置 → 预热节奏"后账号页显示预热进度
   newAccount(3, '', '', 0, {
@@ -195,7 +201,7 @@ interface DemoKey extends ApiKeySettings {
 }
 let keys: DemoKey[] = [
   { id: 1, name: '自用', prefix: 'codex-8fK2', status: 'enabled', created_at: start - 8 * DAY, last_used_at: 0, expires_at: 0, token_limit: 0, token_period: '', allowed_models: [], group_ids: [] },
-  { id: 2, name: '团队共享', prefix: 'codex-Qw71', status: 'enabled', created_at: start - 7 * DAY, last_used_at: 0, expires_at: 0, token_limit: 2_000_000, token_period: 'day', allowed_models: ['claude-*'], group_ids: [2] },
+  { id: 2, name: '团队共享', prefix: 'codex-Qw71', status: 'enabled', created_at: start - 7 * DAY, last_used_at: 0, expires_at: 0, token_limit: 2_000_000, token_period: 'day', allowed_models: ['gpt-*-luna'], group_ids: [2] },
   { id: 3, name: '临时测试', prefix: 'codex-Zp03', status: 'enabled', created_at: start - 6 * DAY, last_used_at: 0, expires_at: start - 2 * DAY, token_limit: 0, token_period: '', allowed_models: [], group_ids: [] },
 ]
 let nextKeyId = 4
@@ -206,51 +212,59 @@ const prices: PricesView = structuredClone(catalog.prices)
 // 快照里的同步时间是取快照的时刻，换成和后台任务列表一致的"5 小时前"
 prices.status.attempt_at = start - 5 * HOUR
 for (const src of prices.status.sources ?? []) src.success_at = start - 5 * HOUR
-// priceOf 同服务端查价：号池里的模型 ID（价格表每行的 ids）对应的价格，手动价优先（价格表里已合并好）。
-function priceOf(model: string): PriceEntry | null {
-  return prices.models.find((r) => r.model === model || r.ids.includes(model))?.price ?? null
+// DemoQuote 是查到的价格：价格条目（型号、来源）、计价档位和这一档的单价。
+interface DemoQuote {
+  entry: PriceEntry
+  band: PriceBandName
+  rates: PriceBand
 }
+// priceOf 同服务端查价：号池里的模型 ID（价格表每行的 ids）在请求的服务档位下的价格，每个档位手动价优先。
+function priceOf(model: string, tier: string): DemoQuote | null {
+  const row = prices.models.find((r) => r.model === model || r.ids.includes(model))
+  const band = bandOf(tier)
+  const eff = row && band ? effectiveBand(row, band) : null
+  const entry = eff?.source === 'manual' ? row?.manual : row?.official
+  return eff && entry && band ? { entry, band, rates: eff.band } : null
+}
+// webSearchPrice 同服务端：官方价附带的网页搜索单价（各型号相同）。
+const webSearchPrice = () => Math.max(0, ...prices.models.map((r) => r.official?.price.web_search ?? 0))
 
 // --- 用量 ---
 
-// 演示用量里的模型：目录里的模型 ID 和客户端写的名字。
+// 演示用量里的模型：目录里的模型 ID，和 Anthropic 接口的客户端写的名字（经模型别名对到 Codex 模型）。
 interface DemoModel {
   id: string
   alias: string
 }
-const demoModels: Record<string, DemoModel> = {
-  sonnet55: { id: 'claude-sonnet-5.5', alias: 'claude-sonnet-5-5' },
-  opus55: { id: 'claude-opus-5.5', alias: 'claude-opus-5-5' },
-  haiku55: { id: 'claude-haiku-5.5', alias: 'claude-haiku-5-5' },
-  sonnet46: { id: 'claude-sonnet-4.6', alias: 'claude-sonnet-4-6' },
-  haiku45: { id: 'claude-haiku-4.5', alias: 'claude-haiku-4-5-20251001' },
-  gpt: { id: 'gpt-5.6-terra', alias: 'gpt-5.6-terra' },
-}
+const demoModels = {
+  main: { id: 'gpt-6-luna', alias: 'claude-sonnet-5-5' },
+  large: { id: 'gpt-5.6-terra', alias: 'claude-opus-5-5' },
+  small: { id: 'gpt-5.6-luna', alias: 'claude-haiku-5-5' },
+} satisfies Record<string, DemoModel>
 type ClientKind = 'claude_code' | 'codex' | 'cherry' | 'sdk' | 'openai' | 'curl'
 const clients: Record<ClientKind, { ip: string; ua: string; weight: number; models: [DemoModel, number][] }> = {
   claude_code: {
     ip: '192.0.2.15', ua: 'claude-cli/2.1.334 (external, cli)', weight: 52,
-    models: [[demoModels.sonnet55, 55], [demoModels.opus55, 25], [demoModels.haiku55, 15], [demoModels.sonnet46, 5]],
+    models: [[demoModels.main, 60], [demoModels.large, 25], [demoModels.small, 15]],
   },
   codex: {
     ip: '198.51.100.22', ua: 'codex_cli_rs/0.174.0 (Mac OS 15.5.0; arm64) iTerm.app/3.6.6', weight: 8,
-    models: [[demoModels.sonnet55, 60], [demoModels.opus55, 25], [demoModels.gpt, 15]],
+    models: [[demoModels.main, 70], [demoModels.large, 30]],
   },
   cherry: {
     ip: '198.51.100.7', ua: 'CherryStudio/1.5.3', weight: 12,
-    models: [[demoModels.sonnet55, 40], [demoModels.opus55, 15], [demoModels.haiku55, 15], [demoModels.sonnet46, 15], [demoModels.gpt, 15]],
+    models: [[demoModels.main, 55], [demoModels.large, 25], [demoModels.small, 20]],
   },
   sdk: {
     ip: '192.0.2.27', ua: 'Anthropic/Python 0.72.0', weight: 12,
-    models: [[demoModels.sonnet55, 50], [demoModels.haiku55, 30], [demoModels.haiku45, 20]],
+    models: [[demoModels.main, 50], [demoModels.small, 50]],
   },
   openai: {
     ip: '203.0.113.40', ua: 'OpenAI/Python 2.8.1', weight: 8,
-    models: [[demoModels.sonnet55, 50], [demoModels.haiku55, 25], [demoModels.gpt, 25]],
+    models: [[demoModels.main, 50], [demoModels.small, 25], [demoModels.large, 25]],
   },
-  curl: { ip: '192.0.2.15', ua: 'curl/8.13.0', weight: 6, models: [[demoModels.sonnet55, 70], [demoModels.haiku55, 30]] },
+  curl: { ip: '192.0.2.15', ua: 'curl/8.13.0', weight: 6, models: [[demoModels.main, 70], [demoModels.small, 30]] },
 }
-const isClaude = (m: DemoModel) => m.id.startsWith('claude-')
 
 // 上游的错误响应（演示用的原文，格式同内置的模拟上游：{"error":{"code","message"}}）。
 const upstreamErrors = {
@@ -261,39 +275,38 @@ const upstreamErrors = {
 }
 const rawOf = (e: { reason: string; message: string }) => JSON.stringify({ error: { code: e.reason, message: e.message } })
 
-// demoTokens 编造一次请求的输入构成：Claude Code 的长会话大多读上一轮的缓存、只写新增的部分，新会话能读到同一个 Key
-// 下共享的工具定义和系统提示，闲置超过 5 分钟后整段重写；OpenAI 接口（OpenAI SDK 的 Chat、Codex 的 Responses）
-// 自动缓存（多轮对话读上一轮的前缀，Codex 的会话长）；其它客户端不写缓存断点，按官方不缓存。
+// demoTokens 编造一次请求的输入构成：上游自动缓存（同一前缀的请求读到缓存，写入不另报），长会话的客户端
+// （Claude Code、Codex）大多读到上一轮的前缀，新会话只读到同一个 Key 下共享的系统提示和工具定义；OpenAI SDK 的多轮对话
+// 部分读到缓存；其它客户端提示短，多半没有缓存。
 function demoTokens(client: ClientKind, m: DemoModel): { prompt: number; cached: number; write: number; output: number } {
-  const small = m === demoModels.haiku55 || m === demoModels.haiku45
+  const small = m === demoModels.small
   const output = small ? between(10, 300) : between(80, 2400)
-  if ((client === 'openai' || client === 'codex') && isClaude(m) && !small) {
-    const codex = client === 'codex'
-    const prompt = codex ? between(12_000, 120_000) : between(1500, 24_000)
-    if (rand() < (codex ? 0.1 : 0.4)) return { prompt, cached: 0, write: prompt - 1, output }
-    const cached = prompt - between(200, codex ? 4000 : 1200)
-    return { prompt, cached, write: prompt - cached - 1, output }
+  if ((client === 'claude_code' || client === 'codex') && !small) {
+    const prompt = between(18_000, 160_000)
+    const fresh = rand() < 0.12
+    const cached = fresh ? Math.min(prompt - 2, between(8_000, 12_000)) : prompt - between(300, 6000)
+    return { prompt, cached: cached - (cached % 128), write: 0, output }
   }
-  if (client !== 'claude_code' || !isClaude(m) || small) {
-    return { prompt: small ? between(300, 3000) : between(400, 9000), cached: 0, write: 0, output }
+  if (client === 'openai' && !small && rand() < 0.6) {
+    const prompt = between(1500, 24_000)
+    const cached = prompt - between(200, 1200)
+    return { prompt, cached: cached - (cached % 128), write: 0, output }
   }
-  const prompt = between(18_000, 160_000)
-  const turn = weighted<'continue' | 'new' | 'idle'>([['continue', 82], ['new', 10], ['idle', 8]])
-  if (turn === 'idle') return { prompt, cached: 0, write: prompt - 1, output }
-  const cached = turn === 'new' ? Math.min(prompt - 2, between(15_000, 17_500)) : prompt - between(300, 6000)
-  return { prompt, cached, write: prompt - cached - 1, output }
+  return { prompt: small ? between(300, 3000) : between(400, 9000), cached: 0, write: 0, output }
 }
 
-// demoCost 同服务端算费用：单价是每百万 token 的微美元，没有单独的缓存单价时按输入价的 0.1、1.25、2 倍补上；
-// 提示超过分档阈值时整次按高档计。
-function demoCost(entry: PriceEntry, t: { prompt: number; cached: number; write: number; output: number }) {
-  const tier = entry.price.tier && t.prompt > entry.price.tier.threshold ? entry.price.tier : undefined
-  const r = tier ?? entry.price
-  const read = r.cache_read ?? Math.round(r.input / 10)
-  const write = r.cache_write ?? Math.round((r.input * 5) / 4)
-  const write1h = r.cache_write_1h ?? r.input * 2
-  const nanos = Math.round(((t.prompt - t.cached - t.write) * r.input + t.cached * read + t.write * write + t.output * r.output) / 1000)
-  return { nanos, model: entry.model, source: entry.source, input: r.input, cache_read: read, cache_write: write, cache_write_1h: write1h, output: r.output, ...(tier ? { tier: true } : {}) }
+// demoCost 同服务端算费用：单价是每百万 token 的微美元，没有单独的缓存单价时按输入价；输入超过长上下文阈值时整次
+// 按长上下文价；网页搜索按次另算。
+function demoCost(q: DemoQuote, t: { prompt: number; cached: number; write: number; output: number; searches: number }): UsageCost {
+  const long = q.rates.long && t.prompt > q.rates.long.threshold ? q.rates.long : undefined
+  const r = long ?? q.rates
+  const { read, write, writeLong } = cacheRates(r)
+  const web = t.searches > 0 ? webSearchPrice() : 0
+  const nanos = Math.round(((t.prompt - t.cached - t.write) * r.input + t.cached * read + t.write * write + t.output * r.output) / 1000) + t.searches * web * 1000
+  return {
+    nanos, model: q.entry.model, source: q.entry.source, input: r.input, cache_read: read, cache_write: write, cache_write_long: writeLong, output: r.output,
+    ...(long ? { long: true } : {}), ...(q.band !== 'standard' ? { band: q.band } : {}), ...(web ? { web_search: web } : {}),
+  }
 }
 
 
@@ -315,8 +328,8 @@ function fakeRecord(at: number): UsageRecord {
   const client = weighted((Object.keys(clients) as ClientKind[]).map((k) => [k, clients[k].weight]))
   const { ip, ua } = clients[client]
   const m = weighted(clients[client].models)
-  // 团队共享的 Key 只允许 Claude 模型；临时测试的 Key 两天前到期
-  const keyId = !isClaude(m) ? 1 : at < start - 2 * DAY ? weighted([[1, 5], [2, 3], [3, 2]]) : weighted([[1, 6], [2, 4]])
+  // 团队共享的 Key 只允许 Luna 模型；临时测试的 Key 两天前到期
+  const keyId = m === demoModels.large ? 1 : at < start - 2 * DAY ? weighted([[1, 5], [2, 3], [3, 2]]) : weighted([[1, 6], [2, 4]])
   const stream = client === 'claude_code' || client === 'codex' || rand() < 0.5
   // 能接请求的账号：当时已经导入、没停用的
   const ready = accounts.filter((a) => a.id <= 4 && a.created_at < at)
@@ -375,17 +388,20 @@ function fakeRecord(at: number): UsageRecord {
   }
   const ok = status === 200
   const last = attempts.at(-1)
-  const price = ok ? priceOf(m.id) : null
-  const cost = price ? demoCost(price, tokens) : undefined
+  // 服务档位：Codex 偶尔开 Fast（请求写 priority）；网页搜索：Codex 偶尔搜几次
+  const serviceTier = client === 'codex' && rand() < 0.15 ? 'priority' : ''
+  const searches = ok && client === 'codex' && rand() < 0.1 ? between(1, 3) : 0
+  const price = ok ? priceOf(m.id, serviceTier) : null
+  const cost = price ? demoCost(price, { ...tokens, searches }) : undefined
   // 会话粘性的依据：Claude Code 带会话头（部分是子代理），Codex 在 prompt_cache_key 里带会话 ID，SDK 部分带 X-Session-Id
   // 或 prompt_cache_key；其余没有会话标识，不粘
   const affinitySource = client === 'claude_code' ? (rand() < 0.2 ? 'claude_code_agent' as const : 'claude_code' as const)
     : client === 'codex' ? 'prompt_cache_key' as const
     : client === 'sdk' && rand() < 0.4 ? 'header' as const : client === 'openai' && rand() < 0.5 ? 'prompt_cache_key' as const : undefined
-  const reasoning = client === 'claude_code' ? (m === demoModels.haiku55 ? '' : m === demoModels.opus55 ? 'high' : 'medium')
+  const reasoning = client === 'claude_code' ? (m === demoModels.small ? '' : m === demoModels.large ? 'high' : 'medium')
     : client === 'codex' ? weighted([['medium', 3], ['high', 2]])
-    : client === 'sdk' && m !== demoModels.haiku55 ? weighted([['', 2], ['adaptive', 2], ['budget:4096', 1]])
-    : client === 'openai' && m !== demoModels.haiku55 ? weighted([['', 3], ['medium', 1], ['high', 1]]) : ''
+    : client === 'sdk' && m !== demoModels.small ? weighted([['', 2], ['adaptive', 2], ['budget:4096', 1]])
+    : client === 'openai' && m !== demoModels.small ? weighted([['', 3], ['medium', 1], ['high', 1]]) : ''
   // 连接方式：Codex 多数经 WebSocket 连进来；认得出对话的请求上游多走 WebSocket，多数复用连接，Codex 的历史带条目 ID，
   // 复用时多数只发新增内容；其余走 HTTP/2
   const upWS = !!affinitySource && rand() < 0.9
@@ -402,10 +418,11 @@ function fakeRecord(at: number): UsageRecord {
   const incomplete = !ok ? '' : weighted<string>([['', 95], ['max_output_tokens', 4], ['content_filter', 1]])
   return {
     id: nextUsageId++, request_id: hex(16), api_key_id: keyId, account_id: okAccount?.id ?? 0,
-    protocol: client === 'openai' ? 'openai' : client === 'codex' ? 'openai_responses' : 'anthropic', request_model: client === 'cherry' ? m.id : m.alias,
-    resolved_model: m.id, upstream_model: '', reasoning,
+    protocol: client === 'openai' ? 'openai' : client === 'codex' ? 'openai_responses' : 'anthropic', request_model: client === 'claude_code' || client === 'sdk' || client === 'curl' ? m.alias : m.id,
+    resolved_model: m.id, upstream_model: '', reasoning, service_tier: serviceTier,
     prompt_tokens: ok ? tokens.prompt : 0, output_tokens: ok ? tokens.output : 0,
-    cached_tokens: ok ? tokens.cached : null, cache_write_tokens: ok ? tokens.write : null, thoughts_tokens: null,
+    cached_tokens: ok ? tokens.cached : null, cache_write_tokens: ok ? tokens.write : null, cache_write_long_tokens: ok ? 0 : null,
+    thoughts_tokens: null, web_search_calls: searches,
     total_tokens: ok ? tokens.prompt + tokens.output : 0,
     status_code: status, stream, first_token_ms: stream && ok ? firstText : null, latency_ms: ok ? total : between(40, 3000),
     created_at: at, client_ip: ip, user_agent: ua,
@@ -438,7 +455,7 @@ function demoRequestSummary(client: ClientKind, m: DemoModel): UsageRequestSumma
     function_responses: claudeCode ? (turns - 1) / 2 : undefined,
     tools: claudeCode ? between(15, 30) : undefined,
     other_tools: claudeCode && rand() < 0.3 ? ['web_search'] : undefined,
-    generation: { max_output_tokens: claudeCode ? 32_000 : 4096, ...(m === demoModels.haiku55 ? {} : { effort: m === demoModels.opus55 ? 'high' : 'medium' }) },
+    generation: { max_output_tokens: claudeCode ? 32_000 : 4096, ...(m === demoModels.small ? {} : { effort: m === demoModels.large ? 'high' : 'medium' }) },
   }
 }
 
@@ -828,7 +845,11 @@ on('POST', '/system/check', async () => {
 // 模型别名：演示站只存在内存里，试解析同服务端（先看目录，再去掉 [...] 和日期后缀，最后按规则通配）；
 // 认不认识按目录里的模型 ID 判断。和服务端一样没有预置规则。
 const aliasPresets: { pattern: string; target: string }[] = []
-let aliasSettings = { use_presets: true, rules: '' }
+// 演示数据里 Claude Code 等 Anthropic 接口的客户端写 claude-* 的名字，这几条规则把它们对到 Codex 模型。
+let aliasSettings = {
+  use_presets: true,
+  rules: `claude-sonnet-5-5 => ${demoModels.main.id}\nclaude-opus-5-5 => ${demoModels.large.id}\nclaude-haiku-5-5 => ${demoModels.small.id}`,
+}
 const aliasView = () => ({ settings: aliasSettings, presets: aliasPresets })
 const escapeRegExp = (x: string) => x.replace(/[.+?^${}()|[\]\\]/g, (c) => '\\' + c)
 // stripModelSuffix 同服务端 normalizeModelName：去掉首尾空白、转小写，再去掉末尾的 [...] 和 -YYYYMMDD 日期。
@@ -1370,18 +1391,27 @@ on('POST', '/prices/sync', async () => {
 on('PUT', '/prices/(.+)', (m, _q, b) => {
   const model = decodeURIComponent(m[1])
   const row = prices.models.find((r) => r.model === model) ?? fail(404, 'model not found')
-  // 管理端按每百万 token 的美元传，存成微美元（同服务端）；缓存单价留空的不存，算费用时按输入价补
+  // 管理端按档位传每百万 token 的美元，存成微美元（同服务端）；缓存单价留空的不存，算费用时按输入价补
   const micro = (v: unknown) => Math.round((Number(v) || 0) * 1e6)
-  const optional = (k: 'cache_read' | 'cache_write' | 'cache_write_1h') => (b[k] === null || b[k] === undefined ? {} : { [k]: micro(b[k]) })
-  row.price = {
-    model, source: 'manual', updated_at: Date.now(),
-    price: { input: micro(b.input), output: micro(b.output), ...optional('cache_read'), ...optional('cache_write'), ...optional('cache_write_1h') },
+  const rates = (x: Record<string, unknown>): PriceRates => {
+    const out: PriceRates = { input: micro(x.input), output: micro(x.output) }
+    for (const k of ['cache_read', 'cache_write', 'cache_write_long'] as const) if (x[k] != null) out[k] = micro(x[k])
+    return out
   }
+  const price: Price = {}
+  for (const band of bandOrder) {
+    const x = b[band] as (Record<string, unknown> & { long?: Record<string, unknown> & { threshold: number } }) | null | undefined
+    if (!x) continue
+    price[band] = { ...rates(x), ...(x.long ? { long: { ...rates(x.long), threshold: Number(x.long.threshold) } } : {}) }
+  }
+  if (!Object.keys(price).length) fail(400, '至少设一个档位')
+  row.manual = { model, source: 'manual', updated_at: Date.now(), price }
   return prices
 })
 on('DELETE', '/prices/(.+)', (m) => {
   const row = prices.models.find((r) => r.model === decodeURIComponent(m[1])) ?? fail(404, 'model not found')
-  row.price = row.official
+  if (!row.manual) fail(404, '这个模型没有手动设置的价格')
+  row.manual = null
   return prices
 })
 
@@ -1466,7 +1496,7 @@ const demoTasks: OpsTask[] = [
   task({ name: 'proxy_check', interval_ms: DAY, last_at: start - 60_000, last_duration_ms: 6_100, last_note: '测试 3 个代理，1 个没通过', last_ok_at: start - 60_000, runs: 1 }),
   task({ name: 'usage_purge', interval_ms: DAY, last_at: start - 20 * HOUR, last_duration_ms: 12, last_note: '自动清理 90 天前的记录，删除 0 条', last_ok_at: start - 20 * HOUR }),
   task({
-    name: 'price_sync', interval_ms: DAY, last_at: start - 5 * HOUR, last_note: 'Anthropic 17 个价格', last_ok_at: start - 5 * HOUR,
+    name: 'price_sync', interval_ms: DAY, last_at: start - 5 * HOUR, last_note: 'OpenAI 38 个价格', last_ok_at: start - 5 * HOUR,
     next_at: start + 19 * HOUR, can_run: true,
   }),
   task({ name: 'update_check', interval_ms: DAY, last_at: start - MIN, last_duration_ms: 640, last_note: `最新版本 ${demoVersion}`, last_ok_at: start - MIN, next_at: start + DAY - MIN, runs: 1, can_run: true }),

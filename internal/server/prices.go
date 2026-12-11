@@ -15,15 +15,14 @@ import (
 	"github.com/shiceai/codex2api/internal/store"
 )
 
-// priceRow 是管理端价格列表的一行：号池里的一个模型家族（没有档位的模型就是它自己），或号池里已经没有、
-// 但还留着手动价的模型。
+// priceRow 是管理端价格列表的一行：号池里的一个模型，或号池里已经没有、但还留着手动价的模型。
 type priceRow struct {
 	// Model 是这一行的名字，手动设价就设在它上面。
 	Model string `json:"model"`
-	// IDs 是号池里属于它的模型 ID（各档位）。
+	// IDs 是号池里属于它的模型 ID。
 	IDs []string `json:"ids"`
-	// Price 是生效的价格（手动价优先），没有价格时为空；Official 是官方价，有手动价时用来显示恢复后的价格。
-	Price    *pricing.Entry `json:"price"`
+	// Manual 是手动价（只含设了的档位），Official 是官方价；每个档位手动价优先，都没有时为空。
+	Manual   *pricing.Entry `json:"manual"`
 	Official *pricing.Entry `json:"official"`
 }
 
@@ -57,8 +56,8 @@ func (s *Service) pricesView(ctx context.Context) (*pricesView, error) {
 	out := make([]priceRow, 0, len(rows))
 	for _, row := range rows {
 		sort.Strings(row.IDs)
-		if e, ok := book.Find(row.Model); ok {
-			row.Price = &e
+		if e, ok := book.Manual(row.Model); ok {
+			row.Manual = &e
 		}
 		if e, ok := book.Official(row.Model); ok {
 			row.Official = &e
@@ -94,45 +93,79 @@ func (s *Service) adminSyncPrices(w http.ResponseWriter, r *http.Request) {
 	s.writePrices(w, r)
 }
 
-// manualPriceRequest 是手动设价，单位美元每百万 token；cache_read 为空时缓存命中按输入价算，cache_write 为空时
-// 缓存写入按官方倍数算（5 分钟 1.25 倍、1 小时 2 倍）。
-type manualPriceRequest struct {
-	Input        float64  `json:"input"`
-	Output       float64  `json:"output"`
-	CacheRead    *float64 `json:"cache_read"`
-	CacheWrite   *float64 `json:"cache_write"`
-	CacheWrite1h *float64 `json:"cache_write_1h"`
+// manualRates 是手动设的一组单价，单位美元每百万 token；cache_read、cache_write（30 分钟）、cache_write_long
+// （12 小时）为空时按输入价算。
+type manualRates struct {
+	Input          float64  `json:"input"`
+	Output         float64  `json:"output"`
+	CacheRead      *float64 `json:"cache_read"`
+	CacheWrite     *float64 `json:"cache_write"`
+	CacheWriteLong *float64 `json:"cache_write_long"`
 }
 
-// adminSetPrice 手动设置一个模型（号池里的模型名或家族名）的价格，优先于官方价；之后补算还没算费用的用量记录。
-func (s *Service) adminSetPrice(w http.ResponseWriter, r *http.Request) {
-	model := chi.URLParam(r, "model")
-	var req manualPriceRequest
-	if !decodeAdminJSON(w, r, 1<<10, &req) {
-		return
-	}
-	p := pricing.Price{Rates: pricing.Rates{Input: microDollars(req.Input), Output: microDollars(req.Output)}}
+func (m manualRates) rates() pricing.Rates {
 	optional := func(v *float64) *int64 {
 		if v == nil {
 			return nil
 		}
-		m := microDollars(*v)
-		return &m
+		u := microDollars(*v)
+		return &u
 	}
-	p.CacheRead, p.CacheWrite, p.CacheWrite1h = optional(req.CacheRead), optional(req.CacheWrite), optional(req.CacheWrite1h)
-	err := s.prices.SetManual(r.Context(), model, p)
+	return pricing.Rates{Input: microDollars(m.Input), Output: microDollars(m.Output), CacheRead: optional(m.CacheRead),
+		CacheWrite: optional(m.CacheWrite), CacheWriteLong: optional(m.CacheWriteLong)}
+}
+
+// manualBand 是手动设的一个档位：短上下文的单价，可选长上下文价（输入超过 threshold 个 token 时）。
+type manualBand struct {
+	manualRates
+	Long *struct {
+		Threshold int64 `json:"threshold"`
+		manualRates
+	} `json:"long"`
+}
+
+// manualPriceRequest 是手动设价：各服务档位，没设的档位用官方价。
+type manualPriceRequest struct {
+	Standard  *manualBand `json:"standard"`
+	Flex      *manualBand `json:"flex"`
+	Fast      *manualBand `json:"fast"`
+	Ultrafast *manualBand `json:"ultrafast"`
+}
+
+func (req manualPriceRequest) price() pricing.Price {
+	band := func(m *manualBand) *pricing.Band {
+		if m == nil {
+			return nil
+		}
+		b := &pricing.Band{Rates: m.rates()}
+		if m.Long != nil {
+			b.Long = &pricing.Long{Threshold: m.Long.Threshold, Rates: m.Long.rates()}
+		}
+		return b
+	}
+	return pricing.Price{Standard: band(req.Standard), Flex: band(req.Flex), Fast: band(req.Fast), Ultrafast: band(req.Ultrafast)}
+}
+
+// adminSetPrice 手动设置一个模型（号池里的模型名）的价格，设了的档位优先于官方价；之后补算还没算费用的用量记录。
+func (s *Service) adminSetPrice(w http.ResponseWriter, r *http.Request) {
+	model := chi.URLParam(r, "model")
+	var req manualPriceRequest
+	if !decodeAdminJSON(w, r, 8<<10, &req) {
+		return
+	}
+	err := s.prices.SetManual(r.Context(), model, req.price())
 	switch {
 	case errors.Is(err, pricing.ErrInvalidModel):
 		adminError(w, http.StatusBadRequest, "模型名只能包含字母、数字和 . _ : -")
 		return
 	case errors.Is(err, pricing.ErrInvalidPrice):
-		adminError(w, http.StatusBadRequest, "单价不能为负，输入和输出不能都为 0，最多 100 万美元")
+		adminError(w, http.StatusBadRequest, "至少设一个档位；单价不能为负，输入和输出不能都为 0，最多 100 万美元；长上下文阈值要大于 0")
 		return
 	case err != nil:
 		adminError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	slog.InfoContext(r.Context(), "已手动设置模型价格", "model", model, "input", req.Input, "output", req.Output)
+	slog.InfoContext(r.Context(), "已手动设置模型价格", "model", model)
 	s.writePrices(w, r)
 }
 

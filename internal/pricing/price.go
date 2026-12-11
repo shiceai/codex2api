@@ -2,7 +2,7 @@
 // 管理端可手动设价覆盖；用量记录落库前按记录时的价格算好费用，没有价格的记录之后有了价格再补算。
 package pricing
 
-import "time"
+import "strings"
 
 // Rates 是一组单价：美元每百万 token，按百万分之一美元存整数（$0.075 存 75000）。
 type Rates struct {
@@ -10,75 +10,128 @@ type Rates struct {
 	Output int64 `json:"output"`
 	// CacheRead 是命中缓存的输入 token 的单价；nil 表示没有单独的价格，按输入价算。
 	CacheRead *int64 `json:"cache_read,omitempty"`
-	// CacheWrite、CacheWrite1h 是写入缓存（5 分钟、1 小时）的输入 token 的单价；nil 表示没有单独的价格，
-	// 按官方的倍数算：输入价的 1.25 倍、2 倍。
-	CacheWrite   *int64 `json:"cache_write,omitempty"`
-	CacheWrite1h *int64 `json:"cache_write_1h,omitempty"`
+	// CacheWrite、CacheWriteLong 是写入缓存（短留存、长留存，OpenAI 是 30 分钟、12 小时）的输入 token 的单价；
+	// nil 表示没有单独的价格，按输入价算（官方价格页上写入价为"-"的型号不另收写入费）。
+	CacheWrite     *int64 `json:"cache_write,omitempty"`
+	CacheWriteLong *int64 `json:"cache_write_long,omitempty"`
 }
 
-// cacheRates 返回实际用的缓存读取、5 分钟写入、1 小时写入单价（没有单独价格的按输入价和官方倍数补上）。
-func (r Rates) cacheRates() (read, write, write1h int64) {
-	read, write, write1h = r.Input, r.Input*5/4, r.Input*2
-	if r.CacheRead != nil {
-		read = *r.CacheRead
+// cacheRates 返回实际用的缓存读取、短留存写入、长留存写入单价（没有单独价格的按输入价）。
+func (r Rates) cacheRates() (read, write, writeLong int64) {
+	pick := func(v *int64) int64 {
+		if v != nil {
+			return *v
+		}
+		return r.Input
 	}
-	if r.CacheWrite != nil {
-		write = *r.CacheWrite
-	}
-	if r.CacheWrite1h != nil {
-		write1h = *r.CacheWrite1h
-	}
-	return read, write, write1h
+	return pick(r.CacheRead), pick(r.CacheWrite), pick(r.CacheWriteLong)
 }
 
-// Tier 是按提示长度的分档：输入 token 总数（含命中缓存的部分）超过 Threshold 时，整次请求按这一档计价。
-type Tier struct {
+// Long 是长上下文价：输入 token 总数（含命中缓存的部分）超过 Threshold 时，整次请求按这组单价计价。
+type Long struct {
 	Threshold int64 `json:"threshold"`
 	Rates
 }
 
-// Promo 是限时价：End（Unix 毫秒）之前按这组单价计价，之后按标准价。各项都已填好，页面上没写限时价的项沿用标准价。
-type Promo struct {
-	End int64 `json:"end"`
+// Band 是一个服务档位的价格：短上下文的单价，可选长上下文价。
+type Band struct {
 	Rates
+	Long *Long `json:"long,omitempty"`
 }
 
-// Price 是一个模型的价格：标准单价，可选按提示长度分一档、限时价（两者不同时出现）。
+// 计价档位（请求的服务档位经 BandOf 换算）。
+const (
+	BandStandard  = "standard"
+	BandFlex      = "flex"
+	BandFast      = "fast"
+	BandUltrafast = "ultrafast"
+)
+
+// Bands 是全部计价档位，管理端按这个顺序显示。
+var Bands = []string{BandStandard, BandFlex, BandFast, BandUltrafast}
+
+// BandOf 把请求的服务档位（Responses 的 service_tier）换成计价档位：没写、auto、default、standard 按标准价；
+// flex；fast、priority（Fast 原名 Priority）按 Fast；ultrafast。认不出的返回 false，不计价。
+func BandOf(tier string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(tier)) {
+	case "", "auto", "default", "standard":
+		return BandStandard, true
+	case "flex":
+		return BandFlex, true
+	case "fast", "priority":
+		return BandFast, true
+	case "ultrafast":
+		return BandUltrafast, true
+	}
+	return "", false
+}
+
+// Price 是一个模型的价格：各服务档位的单价（没有的档位为 nil，这一档的请求不计价），以及网页搜索的单价。
 type Price struct {
-	Rates
-	Tier  *Tier  `json:"tier,omitempty"`
-	Promo *Promo `json:"promo,omitempty"`
+	Standard  *Band `json:"standard,omitempty"`
+	Flex      *Band `json:"flex,omitempty"`
+	Fast      *Band `json:"fast,omitempty"`
+	Ultrafast *Band `json:"ultrafast,omitempty"`
+	// WebSearch 是每次网页搜索的价格，百万分之一美元（$10 / 千次存 10000）；官方价附带，手动价不设。
+	WebSearch *int64 `json:"web_search,omitempty"`
 }
 
-// Usage 是一次请求计费用的 token 数，与用量记录一致。
+// Band 返回一个计价档位的价格，没有时为 nil。
+func (p Price) Band(band string) *Band {
+	switch band {
+	case BandStandard:
+		return p.Standard
+	case BandFlex:
+		return p.Flex
+	case BandFast:
+		return p.Fast
+	case BandUltrafast:
+		return p.Ultrafast
+	}
+	return nil
+}
+
+// setBand 设置一个计价档位的价格。
+func (p *Price) setBand(band string, b *Band) {
+	switch band {
+	case BandStandard:
+		p.Standard = b
+	case BandFlex:
+		p.Flex = b
+	case BandFast:
+		p.Fast = b
+	case BandUltrafast:
+		p.Ultrafast = b
+	}
+}
+
+// Usage 是一次请求计费用的用量，与用量记录一致。
 type Usage struct {
-	Prompt int64 // 输入总数，含命中缓存的部分
+	Prompt int64 // 输入总数，含命中缓存和写入缓存的部分
 	Cached int64 // 命中缓存的输入
-	// CacheWrite 是写入缓存的输入（含在 Prompt 里，和 Cached 不重叠），按 5 分钟档的写入价计。
-	CacheWrite int64
-	Output     int64 // 回复，不含思考
-	Thoughts   int64 // 思考，按输出价计（官方价格页写明输出价包含思考 token）
+	// CacheWrite 是写入缓存的输入（含在 Prompt 里，和 Cached 不重叠），CacheWriteLong 是其中按长留存写入的部分。
+	CacheWrite     int64
+	CacheWriteLong int64
+	Output         int64 // 回复，不含思考
+	Thoughts       int64 // 思考，按输出价计（官方价格页写明输出价包含思考 token）
+	WebSearches    int64 // 网页搜索的次数
 }
 
-// Applied 是一次请求实际用的单价，以及是否用了分档价、限时价。
+// Applied 是一次请求实际用的单价，以及是否用了长上下文价。
 type Applied struct {
 	Rates
-	Tier  bool
-	Promo bool
+	Long bool
 }
 
-// At 返回在 at 时刻、提示长度为 prompt 的请求适用的单价。
-func (p Price) At(prompt int64, at time.Time) Applied {
-	switch {
-	case p.Promo != nil && at.UnixMilli() < p.Promo.End:
-		return Applied{Rates: p.Promo.Rates, Promo: true}
-	case p.Tier != nil && prompt > p.Tier.Threshold:
-		return Applied{Rates: p.Tier.Rates, Tier: true}
+// At 返回提示长度为 prompt 的请求适用的单价。
+func (b Band) At(prompt int64) Applied {
+	if b.Long != nil && prompt > b.Long.Threshold {
+		return Applied{Rates: b.Long.Rates, Long: true}
 	}
-	return Applied{Rates: p.Rates}
+	return Applied{Rates: b.Rates}
 }
 
-// Nanos 按单价算费用，单位十亿分之一美元，四舍五入。
+// Nanos 按单价算 token 的费用，单位十亿分之一美元，四舍五入。
 // token 数 × 百万分之一美元每百万 token = 10⁻¹² 美元，除以 1000 得十亿分之一美元。
 func (r Rates) Nanos(u Usage) int64 {
 	return (r.units(u) + 500) / 1000
@@ -88,27 +141,34 @@ func (r Rates) Nanos(u Usage) int64 {
 func (r Rates) units(u Usage) int64 {
 	cached := min(max(u.Cached, 0), u.Prompt)
 	write := min(max(u.CacheWrite, 0), u.Prompt-cached)
-	readRate, writeRate, _ := r.cacheRates()
-	return (u.Prompt-cached-write)*r.Input + cached*readRate + write*writeRate + (u.Output+u.Thoughts)*r.Output
+	long := min(max(u.CacheWriteLong, 0), write)
+	readRate, writeRate, longRate := r.cacheRates()
+	return (u.Prompt-cached-write)*r.Input + cached*readRate + (write-long)*writeRate + long*longRate +
+		(u.Output+u.Thoughts)*r.Output
 }
 
 // valid 报告单价是否可用：输入、输出价不为负且不全为 0，缓存价不为负。
 func (r Rates) valid() bool {
 	nonNegative := func(v *int64) bool { return v == nil || *v >= 0 }
 	return r.Input >= 0 && r.Output >= 0 && r.Input+r.Output > 0 &&
-		nonNegative(r.CacheRead) && nonNegative(r.CacheWrite) && nonNegative(r.CacheWrite1h)
+		nonNegative(r.CacheRead) && nonNegative(r.CacheWrite) && nonNegative(r.CacheWriteLong)
 }
 
-// Valid 报告价格是否可用（手动设价时校验）。
+// valid 报告档位价格是否可用：单价可用，长上下文价有的话阈值为正、单价可用。
+func (b Band) valid() bool {
+	return b.Rates.valid() && (b.Long == nil || b.Long.Threshold > 0 && b.Long.valid())
+}
+
+// Valid 报告价格是否可用：至少有一个档位，各档位可用，网页搜索价不为负。
 func (p Price) Valid() bool {
-	if !p.valid() {
-		return false
+	has := false
+	for _, name := range Bands {
+		if b := p.Band(name); b != nil {
+			if !b.valid() {
+				return false
+			}
+			has = true
+		}
 	}
-	if p.Tier != nil && (p.Tier.Threshold <= 0 || !p.Tier.valid()) {
-		return false
-	}
-	if p.Promo != nil && (p.Promo.End <= 0 || !p.Promo.valid()) {
-		return false
-	}
-	return p.Tier == nil || p.Promo == nil
+	return has && (p.WebSearch == nil || *p.WebSearch >= 0)
 }

@@ -13,7 +13,7 @@ import HttpStatus from '@/components/HttpStatus.vue'
 import LatencyBreakdown from './LatencyBreakdown.vue'
 import TokenBar from './TokenBar.vue'
 import CostBreakdown from './CostBreakdown.vue'
-import { fmtCost } from '@/lib/cost'
+import { fmtCost, tierLabel } from '@/lib/cost'
 import BaseDialog from '@/components/BaseDialog.vue'
 
 // 用量记录详情弹窗：打开时按 ID 取完整记录。顶部是摘要（状态、模型、类型、推理强度）和四个关键数字，
@@ -66,6 +66,11 @@ function inboundAPI(r: UsageLog): string {
 }
 // transportField 是连接方式一行：客户端和上游各用 HTTP 还是 WebSocket；灰色补充上游的 HTTP 版本，或上游 WebSocket
 // 的连接是复用还是新建、发的是新增内容还是完整对话。
+// tierField 是请求的服务档位：显示档位名，请求里的写法不同时（如 priority）灰字附上。
+function tierField(tier: string): Field {
+  const label = tierLabel(tier)
+  return { label: '服务档位', value: label, muted: label.toLowerCase() === tier ? undefined : tier }
+}
 function transportField(t: UsageTransport): Field {
   const name = (v?: string) => (v === 'websocket' ? 'WebSocket' : 'HTTP')
   const parts = [...(t.client ? [`客户端 ${name(t.client)}`] : []), ...(t.upstream ? [`上游 ${name(t.upstream)}`] : [])]
@@ -103,6 +108,8 @@ const sections = computed(() => {
         { label: '实际发出', value: r.resolved_model || '—' },
         { label: '上游返回', value: r.upstream_model || '—' },
         { label: '接口', value: inboundAPI(r) },
+        ...(tierLabel(r.service_tier) ? [tierField(r.service_tier)] : []),
+        ...(r.web_search_calls > 0 ? [{ label: '网页搜索', value: `${r.web_search_calls} 次` }] : []),
         ...(r.detail?.transport ? [transportField(r.detail.transport)] : []),
         ...(r.detail?.stop_reason ? [stopReasonField(r.detail)] : []),
       ] as Field[],
@@ -239,6 +246,7 @@ async function downloadBody() {
           <Badge v-if="record.reasoning" variant="outline" :class="reasoningClass(record.reasoning)">
             {{ reasoningText(record.reasoning) }}
           </Badge>
+          <Badge v-if="tierLabel(record.service_tier)" variant="outline" class="text-muted-foreground">{{ tierLabel(record.service_tier) }}</Badge>
         </div>
         <dl class="mt-3 grid grid-cols-3 gap-4 rounded-lg bg-muted/50 px-4 py-3 sm:grid-cols-5">
           <div v-for="s in stats" :key="s.label" :title="s.note || undefined">

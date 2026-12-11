@@ -2,8 +2,8 @@ package pricing
 
 import (
 	"os"
+	"strings"
 	"testing"
-	"time"
 )
 
 func i64(v int64) *int64 { return &v }
@@ -25,77 +25,126 @@ func byModel(entries []Entry) map[string]Entry {
 	return m
 }
 
-// Anthropic 价格页：显示名换算成型号 ID，退役但仍列着价格的照样读，短、长提示两行合成分档价。
-func TestParseAnthropic(t *testing.T) {
-	entries, _, err := parseAnthropic(readFixture(t, "anthropic_pricing.md"))
+func eq(p *int64, v int64) bool { return p != nil && *p == v }
+
+// OpenAI 价格页：各档位的短、长上下文价，30 分钟、12 小时写入价；老型号的三列表；促销价优先于原价；专用模型的
+// 长短上下文两行合成一个；没有 token 价格的（嵌入、审核）、别的表（图片、音频）不读；网页搜索价附在每个型号上。
+func TestParseOpenAI(t *testing.T) {
+	entries, skipped, err := parseOpenAI(readFixture(t, "openai_pricing.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(skipped) != 0 {
+		t.Fatalf("skipped: %+v", skipped)
+	}
 	m := byModel(entries)
-	opus := m["claude-opus-5-5"]
-	if opus.Name != "Claude Opus 5.5" || opus.Price.Input != 4_000_000 || opus.Price.Output != 20_000_000 ||
-		*opus.Price.CacheRead != 200_000 {
-		t.Fatalf("opus 5.5: %+v", opus)
+	luna := m["gpt-6-luna"].Price
+	s := luna.Standard
+	if s == nil || s.Input != 100_000 || s.Output != 500_000 || !eq(s.CacheRead, 10_000) ||
+		!eq(s.CacheWrite, 125_000) || !eq(s.CacheWriteLong, 250_000) {
+		t.Fatalf("gpt-6-luna standard: %+v", s)
 	}
-	if s := m["claude-sonnet-5-5"].Price; s.Input != 2_000_000 || *s.CacheRead != 100_000 || *s.CacheWrite != 2_500_000 ||
-		*s.CacheWrite1h != 4_000_000 {
-		t.Fatalf("sonnet 5.5: %+v", s)
+	if l := s.Long; l == nil || l.Threshold != 272_000 || l.Input != 200_000 || l.Output != 750_000 || !eq(l.CacheWriteLong, 500_000) {
+		t.Fatalf("gpt-6-luna long: %+v", s.Long)
 	}
-	haiku := m["claude-haiku-5-5"].Price
-	if haiku.Input != 100_000 || haiku.Tier == nil || haiku.Tier.Threshold != 100_000 || haiku.Tier.Input != 500_000 {
-		t.Fatalf("haiku 5.5: %+v tier %+v", haiku, haiku.Tier)
+	if luna.Flex == nil || luna.Flex.Input != 50_000 || luna.Fast == nil || luna.Fast.Input != 200_000 ||
+		luna.Fast.Long == nil || luna.Fast.Long.Output != 1_500_000 || luna.Ultrafast != nil {
+		t.Fatalf("gpt-6-luna bands: flex %+v fast %+v ultrafast %+v", luna.Flex, luna.Fast, luna.Ultrafast)
 	}
-	// 标了退役、仍列着价格的照样读（说明里套着括号："retired, except on … (Google managed) and Bedrock"）
-	if p := m["claude-opus-4-1"].Price; p.Input != 15_000_000 || p.Output != 75_000_000 || *p.CacheWrite1h != 30_000_000 {
-		t.Fatalf("retired opus 4.1: %+v", p)
+	if !eq(luna.WebSearch, 10_000) {
+		t.Fatalf("web search: %v", luna.WebSearch)
 	}
-	if p := m["claude-sonnet-4"].Price; p.Input != 3_000_000 || *p.CacheRead != 300_000 {
-		t.Fatalf("retired sonnet 4: %+v", p)
+	if terra := m["gpt-5.6-terra"].Price; terra.Standard.Input != 2_000_000 || terra.Standard.Long.Output != 18_000_000 {
+		t.Fatalf("gpt-5.6-terra: %+v", terra.Standard)
 	}
-	if _, _, err := parseAnthropic([]byte("# Pricing\n\n## Other\n")); err == nil {
-		t.Fatal("page without Model pricing should fail")
+	// 写入价是"-"：没有单独的写入价；Fast 没有长上下文价。
+	if p := m["gpt-5.5"].Price; p.Standard.Input != 5_000_000 || p.Standard.CacheWrite != nil || p.Standard.Long == nil ||
+		p.Fast == nil || p.Fast.Input != 12_500_000 || p.Fast.Long != nil {
+		t.Fatalf("gpt-5.5: %+v fast %+v", p.Standard, p.Fast)
+	}
+	if p := m["gpt-5.5-pro"].Price; p.Standard.CacheRead != nil || p.Standard.Output != 180_000_000 {
+		t.Fatalf("gpt-5.5-pro: %+v", p.Standard)
+	}
+	if p := m["gpt-5.4-mini"].Price; p.Standard.Input != 750_000 || !eq(p.Standard.CacheRead, 75_000) || p.Standard.Long != nil ||
+		p.Fast == nil || p.Fast.Input != 1_500_000 {
+		t.Fatalf("gpt-5.4-mini: %+v", p)
+	}
+	if p := m["gpt-6.2-sol"].Price; p.Ultrafast == nil || p.Ultrafast.Input != 6_000_000 {
+		t.Fatalf("gpt-6.2-sol ultrafast should use the promotion: %+v", p.Ultrafast)
+	}
+	if p := m["gpt-6.1-sol"].Price; p.Ultrafast == nil || p.Ultrafast.Input != 12_000_000 {
+		t.Fatalf("gpt-6.1-sol ultrafast: %+v", p.Ultrafast)
+	}
+	if p := m["gpt-6-cyber"].Price; p.Standard == nil || p.Standard.Input != 20_000_000 || p.Standard.Long == nil ||
+		p.Standard.Long.Input != 40_000_000 || p.Standard.Long.Threshold != 272_000 {
+		t.Fatalf("gpt-6-cyber: %+v", p.Standard)
+	}
+	if p := m["gpt-5.6-cyber"].Price; p.Standard == nil || !eq(p.Standard.CacheWrite, 15_625_000) || p.Standard.Long != nil {
+		t.Fatalf("gpt-5.6-cyber: %+v", p.Standard)
+	}
+	if p := m["gpt-5.3-codex"].Price; p.Standard.Input != 1_750_000 || p.Fast == nil || p.Fast.Input != 3_500_000 {
+		t.Fatalf("gpt-5.3-codex: %+v", p)
+	}
+	for _, model := range []string{"text-embedding-3-small", "omni-moderation-latest", "gpt-image-2", "gpt-realtime", "gpt-audio"} {
+		if _, ok := m[model]; ok {
+			t.Errorf("%s should not be read", model)
+		}
+	}
+
+	full := string(readFixture(t, "openai_pricing.md"))
+	if _, _, err := parseOpenAI([]byte(strings.Replace(full, "### Standard pricing data", "### Other", 1))); err == nil {
+		t.Fatal("page without the standard table should fail")
+	}
+	if _, _, err := parseOpenAI([]byte(strings.ReplaceAll(full, "Short context: ≤272K", "Short:"))); err == nil {
+		t.Fatal("page without the long context threshold should fail")
+	}
+	// 认不出的型号说明：这个型号跳过并说明原因。
+	odd := strings.Replace(full, "| gpt-6-luna | $0.10 |", "| gpt-6-luna (preview) | $0.10 |", 1)
+	if entries, skipped, err := parseOpenAI([]byte(odd)); err != nil || len(skipped) != 1 || skipped[0].Model != "gpt-6-luna" ||
+		len(entries) != len(m)-1 {
+		t.Fatalf("odd label: %v %+v %d", err, skipped, len(entries))
 	}
 }
 
-// 算费用：输入扣掉缓存部分，缓存按缓存价，输出和思考按输出价；限时价按时间，分档按提示长度。
+// 计价档位：没写、auto、default、standard 是标准，priority 和 fast 是 Fast；认不出的不计价。
+func TestBandOf(t *testing.T) {
+	cases := map[string]string{"": BandStandard, "auto": BandStandard, "default": BandStandard, "Standard": BandStandard,
+		"flex": BandFlex, "priority": BandFast, "fast": BandFast, "ultrafast": BandUltrafast, "scale": ""}
+	for tier, want := range cases {
+		got, ok := BandOf(tier)
+		if got != want || ok != (want != "") {
+			t.Errorf("BandOf(%q) = %q, %v", tier, got, ok)
+		}
+	}
+}
+
+// 算费用：输入扣掉缓存部分，缓存读取按读取价，写入按 30 分钟、12 小时两档的写入价，输出和思考按输出价；
+// 长上下文按输入总数；没有单独的缓存价时按输入价。
 func TestCost(t *testing.T) {
-	p := Price{Rates: Rates{Input: 2_000_000, Output: 12_000_000, CacheRead: i64(200_000)},
-		Tier: &Tier{Threshold: 200_000, Rates: Rates{Input: 4_000_000, Output: 18_000_000, CacheRead: i64(400_000)}}}
-	now := time.Now()
+	b := Band{Rates: Rates{Input: 2_000_000, Output: 12_000_000, CacheRead: i64(200_000), CacheWrite: i64(2_500_000),
+		CacheWriteLong: i64(5_000_000)},
+		Long: &Long{Threshold: 272_000, Rates: Rates{Input: 4_000_000, Output: 18_000_000, CacheRead: i64(400_000)}}}
 	u := Usage{Prompt: 1000, Cached: 400, Output: 100, Thoughts: 50}
-	a := p.At(u.Prompt, now)
+	a := b.At(u.Prompt)
 	// 600 × $2/M + 400 × $0.2/M + 150 × $12/M = $0.0012 + $0.00008 + $0.0018 = $0.00308
-	if a.Tier || a.Nanos(u) != 3_080_000 {
+	if a.Long || a.Nanos(u) != 3_080_000 {
 		t.Fatalf("base cost: %+v %d", a, a.Nanos(u))
 	}
-	// 缓存写入：没有单独价格时按输入价的 1.25 倍（5 分钟档）。
-	// 300 × $2/M + 400 × $0.2/M + 300 × $2.5/M + 150 × $12/M = $0.0006 + $0.00008 + $0.00075 + $0.0018 = $0.00323
-	w := Usage{Prompt: 1000, Cached: 400, CacheWrite: 300, Output: 100, Thoughts: 50}
-	if got := a.Nanos(w); got != 3_230_000 {
+	// 写入 300，其中 100 是 12 小时档：
+	// 300 × $2/M + 400 × $0.2/M + 200 × $2.5/M + 100 × $5/M + 150 × $12/M = $0.00348
+	w := Usage{Prompt: 1000, Cached: 400, CacheWrite: 300, CacheWriteLong: 100, Output: 100, Thoughts: 50}
+	if got := a.Nanos(w); got != 3_480_000 {
 		t.Fatalf("cache write cost: %d", got)
 	}
-	a.CacheWrite = i64(3_000_000)
-	if got := a.Nanos(w); got != 3_380_000 {
-		t.Fatalf("manual cache write price: %d", got)
+	if a := b.At(272_001); !a.Long || a.Input != 4_000_000 {
+		t.Fatalf("long context not applied: %+v", a)
 	}
-	if a := p.At(200_001, now); !a.Tier || a.Input != 4_000_000 {
-		t.Fatalf("tier not applied: %+v", a)
+	if a := b.At(272_000); a.Long {
+		t.Fatal("long context applies only above the threshold")
 	}
-	if a := p.At(200_000, now); a.Tier {
-		t.Fatal("tier applies only above the threshold")
-	}
-
-	promo := Price{Rates: Rates{Input: 1_500_000, Output: 7_500_000},
-		Promo: &Promo{End: now.Add(time.Hour).UnixMilli(), Rates: Rates{Input: 750_000, Output: 3_750_000}}}
-	if a := promo.At(10, now); !a.Promo || a.Input != 750_000 {
-		t.Fatalf("promo not applied: %+v", a)
-	}
-	if a := promo.At(10, now.Add(2*time.Hour)); a.Promo || a.Input != 1_500_000 {
-		t.Fatalf("promo after end: %+v", a)
-	}
-	// 没有缓存价时缓存部分按输入价：(2 + 1) × $0.3/M + 1 × $2.5/M = $0.0000034。
+	// 没有缓存价时缓存部分按输入价：(2 + 1 + 1) × $0.3/M + 1 × $2.5/M = $0.0000037。
 	r := Rates{Input: 300_000, Output: 2_500_000}
-	if got := r.Nanos(Usage{Prompt: 3, Cached: 1, Output: 1}); got != 3400 {
+	if got := r.Nanos(Usage{Prompt: 4, Cached: 1, CacheWrite: 1, CacheWriteLong: 1, Output: 1}); got != 3700 {
 		t.Fatalf("no cache price: %d", got)
 	}
 	// 四舍五入到十亿分之一美元：1 × $0.0015/M = 1.5 纳美元 → 2。
@@ -104,34 +153,67 @@ func TestCost(t *testing.T) {
 	}
 }
 
-// 查价：模型 ID、去掉档位的家族名、别名依次查，同一个名字手动价优先。
-func TestBookFind(t *testing.T) {
+// 查价：模型 ID、去掉快照日期的型号、别名依次查；同一个名字每个档位手动价优先，手动价没设的档位用官方价；
+// 档位认不出或没有这一档时不计价。
+func TestBookQuote(t *testing.T) {
+	std := func(in int64) *Band { return &Band{Rates: Rates{Input: in, Output: in}} }
 	b := NewBook([]Entry{
-		{Model: "claude-sonnet-4-5", Source: SourceOfficial, Price: Price{Rates: Rates{Input: 3, Output: 15}}},
-		{Model: "claude-haiku-4-5", Source: SourceOfficial, Price: Price{Rates: Rates{Input: 1, Output: 5}}},
-		{Model: "claude-opus-5-5", Source: SourceOfficial, Price: Price{Rates: Rates{Input: 4, Output: 20}}},
-		{Model: "claude-opus-5-5", Source: SourceManual, Price: Price{Rates: Rates{Input: 1, Output: 1}}},
-		{Model: "gpt-oss-120b", Source: SourceManual, Price: Price{Rates: Rates{Input: 9, Output: 9}}},
+		{Model: "gpt-6-luna", Source: SourceOfficial, Price: Price{Standard: std(1), Fast: std(2), WebSearch: i64(10_000)}},
+		{Model: "gpt-6-luna", Source: SourceManual, Price: Price{Fast: std(9)}},
+		{Model: "gpt-5.6-sol", Source: SourceOfficial, Price: Price{Standard: std(5)}},
+		{Model: "gpt-reserve", Source: SourceManual, Price: Price{Standard: std(7)}},
 	})
-	cases := map[string]string{
-		"claude-sonnet-4.5": "claude-sonnet-4-5/official",
-		"claude-opus-5.5":   "claude-opus-5-5/manual",
-		"claude-opus-5-5":   "claude-opus-5-5/manual",
-		"gpt-oss-120b":      "gpt-oss-120b/manual",
-		"grok-4.7":          "",
-		"auto":              "",
+	cases := []struct{ model, tier, want string }{
+		{"gpt-6-luna", "", "gpt-6-luna/official/standard/1"},
+		{"gpt-6-luna", "priority", "gpt-6-luna/manual/fast/9"},
+		{"gpt-6-luna", "flex", ""},
+		{"gpt-6-luna", "scale", ""},
+		{"gpt-6-luna-2026-11-01", "auto", "gpt-6-luna/official/standard/1"},
+		{"gpt-daybreak-blue-latest", "", "gpt-5.6-sol/official/standard/5"},
+		{"gpt-reserve", "default", "gpt-reserve/manual/standard/7"},
+		{"gpt-reserve", "fast", ""},
+		{"codex-auto-review", "", ""},
 	}
-	for model, want := range cases {
-		e, ok := b.Find(model)
+	for _, c := range cases {
+		q, ok := b.Quote(c.model, c.tier)
 		got := ""
 		if ok {
-			got = e.Model + "/" + e.Source
+			got = q.Model + "/" + q.Source + "/" + q.Band + "/" + string(rune('0'+q.Rates.Input))
+			if q.WebSearch != 10_000 {
+				t.Errorf("Quote(%q) web search = %d", c.model, q.WebSearch)
+			}
 		}
-		if got != want {
-			t.Errorf("Find(%q) = %q, want %q", model, got, want)
+		if got != c.want {
+			t.Errorf("Quote(%q, %q) = %q, want %q", c.model, c.tier, got, c.want)
 		}
 	}
-	if e, ok := b.Official("claude-opus-5.5"); !ok || e.Source != SourceOfficial {
+	if e, ok := b.Official("gpt-6-luna"); !ok || e.Source != SourceOfficial {
 		t.Fatalf("Official: %+v %v", e, ok)
+	}
+	if _, ok := b.Manual("gpt-6-luna-2026-11-01"); ok {
+		t.Fatal("Manual looks up the name only")
+	}
+}
+
+// 价格校验：至少一个档位，各档位单价可用，长上下文阈值为正。
+func TestPriceValid(t *testing.T) {
+	ok := &Band{Rates: Rates{Input: 1, Output: 1}}
+	cases := []struct {
+		p    Price
+		want bool
+	}{
+		{Price{}, false},
+		{Price{Fast: ok}, true},
+		{Price{Standard: &Band{Rates: Rates{Input: -1, Output: 1}}}, false},
+		{Price{Standard: &Band{Rates: Rates{}}}, false},
+		{Price{Standard: &Band{Rates: Rates{Input: 1, CacheWriteLong: i64(-1)}}}, false},
+		{Price{Standard: &Band{Rates: ok.Rates, Long: &Long{Threshold: 0, Rates: ok.Rates}}}, false},
+		{Price{Standard: &Band{Rates: ok.Rates, Long: &Long{Threshold: 1, Rates: ok.Rates}}}, true},
+		{Price{Standard: ok, WebSearch: i64(-1)}, false},
+	}
+	for i, c := range cases {
+		if got := c.p.Valid(); got != c.want {
+			t.Errorf("case %d: Valid() = %v, want %v", i, got, c.want)
+		}
 	}
 }

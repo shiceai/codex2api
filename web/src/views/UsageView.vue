@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router'
 import { RefreshCw, X, Database, FileText } from '@lucide/vue'
 import { api, errorMessage, type UsageLog } from '@/api/client'
 import { cn, fmtDuration, fmtNum, fmtShortTime, fmtTime, fmtTokens, todayStart } from '@/lib/utils'
-import { fmtCost } from '@/lib/cost'
+import { fmtCost, tierLabel } from '@/lib/cost'
 import { stickyActionCell, stickyActionHead, useColumnPrefs, type ColumnDef } from '@/lib/columns'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -354,6 +354,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
                 {{ r.request_model }}
               </button>
               <Badge v-if="r.reasoning" variant="outline" :class="reasoningClass(r.reasoning)">{{ reasoningText(r.reasoning) }}</Badge>
+              <Badge v-if="tierLabel(r.service_tier)" variant="outline" class="text-muted-foreground">{{ tierLabel(r.service_tier) }}</Badge>
               <Badge v-if="r.stream" variant="outline" class="text-muted-foreground">{{ clientWS(r) ? 'ws' : '流' }}</Badge>
               <Badge v-if="r.protocol !== 'anthropic'" variant="outline" class="text-muted-foreground">{{ protocolLabel(r.protocol) }}</Badge>
             </div>
@@ -433,6 +434,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
                       <div>上游返回：{{ r.upstream_model || '—' }}</div>
                     </template>
                   </FilterButton>
+                  <Badge v-if="tierLabel(r.service_tier)" variant="outline" class="text-muted-foreground">{{ tierLabel(r.service_tier) }}</Badge>
                   <Badge v-if="r.stream" variant="outline" class="text-muted-foreground">{{ clientWS(r) ? 'ws' : '流' }}</Badge>
                 </span>
 

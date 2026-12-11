@@ -393,13 +393,19 @@ export interface UsageRecord {
   // 或 openai_responses（OpenAI Responses 接口）。
   protocol: 'anthropic' | 'openai' | 'openai_responses'
   reasoning: string
+  // service_tier 是请求的服务档位（Responses 的 service_tier，小写），没写时为空串。
+  service_tier: string
   prompt_tokens: number
   output_tokens: number
   cached_tokens: number | null
   // cache_write_tokens 是写入缓存的输入（含在 prompt_tokens 里，和 cached_tokens 不重叠），null 表示没有这项数据。
   cache_write_tokens: number | null
+  // cache_write_long_tokens 是 cache_write_tokens 里按 12 小时留存写入的部分，null 表示没有这项数据。
+  cache_write_long_tokens: number | null
   thoughts_tokens: number | null
   total_tokens: number
+  // web_search_calls 是回复里网页搜索的次数。
+  web_search_calls: number
   status_code: number
   stream: boolean
   first_token_ms: number | null
@@ -491,20 +497,22 @@ export interface UsageAffinity {
   source?: 'claude_code' | 'claude_code_agent' | 'header' | 'prompt_cache_key'
 }
 // UsageCost 是一条用量的费用和算法：nanos 是费用（十亿分之一美元）；input、cache_read、output 是用的单价
-// （百万分之一美元每百万 token），model、source 是价格对应的型号和来源；tier、promo 表示用了长提示分档价、限时价；
-// backfilled 表示记录时还没有价格，之后补算的。
+// （百万分之一美元每百万 token），model、source 是价格对应的型号和来源；band 是计价档位（标准档没有），long 表示
+// 用了长上下文价；web_search 是每次网页搜索的价格（百万分之一美元，没有搜索时没有）；backfilled 表示记录时还没有
+// 价格，之后补算的。
 export interface UsageCost {
   nanos: number
   model: string
   source: PriceSource
   input: number
   cache_read: number
-  // cache_write、cache_write_1h 是写入缓存（5 分钟、1 小时）的单价，老记录没有。
+  // cache_write、cache_write_long 是写入缓存（30 分钟、12 小时）的单价。
   cache_write?: number
-  cache_write_1h?: number
+  cache_write_long?: number
   output: number
-  tier?: boolean
-  promo?: boolean
+  band?: Exclude<PriceBandName, 'standard'>
+  long?: boolean
+  web_search?: number
   backfilled?: boolean
 }
 // UsageLog 是带账号邮箱和 API Key 名称的用量记录；账号或 Key 已删除时为空串。
@@ -691,20 +699,23 @@ export interface MeteringView {
 // --- 价格 ---
 
 export type PriceSource = 'official' | 'manual'
-// PriceRates 是一组单价，百万分之一美元每百万 token；cache_read 缺省时缓存命中按输入价算。
+// PriceRates 是一组单价，百万分之一美元每百万 token；cache_read（缓存读取）、cache_write（30 分钟写入）、
+// cache_write_long（12 小时写入）缺省时按输入价算。
 export interface PriceRates {
   input: number
   output: number
   cache_read?: number
-  // cache_write、cache_write_1h 是写入缓存（5 分钟、1 小时）的单价；缺省时按输入价的 1.25 倍、2 倍算。
   cache_write?: number
-  cache_write_1h?: number
+  cache_write_long?: number
 }
-// Price 是一个模型的价格：tier 是提示超过 threshold 个 token 时的价格，promo 是 end（Unix 毫秒）之前的限时价。
-export interface Price extends PriceRates {
-  tier?: PriceRates & { threshold: number }
-  promo?: PriceRates & { end: number }
+// PriceBand 是一个服务档位的价格：短上下文的单价，long 是输入超过 threshold 个 token 时的价格。
+export interface PriceBand extends PriceRates {
+  long?: PriceRates & { threshold: number }
 }
+// PriceBandName 是计价档位：标准、Flex、Fast（请求写 priority 或 fast）、Ultrafast。
+export type PriceBandName = 'standard' | 'flex' | 'fast' | 'ultrafast'
+// Price 是一个模型的价格：各档位的价格（没有的档位缺省），web_search 是每次网页搜索的价格（百万分之一美元）。
+export type Price = Partial<Record<PriceBandName, PriceBand>> & { web_search?: number }
 export interface PriceEntry {
   model: string
   source: PriceSource
@@ -713,11 +724,12 @@ export interface PriceEntry {
   price: Price
   updated_at: number
 }
-// PriceRow 是价格页的一行：号池里的一个模型家族（ids 是各档位的模型 ID），或只剩手动价的模型。
+// PriceRow 是价格页的一行：号池里的一个模型（ids 是号池里的模型 ID），或只剩手动价的模型。manual 是手动价（只含
+// 设了的档位），official 是官方价；每个档位手动价优先。
 export interface PriceRow {
   model: string
   ids: string[]
-  price: PriceEntry | null
+  manual: PriceEntry | null
   official: PriceEntry | null
 }
 export interface PriceSourceStatus {

@@ -1045,22 +1045,25 @@ func (r *Relay) recordFailure(ctx context.Context, req Request, tr *trace, c *ca
 	r.enqueueUsage(rec)
 }
 
-// cost 按记录时的价格算费用（实际发给上游的模型）；没有价格服务、没有 token 或没有价格时返回 nil，之后有了价格再补算。
+// cost 按记录时的价格算费用（实际发给上游的模型、请求的服务档位）；没有价格服务、没有 token 或没有价格时返回 nil，之后有了价格再补算。
 func (r *Relay) cost(rec *store.UsageRecord) *store.UsageCost {
 	if r.prices == nil {
 		return nil
 	}
-	u := pricing.Usage{Prompt: rec.PromptTokens, Output: rec.OutputTokens}
+	u := pricing.Usage{Prompt: rec.PromptTokens, Output: rec.OutputTokens, WebSearches: rec.WebSearchCalls}
 	if rec.CachedTokens != nil {
 		u.Cached = *rec.CachedTokens
 	}
 	if rec.CacheWriteTokens != nil {
 		u.CacheWrite = *rec.CacheWriteTokens
 	}
+	if rec.CacheWriteLongTokens != nil {
+		u.CacheWriteLong = *rec.CacheWriteLongTokens
+	}
 	if rec.ThoughtsTokens != nil {
 		u.Thoughts = *rec.ThoughtsTokens
 	}
-	return r.prices.Cost(rec.ResolvedModel, time.UnixMilli(rec.CreatedAt), u)
+	return r.prices.Cost(rec.ResolvedModel, rec.ServiceTier, u)
 }
 
 // enqueueUsage 调用用量回调后把记录交给写协程。

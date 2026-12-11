@@ -12,7 +12,7 @@ import (
 	"github.com/shiceai/codex2api/internal/store"
 )
 
-// newTestService 用临时库和假价格页构造服务：Anthropic 价格页返回 page 的内容（为空时返回 500）。
+// newTestService 用临时库和假价格页构造服务：OpenAI 价格页返回 page 的内容（为空时返回 500）。
 func newTestService(t *testing.T, page *atomic.Value) (*Service, *store.Store) {
 	t.Helper()
 	st, err := store.Open(t.TempDir())
@@ -30,7 +30,7 @@ func newTestService(t *testing.T, page *atomic.Value) (*Service, *store.Store) {
 	}))
 	t.Cleanup(srv.Close)
 	s := New(st)
-	s.sources[0].URL = srv.URL + "/anthropic"
+	s.sources[0].URL = srv.URL + "/pricing.md"
 	if err := s.Load(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -43,11 +43,12 @@ func pageValue(data []byte) *atomic.Value {
 	return v
 }
 
-func insertUsage(t *testing.T, st *store.Store, model string, prompt, output int64) int64 {
+func insertUsage(t *testing.T, st *store.Store, model, tier string, prompt, output int64) int64 {
 	t.Helper()
 	cached, thoughts := int64(0), int64(0)
-	rec := &store.UsageRecord{RequestID: "r-" + model, ResolvedModel: model, PromptTokens: prompt, OutputTokens: output,
-		CachedTokens: &cached, ThoughtsTokens: &thoughts, TotalTokens: prompt + output, StatusCode: 200}
+	rec := &store.UsageRecord{RequestID: "r-" + model + "-" + tier, ResolvedModel: model, ServiceTier: tier, PromptTokens: prompt,
+		OutputTokens: output, CachedTokens: &cached, ThoughtsTokens: &thoughts, TotalTokens: prompt + output, StatusCode: 200,
+		WebSearchCalls: 2}
 	if err := st.InsertUsage(context.Background(), rec); err != nil {
 		t.Fatal(err)
 	}
@@ -73,20 +74,22 @@ func usageCost(t *testing.T, st *store.Store, id int64) (*int64, *store.UsageCos
 	return l.CostNanos, d.Cost
 }
 
-// 同步：读不到价格页时记失败；读到后补算之前没价格的用量记录，没有价格的保持未算；页面改版只读出很少的型号时
-// 保留原价格。已不再同步的来源的官方价留在库里，不读。
+// 同步：读不到价格页时记失败；读到后按记录的服务档位补算之前没价格的用量记录（含网页搜索费），没有价格或档位
+// 认不出的保持未算；页面改版只读出很少的型号时保留原价格。已不再同步的来源的官方价留在库里，不读。
 func TestSyncAndBackfill(t *testing.T) {
 	ctx := context.Background()
 	page := pageValue(nil)
 	s, st := newTestService(t, page)
-	raw, _ := json.Marshal(Price{Rates: Rates{Input: 1, Output: 1}})
+	raw, _ := json.Marshal(Price{Standard: &Band{Rates: Rates{Input: 1, Output: 1}}})
 	old := store.ModelPrice{Model: "retired-model", Source: SourceOfficial, Vendor: "retired-vendor", PriceJSON: string(raw), UpdatedAt: 1}
 	if err := st.UpsertModelPrices(ctx, []store.ModelPrice{old}); err != nil {
 		t.Fatal(err)
 	}
 
-	opusID := insertUsage(t, st, "claude-opus-5.5", 1000, 100)
-	ossID := insertUsage(t, st, "gpt-oss-120b", 1000, 100)
+	lunaID := insertUsage(t, st, "gpt-6-luna", "", 1000, 100)
+	fastID := insertUsage(t, st, "gpt-6-luna", "priority", 1000, 100)
+	scaleID := insertUsage(t, st, "gpt-6-luna", "scale", 1000, 100)
+	ossID := insertUsage(t, st, "gpt-oss-120b", "", 1000, 100)
 
 	status, err := s.Sync(ctx)
 	if err != nil {
@@ -95,11 +98,11 @@ func TestSyncAndBackfill(t *testing.T) {
 	if len(status.Sources) != 1 || status.Sources[0].OK || !strings.Contains(status.Sources[0].Error, "500") {
 		t.Fatalf("status: %+v", status)
 	}
-	if nanos, _ := usageCost(t, st, opusID); nanos != nil {
+	if nanos, _ := usageCost(t, st, lunaID); nanos != nil {
 		t.Fatalf("no price yet, got cost %d", *nanos)
 	}
 
-	page.Store(readFixture(t, "anthropic_pricing.md"))
+	page.Store(readFixture(t, "openai_pricing.md"))
 	status, err = s.Sync(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -110,20 +113,27 @@ func TestSyncAndBackfill(t *testing.T) {
 	if saved, _ := s.Status(ctx); saved.AttemptAt != status.AttemptAt {
 		t.Fatalf("status not saved: %+v", saved)
 	}
-	// 1000 × $4/M + 100 × $20/M = $0.006
-	nanos, cost := usageCost(t, st, opusID)
-	if nanos == nil || *nanos != 6_000_000 || cost == nil || cost.Model != "claude-opus-5-5" || !cost.Backfilled || cost.Input != 4_000_000 {
-		t.Fatalf("opus backfill: %v %+v", nanos, cost)
+	// 1000 × $0.1/M + 100 × $0.5/M + 2 次搜索 × $0.01 = $0.00015 + $0.02
+	nanos, cost := usageCost(t, st, lunaID)
+	if nanos == nil || *nanos != 20_150_000 || cost == nil || cost.Model != "gpt-6-luna" || !cost.Backfilled || cost.Input != 100_000 ||
+		cost.Band != "" || cost.WebSearch != 10_000 {
+		t.Fatalf("luna backfill: %v %+v", nanos, cost)
 	}
-	if nanos, _ := usageCost(t, st, ossID); nanos != nil {
-		t.Fatalf("unpriced model got cost %d", *nanos)
+	// Fast 档：1000 × $0.2/M + 100 × $1/M + $0.02
+	if nanos, cost := usageCost(t, st, fastID); nanos == nil || *nanos != 20_300_000 || cost.Band != BandFast || cost.Input != 200_000 {
+		t.Fatalf("fast backfill: %v %+v", nanos, cost)
 	}
-	if _, ok := s.Book().Find("retired-model"); ok {
+	for _, id := range []int64{scaleID, ossID} {
+		if nanos, _ := usageCost(t, st, id); nanos != nil {
+			t.Fatalf("unpriced record %d got cost %d", id, *nanos)
+		}
+	}
+	if _, ok := s.Book().Quote("retired-model", ""); ok {
 		t.Fatal("price from a dropped source should not load")
 	}
 
-	full := string(readFixture(t, "anthropic_pricing.md"))
-	page.Store([]byte(full[:strings.Index(full, "| Claude Opus 5 |")]))
+	full := string(readFixture(t, "openai_pricing.md"))
+	page.Store([]byte(full[:strings.Index(full, "| gpt-6-sol |")] + "\n\nShort context: ≤272K input tokens.\n"))
 	n := len(s.Book().official)
 	status, err = s.Sync(ctx)
 	if err != nil {
@@ -137,44 +147,48 @@ func TestSyncAndBackfill(t *testing.T) {
 	}
 }
 
-// 手动设价：优先于官方价，补算没价格的记录，已算过的不变；删除手动价恢复官方价。
+// 手动设价：设了的档位优先于官方价，没设的档位用官方价，补算没价格的记录，已算过的不变；删除手动价恢复官方价。
 func TestManualPrice(t *testing.T) {
 	ctx := context.Background()
-	s, st := newTestService(t, pageValue(readFixture(t, "anthropic_pricing.md")))
+	s, st := newTestService(t, pageValue(readFixture(t, "openai_pricing.md")))
 	if _, err := s.Sync(ctx); err != nil {
 		t.Fatal(err)
 	}
-	ossID := insertUsage(t, st, "gpt-oss-120b", 2000, 1000)
+	ossID := insertUsage(t, st, "gpt-oss-120b", "", 2000, 1000)
 
-	if err := s.SetManual(ctx, "gpt-oss-120b", Price{Rates: Rates{Input: 100_000, Output: 500_000}}); err != nil {
+	band := func(in, out int64) *Band { return &Band{Rates: Rates{Input: in, Output: out}} }
+	if err := s.SetManual(ctx, "gpt-oss-120b", Price{Standard: band(100_000, 500_000)}); err != nil {
 		t.Fatal(err)
 	}
-	// 2000 × $0.1/M + 1000 × $0.5/M = $0.0007
-	if nanos, cost := usageCost(t, st, ossID); nanos == nil || *nanos != 700_000 || cost.Source != SourceManual {
+	// 2000 × $0.1/M + 1000 × $0.5/M = $0.0007，网页搜索按官方的单价另算 $0.02。
+	if nanos, cost := usageCost(t, st, ossID); nanos == nil || *nanos != 20_700_000 || cost.Source != SourceManual {
 		t.Fatalf("manual backfill: %v %+v", nanos, cost)
 	}
-	// 手动价优先于官方价。
-	if err := s.SetManual(ctx, "claude-opus-5-5", Price{Rates: Rates{Input: 1, Output: 1}}); err != nil {
+	// 手动价设了的档位优先于官方价，没设的档位用官方价。
+	if err := s.SetManual(ctx, "gpt-6-luna", Price{Fast: band(1, 1)}); err != nil {
 		t.Fatal(err)
 	}
-	if e, _ := s.Book().Find("claude-opus-5-5"); e.Source != SourceManual {
-		t.Fatalf("manual should win: %+v", e)
+	if q, _ := s.Book().Quote("gpt-6-luna", "priority"); q.Source != SourceManual {
+		t.Fatalf("manual should win: %+v", q)
 	}
-	if err := s.DeleteManual(ctx, "claude-opus-5-5"); err != nil {
+	if q, _ := s.Book().Quote("gpt-6-luna", ""); q.Source != SourceOfficial {
+		t.Fatalf("official for bands not set: %+v", q)
+	}
+	if err := s.DeleteManual(ctx, "gpt-6-luna"); err != nil {
 		t.Fatal(err)
 	}
-	if e, _ := s.Book().Find("claude-opus-5-5"); e.Source != SourceOfficial {
-		t.Fatalf("official after delete: %+v", e)
+	if q, _ := s.Book().Quote("gpt-6-luna", "priority"); q.Source != SourceOfficial {
+		t.Fatalf("official after delete: %+v", q)
 	}
 	// 改价不影响已算过的记录。
-	if err := s.SetManual(ctx, "gpt-oss-120b", Price{Rates: Rates{Input: 900_000, Output: 900_000}}); err != nil {
+	if err := s.SetManual(ctx, "gpt-oss-120b", Price{Standard: band(900_000, 900_000)}); err != nil {
 		t.Fatal(err)
 	}
-	if nanos, _ := usageCost(t, st, ossID); *nanos != 700_000 {
+	if nanos, _ := usageCost(t, st, ossID); *nanos != 20_700_000 {
 		t.Fatalf("priced record changed: %d", *nanos)
 	}
 
-	if err := s.SetManual(ctx, "bad name!", Price{Rates: Rates{Input: 1, Output: 1}}); err != ErrInvalidModel {
+	if err := s.SetManual(ctx, "bad name!", Price{Standard: band(1, 1)}); err != ErrInvalidModel {
 		t.Fatalf("invalid model: %v", err)
 	}
 	if err := s.SetManual(ctx, "x", Price{}); err != ErrInvalidPrice {

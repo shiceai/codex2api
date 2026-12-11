@@ -83,9 +83,6 @@ export function modelOptions(accounts: Account[]): ModelOption[] {
   })
 }
 
-// officialModelId 是 Claude 模型的官方写法（claude-opus-5.5 写成 claude-opus-5-5），价格表按它对官方价；其它模型原样。
-export const officialModelId = (id: string) => id.replace(/^(claude-[a-z]+-\d+)\.(\d+)$/, '$1-$2')
-
 // 对外模型列表的隐藏规则，和服务端一样：每行一个完整模型名或带 * 的通配，# 开头是注释，不分大小写。
 const escapeRe = (x: string) => x.replace(/[.+?^${}()|[\]\\]/g, (c) => '\\' + c)
 const globMatch = (pattern: string, s: string) => new RegExp('^' + pattern.split('*').map(escapeRe).join('.*') + '$').test(s)
