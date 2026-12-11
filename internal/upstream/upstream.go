@@ -130,6 +130,9 @@ type Request struct {
 	// ClientWebSocket 为 true 时客户端经 WebSocket 连进来（见入站的 Responses WebSocket），响应头回不给客户端：
 	// 要回给客户端的东西（如会话状态）由适配写成事件流里的事件，ClientHeader 通用层不转。
 	ClientWebSocket bool
+	// WSClient 是适配走 WebSocket 时该用的 HTTP 客户端：WebSocket 的 TLS 指纹和 HTTP 的不同（rustls 对系统 TLS），
+	// 所以和发 HTTP 用的客户端分开。适配不用 WebSocket、或通用层没设时为 nil，适配回落到 HTTP 用的客户端。
+	WSClient *http.Client
 }
 
 // Call 是一次 Send 的结果。
@@ -186,6 +189,15 @@ type QuotaReporter interface {
 	// QuotaFromHeader 从生成请求的响应头（任何状态码）取额度窗口。current 是账号现在的窗口：响应头只带了一部分时，
 	// 其余的从它里面保留。响应头里没有额度时 ok 为 false。
 	QuotaFromHeader(h http.Header, current []QuotaWindow, now time.Time) (windows []QuotaWindow, ok bool)
+}
+
+// Fingerprinter 是适配可以另外实现的接口：按账号给出出网该用的 TLS 指纹，让握手（JA3、JA4）复刻官方客户端。执行层
+// 据此经对应指纹的连接出网（HTTP 控制面、数据面用 http，WebSocket 用 ws），同出口同指纹的连接才复用。通用层只认不透明
+// 的 *outbound.Fingerprint，不解读画像；不实现时出网用 Go 默认 TLS。
+type Fingerprinter interface {
+	// Fingerprints 返回账号这次出网的指纹：http 用于 HTTP 请求（控制面和数据面），ws 用于 WebSocket 握手。任一为 nil
+	// 表示该路径用 Go 默认 TLS。
+	Fingerprints(acc Account) (http, ws *outbound.Fingerprint)
 }
 
 // KindLister 是适配可以另外实现的接口：列出 Classify 会给出的、本包 Kind 常量以外的失败分类（适配特有的）。

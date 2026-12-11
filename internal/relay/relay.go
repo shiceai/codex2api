@@ -287,13 +287,23 @@ func (r *Relay) SyncAccount(ctx context.Context, a *store.Account) (upstream.Sna
 	return snap, err
 }
 
+// route 按账号的出口和画像指纹取出网路由。适配给出 TLS 指纹时（实现 upstream.Fingerprinter），出网握手复刻官方客户端，
+// 同出口同指纹的连接才复用；否则等同直接 Get（Go 默认 TLS），模拟上游和测试走这条。
+func (r *Relay) route(proxy string, acc upstream.Account) (*outbound.Route, error) {
+	if fp, ok := r.up.(upstream.Fingerprinter); ok {
+		httpFP, wsFP := fp.Fingerprints(acc)
+		return r.routes.GetFP(proxy, httpFP, wsFP)
+	}
+	return r.routes.Get(proxy)
+}
+
 // refreshAccount 经账号的出口向上游刷新快照（what）并落库（synced 时记同步时间），返回快照和是否写了库。不记日志。
 func (r *Relay) refreshAccount(ctx context.Context, a *store.Account, what upstream.Parts, synced bool) (upstream.Snapshot, bool, error) {
-	rt, err := r.routes.Get(a.ProxyURL)
+	acc := pool.UpstreamAccount(a)
+	rt, err := r.route(a.ProxyURL, acc)
 	if err != nil {
 		return upstream.Snapshot{}, false, err
 	}
-	acc := pool.UpstreamAccount(a)
 	tok, err := r.token(ctx, rt.Control, acc, false)
 	if err != nil {
 		return upstream.Snapshot{}, false, err
@@ -914,13 +924,13 @@ func (r *Relay) transportFailure(ctx context.Context, accountID int64, err error
 // callAccount 用选中的账号调用上游一次（经账号的出口取令牌、发请求），返回上游响应。
 func (r *Relay) callAccount(ctx context.Context, cfg *runtimeConfig, lease *pool.Lease, req Request) (*upstream.Call, error) {
 	account := lease.Account
-	rt, err := r.routes.Get(account.ProxyURL)
+	acc := account.Upstream()
+	rt, err := r.route(account.ProxyURL, acc)
 	if err != nil {
 		return nil, err
 	}
 	// 时间限制见 stream.go。流式响应需要在读取期间保持 ctx，故不能在此 defer cancel；交由 body 关闭时回收。
 	callCtx, cancel, headerArrived, headerTimedOut := startCall(ctx, req.Stream)
-	acc := account.Upstream()
 	tok, err := r.token(callCtx, rt.Control, acc, false)
 	if err != nil {
 		cancel()
@@ -932,7 +942,7 @@ func (r *Relay) callAccount(ctx context.Context, cfg *runtimeConfig, lease *pool
 	}
 	up, err := r.up.Send(callCtx, rt.Data, acc, tok, &upstream.Request{Model: lease.Model, Body: req.Body, Native: native, Header: req.Header,
 		Conversation: conversationID(req.APIKeyID, req.Session), WebSocket: cfg.policy.UpstreamWebSocket,
-		WebSocketWait: cfg.policy.UpstreamWebSocketWait, ClientWebSocket: req.ClientWebSocket})
+		WebSocketWait: cfg.policy.UpstreamWebSocketWait, ClientWebSocket: req.ClientWebSocket, WSClient: rt.WS})
 	headerArrived()
 	if err != nil {
 		cancel()

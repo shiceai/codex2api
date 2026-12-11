@@ -85,10 +85,11 @@ func (r *Relay) token(ctx context.Context, hc *http.Client, acc upstream.Account
 
 // forceToken 强制刷新账号的访问令牌（上游拒绝了缓存的令牌时用）。上游拒绝刷新时返回 *upstream.Failure。
 func (r *Relay) forceToken(ctx context.Context, a *pool.Account) error {
-	rt, err := r.routes.Get(a.ProxyURL)
+	acc := a.Upstream()
+	rt, err := r.route(a.ProxyURL, acc)
 	if err != nil {
 		return err
 	}
-	_, err = r.token(ctx, rt.Control, a.Upstream(), true)
+	_, err = r.token(ctx, rt.Control, acc, true)
 	return err
 }
