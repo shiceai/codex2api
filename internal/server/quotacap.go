@@ -1,0 +1,61 @@
+package server
+
+import (
+	"errors"
+	"fmt"
+	"time"
+	"unicode/utf8"
+
+	"github.com/shiceai/codex2api/internal/store"
+	"github.com/shiceai/codex2api/internal/upstream"
+)
+
+// 账号按额度窗口的调度上限：窗口已用到上限时这个窗口管的模型不再派新请求，到重置为止（号池见 pool.Account.QuotaCap）。
+
+const (
+	// quotaSettingsMax 是一次最多改的窗口数，quotaWindowNameMax 是窗口名的长度上限：只防明显不对的请求。
+	quotaSettingsMax   = 20
+	quotaWindowNameMax = 64
+)
+
+// quotaCappedNames 返回账号此刻用到了调度上限的窗口名，按额度窗口的顺序；没有时为空切片。
+func quotaCappedNames(a *store.Account, now time.Time) []string {
+	out := []string{}
+	for _, w := range quotaCapped(a, now) {
+		out = append(out, w.Name)
+	}
+	return out
+}
+
+// quotaCapped 返回账号此刻用到了调度上限的窗口（见 upstream.QuotaWindow.Capped）。
+func quotaCapped(a *store.Account, now time.Time) []upstream.QuotaWindow {
+	if len(a.QuotaSettings) == 0 {
+		return nil
+	}
+	var out []upstream.QuotaWindow
+	for _, w := range upstream.UnmarshalQuota(a.QuotaJSON) {
+		if w.Capped(a.QuotaSettings[w.Name].Limit, now) {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// checkQuotaPatch 校验额度窗口设置的修改：窗口名不为空、不太长，调度上限 0～100（0 表示取消）。
+func checkQuotaPatch(patch map[string]store.QuotaSettingPatch) error {
+	if len(patch) == 0 {
+		return errors.New("quota: nothing to change")
+	}
+	if len(patch) > quotaSettingsMax {
+		return fmt.Errorf("quota: at most %d windows", quotaSettingsMax)
+	}
+	for name, p := range patch {
+		if name == "" || utf8.RuneCountInString(name) > quotaWindowNameMax {
+			return fmt.Errorf("quota: invalid window name %q", name)
+		}
+		if p.Limit != nil && (*p.Limit < 0 || *p.Limit > 100) {
+			return errors.New("调度上限应在 0～100 之间（0 表示不设）")
+		}
+	}
+	return nil
+}

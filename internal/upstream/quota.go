@@ -57,6 +57,15 @@ func (w QuotaWindow) Applies(model string) bool {
 	return len(w.Models) == 0 || slices.Contains(w.Models, model)
 }
 
+// Capped 报告窗口是否到了调度上限 limit（已用百分比，1～100）：已用不少于 limit，并且还没到重置时间（过了重置时间时额度
+// 多半已经恢复，只是还没刷新，不算）。limit 为 0 时不算。
+func (w QuotaWindow) Capped(limit int, now time.Time) bool {
+	if limit <= 0 || (!w.Reset.IsZero() && !now.Before(w.Reset)) {
+		return false
+	}
+	return (1-w.Remaining)*100 >= float64(limit)-1e-6
+}
+
 // QuotaFor 汇总适用于 model 的窗口：剩余取最紧的（最小的）；重置时间在有窗口用完时取用完的窗口里最晚重置的
 // （要等它们都恢复），否则取最紧那个窗口的。没有适用的窗口时 ok 为 false。model 为空时看全部窗口。
 func QuotaFor(windows []QuotaWindow, model string) (remaining float64, reset time.Time, ok bool) {

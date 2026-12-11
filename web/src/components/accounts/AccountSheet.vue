@@ -42,11 +42,13 @@ const props = defineProps<{
   tagSuggestions: string[]
 }>()
 // changed：检测改变了账号状态（冷却、停用、启用），列表要刷新。
-const emit = defineEmits<{ sync: [id: number]; changed: []; models: []; reauthorize: [] }>()
+const emit = defineEmits<{ sync: [id: number]; changed: []; models: []; quota: []; reauthorize: [] }>()
 
 // 关闭时保留最后显示的账号，淡出动画里不变空。
 const shown = ref<Account | null>(null)
 watch(account, (a) => a && (shown.value = a), { immediate: true })
+// capOf 是窗口的调度上限（百分比），没设时为 0。
+const capOf = (name: string) => shown.value?.quota_settings?.[name]?.limit ?? 0
 
 type RangeKey = '24h' | '7d'
 const ranges: { value: RangeKey; label: string; ms: number }[] = [
@@ -144,14 +146,22 @@ const concurrencyText = computed(() =>
                     <QuotaMeter :value="w.remaining" class="h-1.5 flex-1" />
                     <span :class="['w-16 shrink-0 text-right tabular-nums', isLow(w.remaining, lowQuota) && 'text-destructive']">剩余 {{ fmtPercent(w.remaining) }}</span>
                   </div>
-                  <div v-if="w.models?.length || w.reset_at" class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums">
+                  <div
+                    v-if="w.models?.length || w.reset_at || capOf(w.name)"
+                    class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums"
+                  >
                     <span v-if="w.models?.length">适用 {{ w.models.join('、') }}</span>
                     <span v-if="w.reset_at">{{ fmtTime(w.reset_at) }} 重置</span>
+                    <span v-if="shown.quota_capped?.includes(w.name)" class="text-amber-600 dark:text-amber-400">到了调度上限 {{ capOf(w.name) }}%，暂停派发</span>
+                    <span v-else-if="capOf(w.name)">调度上限 {{ capOf(w.name) }}%</span>
                   </div>
                 </div>
                 <p v-if="!shown.quota" class="text-muted-foreground">还没查到额度，同步后显示</p>
                 <p v-else-if="!shown.quota.length" class="text-muted-foreground">上游没有给出额度</p>
-                <Button variant="link" size="xs" class="h-auto px-0" @click="emit('models')">全部模型（{{ shown.models?.length ?? 0 }}）</Button>
+                <div class="flex gap-4">
+                  <Button variant="link" size="xs" class="h-auto px-0" @click="emit('models')">全部模型（{{ shown.models?.length ?? 0 }}）</Button>
+                  <Button variant="link" size="xs" class="h-auto px-0" @click="emit('quota')">额度设置</Button>
+                </div>
               </div>
             </section>
 

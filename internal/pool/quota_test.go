@@ -2,9 +2,11 @@ package pool
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/shiceai/codex2api/internal/store"
 	"github.com/shiceai/codex2api/internal/upstream"
 )
 
@@ -130,5 +132,97 @@ func TestModelScopedQuota(t *testing.T) {
 	}
 	if got := acc.QuotaPeers("m-big"); len(got) != 3 || got[0] != "m-big" {
 		t.Fatalf("peers with a whole-account window: %v", got)
+	}
+}
+
+// 调度上限：窗口已用到上限的账号不选（到重置为止），没设上限、没到上限的照常；都到了时返回最早重置的时间；
+// 单独计额度的模型窗口只挡它管的模型；会话粘性的优先账号到了上限时记 quota_cap，且 5 分钟内不重置的算恢复不了。
+func TestQuotaCap(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	a := f.addAccount("a@example.com", "enabled", "m", "spark")
+	b := f.addAccount("b@example.com", "enabled", "m", "spark")
+	resetA, resetB := time.Now().Add(2*time.Hour), time.Now().Add(time.Hour)
+	f.setWindows(a, upstream.TierPro,
+		upstream.QuotaWindow{Name: "5 小时", Remaining: 0.1, Reset: resetA},
+		upstream.QuotaWindow{Name: "spark 5 小时", Models: []string{"spark"}, Remaining: 0.5, Reset: resetA})
+	f.setQuota(b, upstream.TierPro, 0.3, resetB)
+	limit := func(n int) *int { return &n }
+	patch := func(id int64, window string, n int) {
+		t.Helper()
+		if _, err := f.store.PatchAccountsQuotaSettings(ctx, []int64{id}, map[string]store.QuotaSettingPatch{window: {Limit: limit(n)}}); err != nil {
+			t.Fatal(err)
+		}
+		f.reload()
+	}
+
+	// 上限 95%：a 用了 90%，照常。
+	patch(a, "5 小时", 95)
+	if got := f.selectIDs("m", 4); got[a] != 2 || got[b] != 2 {
+		t.Fatalf("under cap: %v", got)
+	}
+	// 上限 90%：a 到了，只选 b。
+	patch(a, "5 小时", 90)
+	if got := f.selectIDs("m", 4); got[a] != 0 || got[b] != 4 {
+		t.Fatalf("a capped: %v", got)
+	}
+	lease, err := f.pool.Select(nil, "m", nil, a)
+	if err != nil || lease.Account.ID != b || lease.Affinity != AffinityQuotaCap {
+		t.Fatalf("prefer capped account: %+v %v", lease, err)
+	}
+	lease.Release()
+	if f.pool.Recoverable(nil, a, "m", HoldWindow) {
+		t.Fatal("capped until a reset hours away should not be recoverable")
+	}
+	// b 也到上限（用了 70%）：没号可选，最早可用是 b 的重置时间。
+	patch(b, "5 小时", 70)
+	_, err = f.pool.Select(nil, "m", nil, 0)
+	var ue *UnavailableError
+	if !errors.As(err, &ue) || !ue.RetryAt.Equal(resetB.Truncate(time.Millisecond)) {
+		t.Fatalf("all capped: %v", err)
+	}
+	// 取消 b 的上限后恢复。
+	patch(b, "5 小时", 0)
+	if got := f.selectIDs("m", 2); got[b] != 2 {
+		t.Fatalf("cap removed: %v", got)
+	}
+	if acc, err := f.store.GetAccount(ctx, f.enc, b); err != nil || len(acc.QuotaSettings) != 0 {
+		t.Fatalf("zero setting should be removed: %+v %v", acc, err)
+	}
+
+	// 模型窗口：a 的 spark 窗口到上限只挡 spark；主窗口的上限也挡 spark（主窗口管全部模型）。
+	patch(a, "5 小时", 0)
+	patch(a, "spark 5 小时", 50)
+	if got := f.selectIDs("spark", 4); got[a] != 0 {
+		t.Fatalf("spark capped on a: %v", got)
+	}
+	if got := f.selectIDs("m", 4); got[a] != 2 {
+		t.Fatalf("m not affected by the spark window: %v", got)
+	}
+
+	// 重置时间过了（额度还没刷新）不算到上限。
+	f.setWindows(b, upstream.TierPro, upstream.QuotaWindow{Name: "5 小时", Remaining: 0, Reset: time.Now().Add(-time.Minute)})
+	patch(b, "5 小时", 10)
+	if got := f.selectIDs("m", 4); got[b] != 2 {
+		t.Fatalf("reset passed: %v", got)
+	}
+}
+
+func TestQuotaWindowCapped(t *testing.T) {
+	now := time.Now()
+	w := upstream.QuotaWindow{Remaining: 0.1, Reset: now.Add(time.Hour)}
+	for _, c := range []struct {
+		limit int
+		want  bool
+	}{{0, false}, {91, false}, {90, true}, {50, true}, {100, false}} {
+		if got := w.Capped(c.limit, now); got != c.want {
+			t.Errorf("limit %d: got %v", c.limit, got)
+		}
+	}
+	if !(upstream.QuotaWindow{Remaining: 0}).Capped(100, now) {
+		t.Error("exhausted window without reset time should be capped at 100")
+	}
+	if (upstream.QuotaWindow{Remaining: 0, Reset: now}).Capped(100, now) {
+		t.Error("window at its reset time should not be capped")
 	}
 }

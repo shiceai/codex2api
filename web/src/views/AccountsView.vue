@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Check, Ellipsis, FileText, Stethoscope, FolderInput, Folders, Minus, Network, RefreshCw, Tag, Tags, Trash2, Plus, Power, PowerOff, ShieldCheck } from '@lucide/vue'
+import { Check, Ellipsis, FileText, Gauge, Stethoscope, FolderInput, Folders, Minus, Network, RefreshCw, Tag, Tags, Trash2, Plus, Power, PowerOff, ShieldCheck } from '@lucide/vue'
 import { toast, type ExternalToast } from 'vue-sonner'
 import {
   api,
@@ -33,6 +33,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSepa
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import ColumnSettings from '@/components/ColumnSettings.vue'
 import CooldownBadge from '@/components/CooldownBadge.vue'
+import QuotaCapBadge from '@/components/QuotaCapBadge.vue'
 import AccountGroupPicker from '@/components/accounts/AccountGroupPicker.vue'
 import AccountTagsPicker from '@/components/accounts/AccountTagsPicker.vue'
 import LoadError from '@/components/LoadError.vue'
@@ -54,6 +55,7 @@ import BatchTagsDialog from '@/components/accounts/BatchTagsDialog.vue'
 import GroupsDialog from '@/components/accounts/GroupsDialog.vue'
 import TagsDialog from '@/components/accounts/TagsDialog.vue'
 import SetGroupDialog from '@/components/accounts/SetGroupDialog.vue'
+import QuotaSettingsDialog from '@/components/accounts/QuotaSettingsDialog.vue'
 import SelectionBar from '@/components/SelectionBar.vue'
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import TablePagination from '@/components/TablePagination.vue'
@@ -208,6 +210,14 @@ function openProbe(a: Account) {
 const showGroups = ref(false)
 const showSetGroup = ref(false)
 const showTags = ref(false)
+// 额度设置：从详情打开时是这一个账号，从选择栏打开时是勾选的账号。
+const showQuota = ref(false)
+const quotaFor = ref<Account[]>([])
+function openQuota(list: Account[]) {
+  quotaFor.value = list
+  showQuota.value = true
+}
+const openSelectedQuota = () => openQuota(accounts.value.filter((a) => selected.value.has(a.id)))
 // 管理标签（改名、删除）；正按改掉或删掉的标签筛选时，筛选跟着改成新名字或去掉。
 const showTagManager = ref(false)
 function onTagChanged(from: string, to: string) {
@@ -539,6 +549,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
             <StatusBadge v-if="a.status === 'enabled'" :enabled="true" />
             <WarmupBadge v-if="warmupOf(a)" :state="warmupOf(a)!" />
             <CooldownBadge :account="a" />
+            <QuotaCapBadge :account="a" />
             <span class="inline-flex min-w-0 items-center gap-0.5"><span v-if="a.group_id" class="shrink-0">分组</span><AccountGroupPicker :account="a" :groups="groups" @changed="load" /></span>
             <button v-if="a.models?.length" type="button" :class="emailLink" @click="modelsOf = a">{{ modelCount(a.models) }} 个模型</button>
             <span v-else>0 个模型</span>
@@ -662,6 +673,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
                   <StatusBadge :enabled="a.status === 'enabled'" :reason="a.disabled_reason" />
                   <WarmupBadge v-if="warmupOf(a)" :state="warmupOf(a)!" />
                   <CooldownBadge :account="a" />
+                  <QuotaCapBadge :account="a" />
                 </div>
               </TableCell>
               <!-- 代理：点击改绑 -->
@@ -714,6 +726,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
       <Button variant="ghost" size="sm" class="max-sm:hidden" :disabled="!!batchBusy" @click="showAssign = true"><Network />分配代理</Button>
       <Button variant="ghost" size="sm" class="max-sm:hidden" :disabled="!!batchBusy" @click="showSetGroup = true"><FolderInput />设置分组</Button>
       <Button variant="ghost" size="sm" class="max-sm:hidden" :disabled="!!batchBusy" @click="showTags = true"><Tag />编辑标签</Button>
+      <Button variant="ghost" size="sm" class="max-sm:hidden" :disabled="!!batchBusy" @click="openSelectedQuota"><Gauge />额度设置</Button>
       <DropdownMenu>
         <DropdownMenuTrigger as-child>
           <Button variant="ghost" size="sm" class="px-2 sm:hidden" :disabled="!!batchBusy"><Ellipsis /><span class="sr-only">更多</span></Button>
@@ -722,6 +735,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
           <DropdownMenuItem @select="showAssign = true"><Network />分配代理</DropdownMenuItem>
           <DropdownMenuItem @select="showSetGroup = true"><FolderInput />设置分组</DropdownMenuItem>
           <DropdownMenuItem @select="showTags = true"><Tag />编辑标签</DropdownMenuItem>
+          <DropdownMenuItem @select="openSelectedQuota"><Gauge />额度设置</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
       <Button
@@ -762,8 +776,10 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
       @sync="sync"
       @changed="load"
       @models="modelsOf = detail"
+      @quota="detail && openQuota([detail])"
       @reauthorize="detail && reauthorize(detail)"
     />
     <AccountModelsDialog v-model:account="modelsOf" />
+    <QuotaSettingsDialog v-model:open="showQuota" :accounts="quotaFor" @done="load" />
   </div>
 </template>

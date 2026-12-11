@@ -37,7 +37,9 @@ type Account struct {
 	// QuotaJSON 是额度窗口（JSON，见 upstream.MarshalQuota），还没查过时为空串；QuotaRefreshedAt 是上次查询的 Unix 毫秒。
 	QuotaJSON        string
 	QuotaRefreshedAt int64
-	SyncedAt         int64 // 上次导入或手动同步的 Unix 毫秒
+	// QuotaSettings 是按额度窗口名的设置（见 QuotaSetting），没设时为空表。
+	QuotaSettings map[string]QuotaSetting
+	SyncedAt      int64 // 上次导入或手动同步的 Unix 毫秒
 	// ProxyID 是绑定的代理，0 表示直连；ProxyURL 是它的地址（明文，已解密），ProxyDisabled 是它是否停用，
 	// 读账号时一起带出。
 	ProxyID       int64
@@ -101,15 +103,18 @@ var ErrConflict = errors.New("store: conflict")
 
 func scanAccount(enc Encryptor, row interface{ Scan(...any) error }) (*Account, error) {
 	var a Account
-	var credEnc, proxyEnc, tags string
+	var credEnc, proxyEnc, tags, quotaSettings string
 	if err := row.Scan(&a.ID, &a.Identity, &credEnc, &a.CredentialHint, &a.Email, &a.Name, &a.Plan, &a.Tier, &a.Status,
 		&a.DisabledReason, &a.MaxConcurrency, &a.ModelsJSON, &a.ModelsRefreshedAt, &a.ModelsTag, &a.QuotaJSON, &a.QuotaRefreshedAt,
-		&a.SyncedAt, &a.CreatedAt, &a.UpdatedAt, &a.ProxyID, &proxyEnc, &a.ProxyDisabled, &a.GroupID, &tags); err != nil {
+		&quotaSettings, &a.SyncedAt, &a.CreatedAt, &a.UpdatedAt, &a.ProxyID, &proxyEnc, &a.ProxyDisabled, &a.GroupID, &tags); err != nil {
 		return nil, err
 	}
 	a.Tags = []string{}
 	if err := json.Unmarshal([]byte(tags), &a.Tags); err != nil {
 		return nil, err
+	}
+	if a.QuotaSettings = unmarshalQuotaSettings(quotaSettings); a.QuotaSettings == nil {
+		a.QuotaSettings = map[string]QuotaSetting{}
 	}
 	var err error
 	if proxyEnc != "" {
@@ -124,7 +129,7 @@ func scanAccount(enc Encryptor, row interface{ Scan(...any) error }) (*Account, 
 }
 
 const accountCols = `id,identity,credential_enc,credential_hint,email,name,plan,tier,status,disabled_reason,max_concurrency,
-	models_json,models_refreshed_at,models_tag,quota_json,quota_refreshed_at,synced_at,created_at,updated_at,COALESCE(proxy_id,0),
+	models_json,models_refreshed_at,models_tag,quota_json,quota_refreshed_at,quota_settings,synced_at,created_at,updated_at,COALESCE(proxy_id,0),
 	COALESCE((SELECT p.url_enc FROM proxies p WHERE p.id = accounts.proxy_id),''),
 	COALESCE((SELECT p.status = 'disabled' FROM proxies p WHERE p.id = accounts.proxy_id),0),COALESCE(group_id,0),
 	(SELECT json_group_array(tag) FROM (SELECT tag FROM account_tags t WHERE t.account_id = accounts.id ORDER BY t.rowid))`

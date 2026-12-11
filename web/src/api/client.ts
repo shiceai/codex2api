@@ -232,6 +232,10 @@ export interface Account {
   // quota 是额度窗口，还没查过额度的账号为 null（查过但上游没给时是空数组）；quota_refreshed_at 是上次查询的 Unix 毫秒。
   quota: QuotaWindow[] | null
   quota_refreshed_at: number
+  // quota_settings 是按额度窗口名的设置（limit 是调度上限，已用百分比）；quota_capped 是此刻用到了调度上限的窗口名，
+  // 这些窗口管的模型到重置为止不派新请求。
+  quota_settings: Record<string, QuotaSetting>
+  quota_capped: string[]
   synced_at: number
   created_at: number
   // group_id 是所在的分组（0 为未分组），名称从分组列表取；tags 是标签，按添加先后排，只用来筛选和备注。
@@ -258,6 +262,10 @@ export interface QuotaWindow {
   remaining: number
   reset_at?: number
   period_ms?: number
+}
+// QuotaSetting 是账号某个额度窗口的设置：limit 是调度上限（已用百分比 1～100），没设时没有这个字段。
+export interface QuotaSetting {
+  limit?: number
 }
 // Cooldown 是账号某个模型生效中的冷却；until 为 Unix 毫秒，reason 是分类（rate_limit、quota_exhausted 等）。
 export interface Cooldown {

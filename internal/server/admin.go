@@ -47,8 +47,11 @@ type accountView struct {
 	// Quota 是额度窗口，还没查过额度的账号为 null；QuotaRefreshedAt 是上次查询的 Unix 毫秒。
 	Quota            []upstream.QuotaWindow `json:"quota"`
 	QuotaRefreshedAt int64                  `json:"quota_refreshed_at"`
-	SyncedAt         int64                  `json:"synced_at"`
-	CreatedAt        int64                  `json:"created_at"`
+	// QuotaSettings 是按额度窗口名的设置（调度上限），QuotaCapped 是此刻用到了调度上限的窗口名（到重置为止不派新请求）。
+	QuotaSettings map[string]store.QuotaSetting `json:"quota_settings"`
+	QuotaCapped   []string                      `json:"quota_capped"`
+	SyncedAt      int64                         `json:"synced_at"`
+	CreatedAt     int64                         `json:"created_at"`
 	// Proxy 是绑定的代理（不含地址和密码），直连为 null；ProxyPausedUntil 是代理连不上后暂停调度的截止
 	// （Unix 毫秒），0 表示没有暂停。
 	Proxy            *accountProxyView `json:"proxy"`
@@ -150,6 +153,8 @@ func (s *Service) toAccountViewWith(a *store.Account, snap accountSnapshot) acco
 		ModelsRefreshedAt: a.ModelsRefreshedAt,
 		Quota:             upstream.UnmarshalQuota(a.QuotaJSON),
 		QuotaRefreshedAt:  a.QuotaRefreshedAt,
+		QuotaSettings:     a.QuotaSettings,
+		QuotaCapped:       quotaCappedNames(a, time.Now()),
 		SyncedAt:          a.SyncedAt,
 		CreatedAt:         a.CreatedAt,
 		Proxy:             accountProxy(snap.proxies[a.ProxyID]),
@@ -407,6 +412,8 @@ func (s *Service) adminBatchAccounts(w http.ResponseWriter, r *http.Request) {
 		IDs     []int64  `json:"ids"`
 		GroupID int64    `json:"group_id"`
 		Tags    []string `json:"tags"`
+		// Quota 是 set_quota 的修改：窗口名 → 要改的字段（没列出的窗口、没给的字段不变）。
+		Quota map[string]store.QuotaSettingPatch `json:"quota"`
 	}
 	if !decodeAdminJSON(w, r, 1<<16, &req) {
 		return
@@ -450,8 +457,14 @@ func (s *Service) adminBatchAccounts(w http.ResponseWriter, r *http.Request) {
 			err = s.store.RemoveAccountsTags(r.Context(), req.IDs, tags)
 		}
 		n = int64(len(req.IDs))
+	case "set_quota":
+		if err := checkQuotaPatch(req.Quota); err != nil {
+			adminError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		n, err = s.store.PatchAccountsQuotaSettings(r.Context(), req.IDs, req.Quota)
 	default:
-		adminError(w, http.StatusBadRequest, "action must be enable, disable, delete, set_group, add_tags or remove_tags")
+		adminError(w, http.StatusBadRequest, "action must be enable, disable, delete, set_group, add_tags, remove_tags or set_quota")
 		return
 	}
 	if errors.Is(err, store.ErrTooManyTags) {

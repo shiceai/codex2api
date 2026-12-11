@@ -218,7 +218,7 @@ type accountClass int
 const (
 	classDisabled  accountClass = iota // 停用：被上游停用、Key 无效、手动停用
 	classPaused                        // 暂停：代理连不上或已停用，或只用绑定代理的账号时没绑代理
-	classCooling                       // 有模型在冷却（其它模型照常可用）
+	classCooling                       // 有模型在冷却，或有额度窗口用到了调度上限（其它模型照常可用）
 	classWarming                       // 新号预热中
 	classAvailable                     // 能接请求、没有模型在冷却
 )
@@ -254,7 +254,7 @@ func classifyAccount(a *store.Account, snap accountSnapshot, requireProxy bool) 
 		return classDisabled
 	case proxyPaused, a.ProxyDisabled, requireProxy && a.ProxyID == 0:
 		return classPaused
-	case len(snap.cooldowns[a.ID]) > 0:
+	case len(snap.cooldowns[a.ID]) > 0, len(quotaCapped(a, time.Now())) > 0:
 		return classCooling
 	case warming:
 		return classWarming

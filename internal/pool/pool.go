@@ -155,6 +155,20 @@ func (a *Account) QuotaReset(model string) time.Time {
 	return reset
 }
 
+// QuotaCap 返回这个模型适用的窗口里到了调度上限的（见 upstream.QuotaWindow.Capped，上限在账号的 QuotaSettings 里），
+// 有几个时取重置最晚的（要等它们都恢复）；没有时 ok 为 false。model 为空时看全部窗口。
+func (a *Account) QuotaCap(model string, now time.Time) (w upstream.QuotaWindow, ok bool) {
+	for _, x := range a.quota {
+		if model != "" && !x.Applies(model) {
+			continue
+		}
+		if x.Capped(a.QuotaSettings[x.Name].Limit, now) && (!ok || x.Reset.After(w.Reset)) {
+			w, ok = x, true
+		}
+	}
+	return w, ok
+}
+
 // QuotaPeers 返回和这个模型共用额度的模型（含它自己，它在最前）：额度用完时它们一起冷却。适用的窗口里有不限模型的，
 // 或者不知道额度时，额度按整个账号算，是目录里的全部模型。
 func (a *Account) QuotaPeers(model string) []string {
@@ -451,6 +465,7 @@ const (
 	AffinityCooldown    = "cooldown"    // 这个模型在冷却
 	AffinityBusy        = "busy"        // 并发已满（不等它，直接换号）
 	AffinityLowQuota    = "low_quota"   // 剩余额度低于避让阈值，而别的账号充足
+	AffinityQuotaCap    = "quota_cap"   // 额度窗口用到了调度上限，到重置为止不派新请求
 )
 
 // Select 为请求的模型在 scope 里选一个可用账号，占用它的一个并发名额；不等待。
@@ -573,6 +588,14 @@ func (p *Pool) pick(scope Scope, requested string, exclude map[int64]bool, prefe
 			note(c.account.ID, AffinityCooldown)
 			continue
 		}
+		// 额度窗口用到了调度上限：到重置为止不选，和冷却一样按重置时间算最早可用。
+		if w, ok := c.account.QuotaCap(c.model, now); ok {
+			if !w.Reset.IsZero() && (retryAt.IsZero() || w.Reset.Before(retryAt)) {
+				retryAt = w.Reset
+			}
+			note(c.account.ID, AffinityQuotaCap)
+			continue
+		}
 		limit := p.Limit(c.account)
 		if wc := p.warmupCfg(); wc != nil {
 			// 请求节奏：距上次发起不足最小间隔，暂不可用，等到 nextFree。
@@ -654,8 +677,8 @@ func (p *Pool) pick(scope Scope, requested string, exclude map[int64]bool, prefe
 // HoldWindow 是会话粘性临时借号时保留原绑定的上限：原账号在这段时间内能恢复，就只是临时借号、不改绑。
 const HoldWindow = 5 * time.Minute
 
-// Recoverable 报告账号能否在 within 内重新接这个模型的请求：还在号池里、能调度、目录里有这个模型，冷却和代理暂停
-// 在 within 内结束，额度不低于避让阈值。并发已满不影响（名额很快会释放）。会话粘性换号后据此
+// Recoverable 报告账号能否在 within 内重新接这个模型的请求：还在号池里、能调度、目录里有这个模型，冷却、代理暂停和
+// 额度调度上限在 within 内结束，额度不低于避让阈值。并发已满不影响（名额很快会释放）。会话粘性换号后据此
 // 决定临时借号（保留原绑定）还是改绑。不在 scope 里的账号（改了分组）不能再用，返回 false。
 func (p *Pool) Recoverable(scope Scope, accountID int64, requested string, within time.Duration) bool {
 	var a *Account
@@ -680,6 +703,9 @@ func (p *Pool) Recoverable(scope Scope, accountID int64, requested string, withi
 		return false
 	}
 	if cd, ok := p.activeCooldownLocked(cooldownKey{accountID, model}, now); ok && cd.until.After(limit) {
+		return false
+	}
+	if w, ok := a.QuotaCap(model, now); ok && (w.Reset.IsZero() || w.Reset.After(limit)) {
 		return false
 	}
 	if threshold := math.Float64frombits(p.lowQuota.Load()); threshold > 0 {

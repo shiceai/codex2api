@@ -135,7 +135,7 @@ let nextProxyId = 4
 
 // --- 账号 ---
 
-interface DemoAccount extends Omit<Account, 'proxy' | 'in_flight' | 'model_count' | 'state'> {
+interface DemoAccount extends Omit<Account, 'proxy' | 'in_flight' | 'model_count' | 'state' | 'quota_capped'> {
   proxy_id: number
 }
 // 停用原因，同服务端 relay.ReasonUnauthorized、relay.ReasonSuspended。
@@ -156,7 +156,7 @@ function newAccount(id: number, email: string, name: string, proxyId: number, ex
     id, email, name, hint: `${hex(4)}…${hex(4)}`, plan: 'Plus', tier: 'pro', status: 'enabled',
     max_concurrency: 0, cooldowns: [], models: catalog.models, models_refreshed_at: start - between(2, 14) * MIN,
     proxy_id: proxyId, proxy_paused_until: 0, ...quota(between(40, 95) / 100, between(30, 90) / 100), synced_at: start - between(1, 5) * DAY,
-    created_at: start - between(5, 9) * DAY, group_id: 0, tags: [], ...extra,
+    created_at: start - between(5, 9) * DAY, group_id: 0, tags: [], quota_settings: {}, ...extra,
   }
 }
 let accounts: DemoAccount[] = [
@@ -171,8 +171,8 @@ let accounts: DemoAccount[] = [
   newAccount(3, '', '', 0, {
     group_id: 2, tags: ['新号'], plan: 'Free', tier: 'free', ...quota(0.97, 0.99), created_at: start - 40 * MIN, synced_at: start - 40 * MIN,
   }),
-  // 额度快用完：5 小时窗口低于避让阈值，选号先避开
-  newAccount(4, 'dave@example.com', 'Dave', 3, { group_id: 2, tags: ['美国'], ...quota(0.06, 0.38) }),
+  // 额度快用完：5 小时窗口低于避让阈值，也到了调度上限（90%），到重置为止不派新请求
+  newAccount(4, 'dave@example.com', 'Dave', 3, { group_id: 2, tags: ['美国'], ...quota(0.06, 0.38), quota_settings: { '5 小时': { limit: 90 } } }),
   // 停用：凭据失效、被上游停用（服务端的停用原因原文，概览的号池状态按它分类）
   newAccount(5, 'erin@example.com', 'Erin', 0, { status: 'disabled', disabled_reason: REASON_UNAUTHORIZED }),
   newAccount(6, 'frank@example.com', 'Frank', 0, { status: 'disabled', disabled_reason: REASON_SUSPENDED, tags: ['美国'] }),
@@ -554,8 +554,17 @@ type DemoClass = 'disabled' | 'unsynced' | 'paused' | 'cooling' | 'warming' | 'a
 function demoClass(a: DemoAccount, now: number): DemoClass {
   if (a.status !== 'enabled') return 'disabled'
   if (a.proxy_paused_until > now || proxyById(a.proxy_id)?.status === 'disabled' || (scheduling.require_proxy && !a.proxy_id)) return 'paused'
-  if (a.cooldowns.some((c) => c.until > now)) return 'cooling'
+  if (a.cooldowns.some((c) => c.until > now) || demoCapped(a, now).length) return 'cooling'
   return demoWarmup(a, now) ? 'warming' : 'available'
+}
+// demoCapped 同服务端 quotaCapped：已用到调度上限、还没到重置时间的窗口名。
+function demoCapped(a: DemoAccount, now: number): string[] {
+  return (a.quota ?? [])
+    .filter((w) => {
+      const limit = a.quota_settings[w.name]?.limit ?? 0
+      return limit > 0 && !(w.reset_at && now >= w.reset_at) && (1 - w.remaining) * 100 >= limit - 1e-6
+    })
+    .map((w) => w.name)
 }
 const demoStates: Record<DemoClass, AccountState> = { disabled: 'pending', unsynced: 'pending', paused: 'paused', cooling: 'cooling', warming: 'ok', available: 'ok' }
 
@@ -566,7 +575,7 @@ function accountView(a: DemoAccount): Account {
   const { proxy_id: _, ...rest } = a
   return {
     ...rest, cooldowns, model_count: a.models.length, in_flight: live.in_flight[String(a.id)] ?? 0, warmup: demoWarmup(a, now),
-    state: demoStates[demoClass(a, now)],
+    state: demoStates[demoClass(a, now)], quota_capped: demoCapped(a, now),
     proxy: p ? { id: p.id, name: p.name, egress_ip: p.egress_ip, egress_country: p.egress_country, check_error: p.check_error, status: p.status } : null,
   }
 }
@@ -1045,6 +1054,23 @@ on('POST', '/accounts/batch', (_m, _q, b) => {
   if (b.action === 'set_group') {
     const id = groupIdOrFail(Number(b.group_id) || 0)
     for (const a of selected) a.group_id = id
+    return ok
+  }
+  if (b.action === 'set_quota') {
+    const patch = (b.quota ?? {}) as Record<string, { limit?: number }>
+    if (!Object.keys(patch).length) return fail(400, 'quota: nothing to change')
+    for (const [name, p] of Object.entries(patch)) {
+      if (!name) return fail(400, `quota: invalid window name ""`)
+      if (p.limit !== undefined && (!Number.isInteger(p.limit) || p.limit < 0 || p.limit > 100)) return fail(400, '调度上限应在 0～100 之间（0 表示不设）')
+    }
+    for (const a of selected) {
+      for (const [name, p] of Object.entries(patch)) {
+        const cur = { ...a.quota_settings[name] }
+        if (p.limit !== undefined) cur.limit = p.limit || undefined
+        if (cur.limit) a.quota_settings[name] = cur
+        else delete a.quota_settings[name]
+      }
+    }
     return ok
   }
   if (b.action === 'add_tags' || b.action === 'remove_tags') {

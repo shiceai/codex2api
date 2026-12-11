@@ -106,6 +106,7 @@ const affinityReasons: Record<string, string> = {
   cooldown: '原账号这个模型在冷却',
   busy: '原账号并发已满',
   low_quota: '原账号这个模型的额度低于避让阈值',
+  quota_cap: '原账号的额度用到了调度上限',
 }
 
 // 结束原因：stop_reason 是 Responses 的结束状态（completed、incomplete），没完成时 upstream_stop_reason 是原因。
