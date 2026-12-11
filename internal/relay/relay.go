@@ -1057,6 +1057,9 @@ func (r *Relay) cost(rec *store.UsageRecord) *store.UsageCost {
 	if rec.CacheWriteTokens != nil {
 		u.CacheWrite = *rec.CacheWriteTokens
 	}
+	if rec.ThoughtsTokens != nil {
+		u.Thoughts = *rec.ThoughtsTokens
+	}
 	return r.prices.Cost(rec.ResolvedModel, time.UnixMilli(rec.CreatedAt), u)
 }
 
