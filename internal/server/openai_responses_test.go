@@ -209,7 +209,7 @@ func TestResponsesErrors(t *testing.T) {
 	}
 }
 
-// 通用层把对话标识、WebSocket 开关和建连等待交给适配：同一个会话标识得到同一个值、不带原值，没有会话标识时为空；
+// 通用层把对话标识、WebSocket 开关、建连等待和模型的原样对象交给适配：同一个会话标识得到同一个值、不带原值，没有会话标识时为空；
 // 建连等待跟着调度设置；调度设置关掉 WebSocket 后不再允许。
 func TestUpstreamConversation(t *testing.T) {
 	up := mockupstream.NewServer()
@@ -229,7 +229,8 @@ func TestUpstreamConversation(t *testing.T) {
 	}
 	a := send(`{"model":"mock-standard","input":"hi","prompt_cache_key":"conv-1"}`)
 	conv := a.Get(mockupstream.ConversationHeader)
-	if conv == "" || strings.Contains(conv, "conv-1") || a.Get(mockupstream.WebSocketHeader) != "1" || a.Get(mockupstream.WebSocketWaitHeader) != "2000" {
+	if conv == "" || strings.Contains(conv, "conv-1") || a.Get(mockupstream.WebSocketHeader) != "1" || a.Get(mockupstream.WebSocketWaitHeader) != "2000" ||
+		a.Get(mockupstream.NativeHeader) != "mock-standard" {
 		t.Fatalf("first: %v", a)
 	}
 	if b := send(`{"model":"mock-standard","input":"again","prompt_cache_key":"conv-1"}`); b.Get(mockupstream.ConversationHeader) != conv {

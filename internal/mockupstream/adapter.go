@@ -286,8 +286,10 @@ func (a *Adapter) get(ctx context.Context, hc *http.Client, token, path string, 
 const SessionStateHeader = "X-Mock-Session-State"
 
 // ConversationHeader、WebSocketHeader、WebSocketWaitHeader、ClientWebSocketHeader 是转给假上游的对话标识、
-// WebSocket 开关、建连等待的毫秒数和客户端是不是 WebSocket（upstream.Request 的同名字段）。
+// WebSocket 开关、建连等待的毫秒数和客户端是不是 WebSocket（upstream.Request 的同名字段）；NativeHeader 是通用层给的
+// 模型原样对象里的 id（upstream.Request.Native，没有时不带）。
 const (
+	NativeHeader          = "X-Mock-Native"
 	ConversationHeader    = "X-Mock-Conversation"
 	WebSocketHeader       = "X-Mock-Websocket"
 	WebSocketWaitHeader   = "X-Mock-Websocket-Wait"
@@ -323,6 +325,12 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, _ upstream.Account,
 		}
 		if req.ClientWebSocket {
 			h.Set(ClientWebSocketHeader, "1")
+		}
+		var native struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(req.Native, &native) == nil && native.ID != "" {
+			h.Set(NativeHeader, native.ID)
 		}
 	})
 	if err != nil {

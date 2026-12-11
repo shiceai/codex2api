@@ -7,6 +7,7 @@ package relay
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -925,7 +926,11 @@ func (r *Relay) callAccount(ctx context.Context, cfg *runtimeConfig, lease *pool
 		cancel()
 		return nil, err
 	}
-	up, err := r.up.Send(callCtx, rt.Data, acc, tok, &upstream.Request{Model: lease.Model, Body: req.Body, Header: req.Header,
+	var native json.RawMessage
+	if m, ok := account.Model(lease.Model); ok {
+		native = m.Native
+	}
+	up, err := r.up.Send(callCtx, rt.Data, acc, tok, &upstream.Request{Model: lease.Model, Body: req.Body, Native: native, Header: req.Header,
 		Conversation: conversationID(req.APIKeyID, req.Session), WebSocket: cfg.policy.UpstreamWebSocket,
 		WebSocketWait: cfg.policy.UpstreamWebSocketWait, ClientWebSocket: req.ClientWebSocket})
 	headerArrived()

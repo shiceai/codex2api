@@ -113,6 +113,9 @@ type Model struct {
 type Request struct {
 	Model string
 	Body  []byte
+	// Native 是账号目录里这个模型的原样对象（见 Model.Native），适配据它决定请求里的选项（如官方客户端按目录声明带上的
+	// 字段）；目录里没有原样对象时为空。
+	Native json.RawMessage
 	// Header 是客户端的请求头（已去掉下游的鉴权头和 Cookie），只读。通用层不挑，转不转、怎么转由适配按上游的协议定；
 	// 没有客户端时（账号检测）为 nil。
 	Header http.Header
