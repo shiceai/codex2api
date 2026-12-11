@@ -212,12 +212,20 @@ func TestResponsesWebSocketIdleAndLimit(t *testing.T) {
 	turn := `{"type":"response.create","model":"mock-standard","input":[` + userItem("q1") + `]}`
 	a := dialResponsesWS(t, srv, auth)
 	completedID(t, wsTurn(t, a, turn))
-	svc.wsIn.mu.Lock()
-	one := svc.wsIn.total
-	svc.wsIn.limit = one + one/2 // 放得下一份，放不下两份
-	svc.wsIn.mu.Unlock()
-	if one == 0 {
-		t.Fatal("history not kept")
+	// 服务端先把 completed 发给客户端再记对话，等它记上。
+	var one int64
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		svc.wsIn.mu.Lock()
+		if one = svc.wsIn.total; one > 0 {
+			svc.wsIn.limit = one + one/2 // 放得下一份，放不下两份
+		}
+		svc.wsIn.mu.Unlock()
+		if one > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("history not kept")
+		}
 	}
 	b := dialResponsesWS(t, srv, auth)
 	id := completedID(t, wsTurn(t, b, turn))
