@@ -117,7 +117,7 @@ func (a *Adapter) sendWS(ctx context.Context, hc *http.Client, acc upstream.Acco
 		call.ModelsTag = conn.modelsTag
 	}
 	call.Stream = upstream.NewStream(b, call.HeaderAt, a.classifyEvent)
-	call.Stream.SetRewrite(stripMetadataHeaders)
+	call.Stream.SetRewrite(clientRewrite(req.Header))
 	call.Body = call.Stream
 	return call, true, nil
 }

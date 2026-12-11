@@ -2,6 +2,7 @@ package codex
 
 import (
 	"encoding/json"
+	"net/http"
 	"testing"
 )
 
@@ -34,5 +35,26 @@ func TestStripMetadataHeaders(t *testing.T) {
 		if got := stripMetadataHeaders(c.typ, []byte(c.data)); got != nil {
 			t.Errorf("%s 应原样交出：%s", name, got)
 		}
+	}
+}
+
+// response.metadata 只交给官方 Codex 客户端（带 Originator 头）：别的客户端拿走这个事件；codex.response.metadata 和别的
+// 事件照旧。
+func TestClientRewrite(t *testing.T) {
+	meta := []byte(`{"type":"response.metadata","metadata":{"openai_chatgpt_moderation_metadata":{}}}`)
+	turn := []byte(`{"type":"codex.response.metadata","headers":{"x-codex-turn-state":"ts"}}`)
+	codex := clientRewrite(http.Header{"Originator": {"codex_exec"}})
+	if got := codex("response.metadata", meta); got != nil {
+		t.Fatalf("官方 Codex 客户端应原样拿到：%q", got)
+	}
+	other := clientRewrite(http.Header{})
+	if got := other("response.metadata", meta); got == nil || len(got) != 0 {
+		t.Fatalf("别的客户端应拿走 response.metadata：%q", got)
+	}
+	if got := other("codex.response.metadata", turn); got != nil {
+		t.Fatalf("codex.response.metadata 应照旧：%q", got)
+	}
+	if got := clientRewrite(nil)("response.output_text.delta", []byte(`{"delta":"x"}`)); got != nil {
+		t.Fatalf("别的事件应原样：%q", got)
 	}
 }

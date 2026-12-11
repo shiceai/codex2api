@@ -122,7 +122,9 @@ Responses 是上游的格式，请求体基本原样发出，只按 Codex 的要
 - 网关不保存响应，只支持无状态的用法：客户端每轮带上完整对话（Codex 就是这样，`store: false`）。经 WebSocket 连接时
   可以用 `previous_response_id` 接着这条连接上的上一个响应，见[客户端经 WebSocket 连接](#客户端经-websocket-连接)。
 - 上游总是流式返回：客户端要非流式时网关收完整个事件流再回响应对象，流式时事件原样转发。上游的 `response.metadata`
-  事件（内容审核元数据等）也转发，其中带的响应头去掉凭据、Cookie、账号身份和逐跳头；Chat、Anthropic 接口忽略这个事件。
+  事件（内容审核元数据，公开 API 没有）只转给官方 Codex 客户端（请求带 `originator` 头，CLI 和 IDE 插件都带），别的
+  客户端收不到（OpenAI SDK 的流式助手遇到不认识的事件会报错）；Chat、Anthropic 接口忽略这个事件。事件里带的响应头去掉
+  凭据、Cookie、账号身份和逐跳头。
 - **会话**：`prompt_cache_key` 当作会话标识（Codex 填会话 ID）。
 - **Codex 请求头**：客户端带的 Codex 协议头转给上游：`session-id`、`thread-id`、`x-client-request-id`、`x-codex-` 开头的
   （窗口 ID、turn metadata、轮次状态、测试功能、要省略的字段等），以及 `x-openai-internal-codex-responses-lite`、
