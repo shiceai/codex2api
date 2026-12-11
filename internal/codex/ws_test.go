@@ -196,6 +196,9 @@ func TestSendWebSocket(t *testing.T) {
 		t.Fatalf("响应不对：proto=%s reused=%v incremental=%v id=%s header=%v", call.Proto, call.Reused, call.Incremental,
 			call.RequestID, call.ClientHeader)
 	}
+	if call.Conn.Reused || call.Conn.SentAt.IsZero() || call.Conn.Wait < 0 {
+		t.Errorf("第一次应记为新建连接、带发出时间：%+v", call.Conn)
+	}
 	if got := readAll(t, call); strings.Join(got, ",") != "response.created,response.output_item.added,response.output_text.delta,"+
 		"response.output_item.done,response.completed" {
 		t.Fatalf("交出的事件不对：%v", got)
@@ -239,8 +242,8 @@ func TestSendWebSocket(t *testing.T) {
 	if input, _ := frame["input"].([]any); frame["previous_response_id"] != "resp_1" || len(input) != 1 {
 		t.Fatalf("第二个帧应只带新增的条目和 previous_response_id：%v", frame)
 	}
-	if !call.Reused || !call.Incremental {
-		t.Errorf("第二次应记为复用连接、增量发送：reused=%v incremental=%v", call.Reused, call.Incremental)
+	if !call.Reused || !call.Incremental || !call.Conn.Reused || call.Conn.SentAt.IsZero() {
+		t.Errorf("第二次应记为复用连接、增量发送：reused=%v incremental=%v conn=%+v", call.Reused, call.Incremental, call.Conn)
 	}
 
 	// 历史改过（第一条换了内容）：不续接，发完整历史。

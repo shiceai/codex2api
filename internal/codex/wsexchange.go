@@ -16,6 +16,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/tidwall/gjson"
 
+	"github.com/shiceai/codex2api/internal/outbound"
 	"github.com/shiceai/codex2api/internal/upstream"
 )
 
@@ -39,6 +40,7 @@ func (a *Adapter) sendWS(ctx context.Context, hc *http.Client, acc upstream.Acco
 	hs.Set("OpenAI-Beta", wsBeta)
 	hs.Set("Sec-WebSocket-Extensions", wsExtensions)
 	key := wsKey{account: acc.ID, conversation: req.Conversation, model: req.Model}
+	start := time.Now()
 	conn, reused, why := a.ws.acquire(ctx, key, hc, handshakeDigest(hs), req.WebSocketWait, func(dctx context.Context) (*wsConn, bool, error) {
 		return a.dialWS(dctx, hc, hs, acc.ID)
 	})
@@ -46,6 +48,8 @@ func (a *Adapter) sendWS(ctx context.Context, hc *http.Client, acc upstream.Acco
 		log.DebugContext(ctx, "上游 WebSocket 没有可用的连接，这次走 HTTP", "why", why)
 		return nil, false, nil
 	}
+	// 取得连接的用时：复用时接近 0，新建时含连代理、TLS 和 WebSocket 握手（只等到 req.WebSocketWait）。
+	ci := outbound.ConnInfo{Reused: reused, Wait: time.Since(start)}
 	var body map[string]any
 	if err := decodeNumbers(sent, &body); err != nil || body == nil {
 		a.ws.release(conn)
@@ -69,6 +73,7 @@ func (a *Adapter) sendWS(ctx context.Context, hc *http.Client, acc upstream.Acco
 		log.DebugContext(ctx, "上游 WebSocket 发送失败，这次走 HTTP", "reused", reused, "err", err)
 		return nil, false, nil
 	}
+	ci.SentAt = time.Now()
 
 	hdr := http.Header{}
 	b := &wsBody{a: a, ctx: ctx, conn: conn, account: acc.ID, clientWS: req.ClientWebSocket, closed: make(chan struct{})}
@@ -105,7 +110,7 @@ func (a *Adapter) sendWS(ctx context.Context, hc *http.Client, acc upstream.Acco
 		b.handle(m, typ)
 	}
 	log.DebugContext(ctx, "上游 WebSocket 请求", "reused", reused, "continued", continued, "bytes", len(frame))
-	call = &upstream.Call{Status: http.StatusOK, Proto: "websocket", Reused: reused, Incremental: continued, Header: hdr,
+	call = &upstream.Call{Status: http.StatusOK, Proto: "websocket", Reused: reused, Incremental: continued, Header: hdr, Conn: ci,
 		HeaderAt: time.Now(), RequestID: b.responseID, Sent: frame}
 	if call.RequestID == "" {
 		call.RequestID = conn.requestID

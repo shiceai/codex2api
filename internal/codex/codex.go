@@ -271,7 +271,7 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Accoun
 	if err != nil {
 		return nil, err
 	}
-	resp, err := outbound.Post(ctx, hc, a.backendURL(responsesPath), compressed, func(rh http.Header) {
+	resp, conn, err := outbound.PostConn(ctx, hc, a.backendURL(responsesPath), compressed, func(rh http.Header) {
 		for k, v := range h {
 			rh[k] = v
 		}
@@ -283,7 +283,7 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Accoun
 		return nil, err
 	}
 	a.cookies.note(acc.ID, resp.Header, a.clock())
-	call := &upstream.Call{Status: resp.StatusCode, Proto: resp.Proto, Header: resp.Header, HeaderAt: time.Now(),
+	call := &upstream.Call{Status: resp.StatusCode, Proto: resp.Proto, Header: resp.Header, Conn: conn, HeaderAt: time.Now(),
 		RequestID: requestID(resp.Header), Body: resp.Body, Sent: sent, ModelsTag: modelsTag(resp.Header.Get(headerModelsTag))}
 	body := resp.Body
 	if ts := resp.Header.Get(headerTurnState); ts != "" {

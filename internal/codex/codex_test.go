@@ -329,6 +329,9 @@ func TestSend(t *testing.T) {
 	if call.ModelsTag != `W/"m1"` {
 		t.Fatalf("响应头里的目录版本标记：%q", call.ModelsTag)
 	}
+	if call.Conn.SentAt.IsZero() || call.Conn.Wait < 0 {
+		t.Errorf("应记下连接和请求发完的时间：%+v", call.Conn)
+	}
 	h := f.lastHeader
 	for k, want := range map[string]string{"Authorization": "Bearer at-live", "Chatgpt-Account-Id": "acct-1", "Originator": clientOriginator,
 		"Version": baseClientVersion, "User-Agent": "codex_cli_rs/" + baseClientVersion + " (Linux 6.8.0; x86_64) unknown", "Accept": "text/event-stream", "Content-Encoding": "zstd",
