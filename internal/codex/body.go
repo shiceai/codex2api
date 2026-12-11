@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/tidwall/gjson"
 )
 
 // droppedFields 是 Codex 后端不收的请求字段：采样参数、输出上限、缓存保留时长和 OpenAI 平台的账号字段，带上会被
@@ -21,8 +23,10 @@ var droppedFields = []string{
 //   - 回放的 reasoning 条目去掉 status，带加密内容时去掉明文 content；
 //   - 去掉不收的字段（droppedFields）、stream_options.include_usage 和不起作用的空配置；
 //   - 联网搜索工具 web_search_preview 改名 web_search；
-//   - prompt_cache_key 和 client_metadata 里的会话类标识按账号映射，client_metadata 写上账号的安装身份（见 session.go）。
-func prepareBody(raw []byte, model, installationID string) ([]byte, error) {
+//   - prompt_cache_key 和 client_metadata 里的会话类标识按账号映射，client_metadata 写上账号的安装身份（见 session.go）；
+//   - 正式请求（不是预热）没带 access_programs、账号目录里这个模型（native）声明了 cyber 的 standard 时补上
+//     {"cyber":"standard"}，同官方 CLI（实抓：目录的 available_access_programs.cyber 是 ["standard"]，正式请求带这一项）。
+func prepareBody(raw []byte, model, installationID string, native json.RawMessage) ([]byte, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var body map[string]any
@@ -93,6 +97,9 @@ func prepareBody(raw []byte, model, installationID string) ([]byte, error) {
 	if key, _ := body["prompt_cache_key"].(string); key != "" {
 		body["prompt_cache_key"] = scopedCacheKey(installationID, key)
 	}
+	if _, ok := body["access_programs"]; !ok && body["generate"] != false && standardCyber(native) {
+		body["access_programs"] = map[string]any{"cyber": "standard"}
+	}
 
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -101,6 +108,17 @@ func prepareBody(raw []byte, model, installationID string) ([]byte, error) {
 		return nil, err
 	}
 	return bytes.TrimRight(buf.Bytes(), "\n"), nil
+}
+
+// standardCyber 报告目录里的模型对象是否声明了 cyber 的 standard（available_access_programs.cyber 里有 "standard"）。
+// 只认目录的明确声明，不按套餐或模型名推断。
+func standardCyber(native json.RawMessage) bool {
+	for _, v := range gjson.GetBytes(native, "available_access_programs.cyber").Array() {
+		if v.String() == "standard" {
+			return true
+		}
+	}
+	return false
 }
 
 // normalizeSearchTool 把联网搜索工具的旧名字 web_search_preview 改成 Codex 认的 web_search，包括嵌在

@@ -375,7 +375,7 @@ func TestPrepareBodyMessages(t *testing.T) {
 		{"type":"reasoning","status":"completed","encrypted_content":"enc","content":[{"type":"reasoning_text","text":"x"}],"summary":[]},
 		{"type":"reasoning","encrypted_content":"","content":[{"type":"reasoning_text","text":"keep"}]}],
 		"instructions":"be brief","store":true,"truncation":"disabled","stop_sequences":[],"n":12345678901234567890}`
-	out, err := prepareBody([]byte(raw), "m", "inst")
+	out, err := prepareBody([]byte(raw), "m", "inst", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -661,5 +661,30 @@ func TestPlanExpiresClaim(t *testing.T) {
 	c.IDToken = ""
 	if got := c.planExpires(); !got.IsZero() {
 		t.Fatalf("no claim: %v", got)
+	}
+}
+
+// 账号目录声明了 cyber 的 standard 时，正式请求没带 access_programs 的补上（同官方 CLI）；客户端带了的照旧，预热、
+// 目录没声明或没有目录对象的不补。
+func TestPrepareBodyAccessPrograms(t *testing.T) {
+	declared := json.RawMessage(`{"slug":"m","available_access_programs":{"cyber":["standard"],"daybreak_availability":"enrollment_required"}}`)
+	for name, tc := range map[string]struct {
+		body   string
+		native json.RawMessage
+		want   string
+	}{
+		"declared":   {`{"input":"hi"}`, declared, `{"cyber":"standard"}`},
+		"explicit":   {`{"input":"hi","access_programs":{"cyber":"daybreak"}}`, declared, `{"cyber":"daybreak"}`},
+		"prewarm":    {`{"input":[],"generate":false}`, declared, ``},
+		"undeclared": {`{"input":"hi"}`, json.RawMessage(`{"slug":"m","available_access_programs":{"cyber":["daybreak"]}}`), ``},
+		"no native":  {`{"input":"hi"}`, nil, ``},
+	} {
+		out, err := prepareBody([]byte(tc.body), "m", "inst", tc.native)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := gjson.GetBytes(out, "access_programs").Raw; got != tc.want {
+			t.Errorf("%s: access_programs = %s，应为 %s", name, got, tc.want)
+		}
 	}
 }
