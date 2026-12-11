@@ -2,6 +2,7 @@ package codex
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"math"
 	"slices"
@@ -12,21 +13,24 @@ import (
 )
 
 // modelsResponse 是 /codex/models 的响应：{"models":[{slug, display_name, priority, visibility, context_window,
-// supported_reasoning_levels, …}]}。
-// 只用这几个字段，目录里的模型都列出：visibility 为 hide 的（官方 CLI 的模型选择里不显示）能调用；available_in_plans
-// 不限制调用（Free 账号能调用列表里没有 free 的 codex-auto-review，2026-12 实测），不按它过滤。未实抓核对。
+// supported_reasoning_levels, …}]}（实抓）。每个模型的整个对象原样留作 Native（官方 CLI 来网关取模型目录时转给它）。
+// 通用的模型信息只用 catalogModel 里的几个字段，目录里的模型都列出：visibility 为 hide 的（官方 CLI 的模型选择里不
+// 显示）能调用；available_in_plans 不限制调用（Free 账号能调用列表里没有 free 的 codex-auto-review，2026-12 实测），
+// 不按它过滤。
 type modelsResponse struct {
-	Models []struct {
-		Slug          string `json:"slug"`
-		DisplayName   string `json:"display_name"`
-		Priority      *int   `json:"priority"`
-		Visibility    string `json:"visibility"`
-		ContextWindow int    `json:"context_window"`
-		// ReasoningLevels 是支持的推理强度，从低到高：[{"effort":"low","description":"…"}, …]。
-		ReasoningLevels []struct {
-			Effort string `json:"effort"`
-		} `json:"supported_reasoning_levels"`
-	} `json:"models"`
+	Models []json.RawMessage `json:"models"`
+}
+
+// catalogModel 是目录里一个模型用到的字段。
+type catalogModel struct {
+	Slug          string `json:"slug"`
+	DisplayName   string `json:"display_name"`
+	Priority      *int   `json:"priority"`
+	ContextWindow int    `json:"context_window"`
+	// ReasoningLevels 是支持的推理强度，从低到高：[{"effort":"low","description":"…"}, …]。
+	ReasoningLevels []struct {
+		Effort string `json:"effort"`
+	} `json:"supported_reasoning_levels"`
 }
 
 // catalog 把目录换成通用的模型列表：按 priority 排（没有的排后面），名字里带 mini 的最便宜，挪到最前面（账号检测
@@ -38,7 +42,11 @@ func (r modelsResponse) catalog() []upstream.Model {
 	}
 	items := make([]item, 0, len(r.Models))
 	seen := map[string]bool{}
-	for _, m := range r.Models {
+	for _, raw := range r.Models {
+		var m catalogModel
+		if json.Unmarshal(raw, &m) != nil {
+			continue
+		}
 		slug := strings.TrimSpace(m.Slug)
 		if slug == "" || seen[slug] {
 			continue
@@ -54,7 +62,8 @@ func (r modelsResponse) catalog() []upstream.Model {
 				efforts = append(efforts, e)
 			}
 		}
-		items = append(items, item{upstream.Model{ID: slug, Name: m.DisplayName, MaxInputTokens: m.ContextWindow, Efforts: efforts}, p})
+		items = append(items, item{upstream.Model{ID: slug, Name: m.DisplayName, MaxInputTokens: m.ContextWindow, Efforts: efforts,
+			Native: raw}, p})
 	}
 	slices.SortStableFunc(items, func(a, b item) int { return cmp.Compare(a.priority, b.priority) })
 	out := make([]upstream.Model, 0, len(items))

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/zstd"
+	"github.com/tidwall/gjson"
 
 	"github.com/shiceai/codex2api/internal/upstream"
 )
@@ -222,6 +223,10 @@ func TestImportWithRefreshToken(t *testing.T) {
 	if len(s.Models) != 3 || s.Models[0].ID != "gpt-5.5-codex-mini" || s.Models[1].ID != "gpt-5.5" || s.Models[1].MaxInputTokens != 272000 ||
 		strings.Join(s.Models[1].Efforts, ",") != "low,medium,high,xhigh" || s.Models[0].Efforts != nil {
 		t.Fatalf("目录不对：%+v", s.Models)
+	}
+	if n := gjson.GetBytes(s.Models[0].Native, "display_name").String(); n != "GPT-5.5-Codex-Mini" ||
+		gjson.GetBytes(s.Models[1].Native, "supported_reasoning_levels.0.description").String() != "x" {
+		t.Fatalf("模型应带上目录里的原样对象：%s", s.Models[1].Native)
 	}
 	if len(s.Quota) != 3 {
 		t.Fatalf("额度窗口应有 3 个（未知模型的跳过）：%+v", s.Quota)
