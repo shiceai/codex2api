@@ -87,6 +87,85 @@ func TestConvertRequestPromptCacheKey(t *testing.T) {
 	}
 }
 
+// tool 消息和调用配对：带 ID 的可以隔着别的消息配对；没带 ID 的配紧挨着那批里第一个还没有结果的；同一个 ID 有多个调用、
+// 已经有结果、没有这个调用的丢掉；ID 有了结果之后再被新调用用到，照常配对。
+func TestConvertRequestToolPairing(t *testing.T) {
+	fn := func(id string) string {
+		return `{"id":"` + id + `","type":"function","function":{"name":"lookup","arguments":"{}"}}`
+	}
+	result := func(id, content string) string {
+		return `{"role":"tool","tool_call_id":"` + id + `","content":"` + content + `"}`
+	}
+	in := `{"model":"m","messages":[
+	 {"role":"assistant","tool_calls":[{"id":"a","type":"custom","custom":{"name":"patch","input":"diff"}},` + fn("ambiguous") + `]},
+	 {"role":"user","content":"continue"},
+	 {"role":"assistant","tool_calls":[` + fn("b") + `,` + fn("ambiguous") + `]},
+	 ` + result("a", "delayed") + `,{"role":"tool","content":"anonymous"},
+	 ` + result("ambiguous", "unassignable") + `,` + result("a", "duplicate") + `,` + result("missing", "orphan") + `,
+	 {"role":"assistant","tool_calls":[` + fn("a") + `]},
+	 ` + result("a", "reused") + `]}`
+	c, err := ConvertRequest([]byte(in), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var outputs []any
+	for _, item := range decode(t, c.Body)["input"].([]any) {
+		if m := item.(map[string]any); m["output"] != nil {
+			outputs = append(outputs, m)
+		}
+	}
+	want := `[{"call_id":"a","output":"delayed","type":"custom_tool_call_output"},` +
+		`{"call_id":"b","output":"anonymous","type":"function_call_output"},` +
+		`{"call_id":"a","output":"reused","type":"function_call_output"}]`
+	if got := compact(t, outputs); got != want {
+		t.Fatalf("outputs:\n got %s\nwant %s", got, want)
+	}
+	// 只有配不上的结果：没有可发的内容。
+	if _, err := ConvertRequest([]byte(`{"model":"m","messages":[`+result("x", "orphan")+`]}`), Options{}); err == nil {
+		t.Fatal("只有配不上的结果时应报错")
+	}
+}
+
+// tool 消息的内容是序列化成字符串的内容块数组、带内联图片时，按内容块转（和直接给数组一样）；认不出的照字符串。
+func TestConvertRequestSerializedToolImages(t *testing.T) {
+	request := func(content string) string {
+		return `{"model":"m","messages":[{"role":"assistant","tool_calls":[{"id":"c","type":"function","function":{"name":"capture","arguments":"{}"}}]},` +
+			`{"role":"tool","tool_call_id":"c","content":` + content + `}]}`
+	}
+	output := func(in string) string {
+		c, err := ConvertRequest([]byte(in), Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return compact(t, decode(t, c.Body)["input"].([]any)[1].(map[string]any)["output"])
+	}
+	url := "data:image/png;base64,AA=="
+	for _, image := range []string{
+		`{"type":"image_url","image_url":{"url":"` + url + `","detail":"high"}}`,
+		`{"type":"input_image","image_url":"` + url + `","detail":"original"}`,
+	} {
+		parts := `[{"type":"text","text":"capture"},` + image + `]`
+		encoded, _ := json.Marshal(parts)
+		typed := output(request(parts))
+		if got := output(request(string(encoded))); got != typed || !strings.Contains(got, "input_image") {
+			t.Errorf("序列化的 %s：\n got %s\nwant %s", image, got, typed)
+		}
+	}
+	for _, text := range []string{
+		"[broken",
+		`[{"type":"text","text":"example"}]`,
+		`[{"type":"input_image","image_url":"https://example.com/img.png"}]`,
+		`[{"type":"input_image","image_url":"data:image/png;base64,AA==","status":"example"}]`,
+		`[{"type":"input_image","image_url":"data:image/png;base64,AA=="},{"type":"other"}]`,
+		`[{"type":"input_image","image_url":"data:image/png;base64,AA==","detail":"huge"}]`,
+	} {
+		encoded, _ := json.Marshal(text)
+		if got, want := output(request(string(encoded))), string(encoded); got != want {
+			t.Errorf("%s 应照字符串：got %s", text, got)
+		}
+	}
+}
+
 // 表达不了的请求回错误。
 func TestConvertRequestRejects(t *testing.T) {
 	for name, in := range map[string]string{

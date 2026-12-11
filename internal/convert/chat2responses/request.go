@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/shiceai/codex2api/internal/convert"
@@ -100,6 +101,7 @@ type contentPart struct {
 	Text     string          `json:"text"`
 	Refusal  string          `json:"refusal"`
 	ImageURL json.RawMessage `json:"image_url"`
+	Detail   string          `json:"detail"` // input_image 的写法：detail 和 image_url（字符串）并列
 	File     *struct {
 		FileID   string `json:"file_id"`
 		FileData string `json:"file_data"`
@@ -234,11 +236,18 @@ func ConvertRequest(raw []byte, opts Options) (*Converted, error) {
 	return out, nil
 }
 
-// convertMessages 把消息历史转成 Responses 的 input。tool 消息按前面 assistant 的调用认出是 function 还是 custom 工具。
+// convertMessages 把消息历史转成 Responses 的 input。tool 消息要和前面 assistant 的一个还没有结果的调用配对，按它认出
+// 是 function 还是 custom 工具：带 tool_call_id 的按 ID 配对（可以隔着别的消息）；没带的配紧挨着的那批调用里第一个还没有
+// 结果的。配不上的（没有这个调用、已经有结果、同一个 ID 有多个调用分不清）丢掉：上游不收没有对应调用的结果。
 func convertMessages(msgs []message) ([]any, error) {
 	items := make([]any, 0, len(msgs))
-	callTypes := map[string]string{} // call_id → function 或 custom
+	// pending 是还没有结果的调用：call_id → 在 items 里的位置，-1 表示同一个 ID 有多个调用、结果归属不明。
+	pending := map[string]int{}
+	var batch []string // 紧挨着的那批调用（上一条不是 tool 的消息是 assistant 时它的调用），按顺序
 	for i, m := range msgs {
+		if m.Role != "tool" {
+			batch = batch[:0]
+		}
 		switch m.Role {
 		case "system", "developer", "user":
 			parts, err := inputParts(m.Content, m.Role == "user")
@@ -263,33 +272,48 @@ func convertMessages(msgs []message) ([]any, error) {
 			}
 			for j, c := range m.ToolCalls {
 				id := convert.ShortID(c.ID)
+				var item map[string]any
 				switch {
 				case c.Custom != nil || c.Type == "custom":
 					if c.Custom == nil {
 						return nil, fmt.Errorf("messages[%d].tool_calls[%d].custom: field required", i, j)
 					}
-					callTypes[id] = "custom"
-					items = append(items, map[string]any{"type": "custom_tool_call", "call_id": id, "name": c.Custom.Name,
-						"input": c.Custom.Input})
+					item = map[string]any{"type": "custom_tool_call", "call_id": id, "name": c.Custom.Name, "input": c.Custom.Input}
 				case c.Function != nil:
-					callTypes[id] = "function"
-					items = append(items, map[string]any{"type": "function_call", "call_id": id, "name": c.Function.Name,
-						"arguments": arguments(c.Function.Arguments)})
+					item = map[string]any{"type": "function_call", "call_id": id, "name": c.Function.Name,
+						"arguments": arguments(c.Function.Arguments)}
 				default:
 					return nil, fmt.Errorf("messages[%d].tool_calls[%d].function: field required", i, j)
 				}
+				if _, dup := pending[id]; dup {
+					pending[id] = -1
+				} else {
+					pending[id] = len(items)
+				}
+				batch = append(batch, id)
+				items = append(items, item)
 			}
 		case "tool":
-			if m.ToolCallID == "" {
-				return nil, fmt.Errorf("messages[%d].tool_call_id: field required", i)
-			}
 			id := convert.ShortID(m.ToolCallID)
+			if m.ToolCallID == "" {
+				for _, b := range batch {
+					if at, ok := pending[b]; ok && at >= 0 {
+						id = b
+						break
+					}
+				}
+			}
+			at, ok := pending[id]
+			if id == "" || !ok || at < 0 {
+				continue
+			}
+			delete(pending, id)
 			output, err := toolOutput(m.Content)
 			if err != nil {
 				return nil, fmt.Errorf("messages[%d].content: %v", i, err)
 			}
 			typ := "function_call_output"
-			if callTypes[id] == "custom" {
+			if call, _ := items[at].(map[string]any); call["type"] == "custom_tool_call" {
 				typ = "custom_tool_call_output"
 			}
 			items = append(items, map[string]any{"type": typ, "call_id": id, "output": output})
@@ -324,11 +348,11 @@ func inputParts(raw json.RawMessage, user bool) ([]any, error) {
 			if p.Text != "" {
 				out = append(out, map[string]any{"type": "input_text", "text": p.Text})
 			}
-		case "image_url":
+		case "image_url", "input_image":
 			if !user {
 				return nil, errors.New("images are only supported in user messages")
 			}
-			img, err := imagePart(p.ImageURL)
+			img, err := partImage(p)
 			if err != nil {
 				return nil, err
 			}
@@ -415,10 +439,15 @@ func assistantParts(m message) ([]any, error) {
 	return out, nil
 }
 
-// toolOutput 转 tool 消息的内容：字符串原样；内容块全是文字时拼成一个字符串，带图片时转成 input_* 数组。
+// toolOutput 转 tool 消息的内容：字符串原样；内容块全是文字时拼成一个字符串，带图片时转成 input_* 数组。有的客户端把带图片的
+// 内容块数组序列化成字符串放进来，认得出时（见 serializedImages）按内容块转，图片照样交给模型。
 func toolOutput(raw json.RawMessage) (any, error) {
 	if s, ok, err := stringContent(raw); ok || err != nil {
-		return s, err
+		parts := serializedImages(s)
+		if err != nil || parts == nil {
+			return s, err
+		}
+		raw = parts
 	}
 	var parts []contentPart
 	if err := json.Unmarshal(raw, &parts); err != nil {
@@ -432,8 +461,8 @@ func toolOutput(raw json.RawMessage) (any, error) {
 		case "text", "input_text":
 			text.WriteString(p.Text)
 			rich = append(rich, map[string]any{"type": "input_text", "text": p.Text})
-		case "image_url":
-			img, err := imagePart(p.ImageURL)
+		case "image_url", "input_image":
+			img, err := partImage(p)
 			if err != nil {
 				return nil, err
 			}
@@ -447,6 +476,81 @@ func toolOutput(raw json.RawMessage) (any, error) {
 		return text.String(), nil
 	}
 	return rich, nil
+}
+
+// partImage 转图片内容块：image_url 的写法（{"url": …, "detail": …}）和 input_image 的写法（image_url 是字符串，
+// detail 并列）。
+func partImage(p contentPart) (map[string]any, error) {
+	img, err := imagePart(p.ImageURL)
+	if err == nil && p.Type == "input_image" && p.Detail != "" {
+		img["detail"] = p.Detail
+	}
+	return img, err
+}
+
+// serializedImages 认被序列化成字符串的内容块数组：只有文字块和内联图片（data:image/…;base64,…）、至少一张图片、
+// 没有多余字段、detail 是 auto、low、high、original 之一时返回数组本身，其余（普通文字、远程图片地址、别的块）返回 nil，
+// 照字符串交给模型。
+func serializedImages(s string) json.RawMessage {
+	s = strings.TrimLeft(s, " \t\r\n")
+	if !strings.HasPrefix(s, "[") {
+		return nil
+	}
+	var parts []map[string]json.RawMessage
+	if json.Unmarshal([]byte(s), &parts) != nil {
+		return nil
+	}
+	only := func(m map[string]json.RawMessage, keys ...string) bool {
+		for k := range m {
+			if !slices.Contains(keys, k) {
+				return false
+			}
+		}
+		return true
+	}
+	str := func(raw json.RawMessage) (string, bool) {
+		var v string
+		return v, len(raw) > 0 && raw[0] == '"' && json.Unmarshal(raw, &v) == nil
+	}
+	image := false
+	for _, p := range parts {
+		typ, _ := str(p["type"])
+		var url string
+		var detail json.RawMessage
+		switch {
+		case (typ == "text" || typ == "input_text") && len(p) == 2:
+			if _, ok := str(p["text"]); !ok {
+				return nil
+			}
+			continue
+		case typ == "input_image" && only(p, "type", "image_url", "detail"):
+			url, _ = str(p["image_url"])
+			detail = p["detail"]
+		case typ == "image_url" && len(p) == 2:
+			var v map[string]json.RawMessage
+			if json.Unmarshal(p["image_url"], &v) != nil || v == nil || !only(v, "url", "detail") {
+				return nil
+			}
+			url, _ = str(v["url"])
+			detail = v["detail"]
+		default:
+			return nil
+		}
+		mime, data, ok := strings.Cut(strings.TrimPrefix(url, "data:image/"), ";base64,")
+		if !strings.HasPrefix(url, "data:image/") || !ok || mime == "" || strings.TrimSpace(data) == "" {
+			return nil
+		}
+		if detail != nil {
+			if d, ok := str(detail); !ok || !slices.Contains([]string{"auto", "low", "high", "original"}, d) {
+				return nil
+			}
+		}
+		image = true
+	}
+	if !image {
+		return nil
+	}
+	return json.RawMessage(s)
 }
 
 // stringContent 认字符串和 null 的内容：ok 表示是这两种之一（null 算空串）。

@@ -101,6 +101,9 @@
 - **消息**：`system`、`developer` 转成 developer 消息；`user` 的文字、图片（`image_url`，data URL 和图片地址都行）、
   文件（`file`）照转；`assistant` 的正文、拒绝和 `tool_calls` 照转；`tool` 消息转成调用结果（`custom` 工具对应
   `custom_tool_call_output`）。历史里的 `reasoning_content` 忽略。
+- **调用结果的配对**：`tool` 消息按 `tool_call_id` 配前面的调用，可以隔着别的消息；没带 `tool_call_id` 的配紧挨着的那批
+  调用里第一个还没有结果的。配不上的结果（没有这个调用、已经有结果、同一个 ID 有多个调用）丢掉，上游不收没有对应调用的结果。
+  结果内容是序列化成字符串的内容块数组、里面有内联图片（data URL）时，按内容块转，图片照样交给模型。
 - **不支持**：`n` 大于 1、音频输入和输出、旧的 `functions`、`function_call` 写法，返回 400。
 - **工具**：`function`、`custom` 工具照转（参数定义整理同 Anthropic Messages），`web_search_options` 转成上游的联网搜索；
   `tool_choice`、`parallel_tool_calls` 照转。
