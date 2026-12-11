@@ -12,11 +12,15 @@ import (
 type QuotaSetting struct {
 	// Limit 是调度上限（已用百分比，1～100）：窗口已用到它时这个窗口管的模型不再派新请求，到重置为止；0 表示不设。
 	Limit int `json:"limit,omitempty"`
+	// OpenModel 是重置后开窗用的模型：窗口重置后一段时间还没人用时，用它发一条很短的请求让下一轮窗口开始计时；空表示不开窗。
+	OpenModel string `json:"open_model,omitempty"`
 }
 
 // QuotaSettingPatch 是对一个窗口设置的修改，nil 的字段不改；改完全是零值时删掉这个窗口的设置。
 type QuotaSettingPatch struct {
 	Limit *int `json:"limit"`
+	// OpenModel 是重置后开窗的模型，空串表示不开窗。
+	OpenModel *string `json:"open_model"`
 }
 
 func unmarshalQuotaSettings(raw string) map[string]QuotaSetting {
@@ -65,10 +69,19 @@ func (s *Store) PatchAccountsQuotaSettings(ctx context.Context, ids []int64, pat
 			if p.Limit != nil {
 				qs.Limit = *p.Limit
 			}
+			if p.OpenModel != nil {
+				qs.OpenModel = *p.OpenModel
+			}
 			if qs == (QuotaSetting{}) {
 				delete(cur, name)
 			} else {
 				cur[name] = qs
+			}
+			// 不再开窗的窗口删掉开窗进度：以后再设时从头登记。
+			if qs.OpenModel == "" {
+				if _, err := tx.ExecContext(ctx, `DELETE FROM window_opens WHERE account_id=? AND window_name=?`, id, name); err != nil {
+					return 0, err
+				}
 			}
 		}
 		out, err := marshalQuotaSettings(cur)

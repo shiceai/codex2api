@@ -93,6 +93,7 @@ func (s *Service) Router() http.Handler {
 
 		r.Get("/settings/scheduling", s.adminGetScheduling)
 		r.Put("/settings/scheduling", s.adminUpdateScheduling)
+		r.Post("/settings/scheduling/window-open-preview", s.adminPreviewWindowOpen)
 		r.Get("/settings/model-aliases", s.adminGetModelAliases)
 		r.Put("/settings/model-aliases", s.adminUpdateModelAliases)
 		r.Post("/settings/model-aliases/test", s.adminTestModelAlias)

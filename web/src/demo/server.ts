@@ -172,7 +172,10 @@ let accounts: DemoAccount[] = [
     group_id: 2, tags: ['新号'], plan: 'Free', tier: 'free', ...quota(0.97, 0.99), created_at: start - 40 * MIN, synced_at: start - 40 * MIN,
   }),
   // 额度快用完：5 小时窗口低于避让阈值，也到了调度上限（90%），到重置为止不派新请求
-  newAccount(4, 'dave@example.com', 'Dave', 3, { group_id: 2, tags: ['美国'], ...quota(0.06, 0.38), quota_settings: { '5 小时': { limit: 90 } } }),
+  // 5 小时窗口还设了重置后开窗：重置后没人用时自动发一条短请求开始计时
+  newAccount(4, 'dave@example.com', 'Dave', 3, {
+    group_id: 2, tags: ['美国'], ...quota(0.06, 0.38), quota_settings: { '5 小时': { limit: 90, open_model: 'gpt-5.6-luna' } },
+  }),
   // 停用：凭据失效、被上游停用（服务端的停用原因原文，概览的号池状态按它分类）
   newAccount(5, 'erin@example.com', 'Erin', 0, { status: 'disabled', disabled_reason: REASON_UNAUTHORIZED }),
   newAccount(6, 'frank@example.com', 'Frank', 0, { status: 'disabled', disabled_reason: REASON_SUSPENDED, tags: ['美国'] }),
@@ -519,6 +522,7 @@ const schedulingDefaults: Scheduling = {
   require_proxy: false, strategy: 'round_robin', sticky: true, sticky_mode: 'strict', sticky_ttl: 3600,
   tos_pause: false, tos_pause_hours: 6, upstream_websocket: true, upstream_websocket_wait_ms: 2000,
   key_queue: 10, key_queue_wait: 30,
+  window_open_enabled: false, window_open_cron: [], window_open_model: '', window_open_timezone: '',
 }
 let scheduling: Scheduling = { ...schedulingDefaults }
 // 按套餐档次的默认并发上限，和服务端一样认不出档次的按 Pro。
@@ -1057,17 +1061,19 @@ on('POST', '/accounts/batch', (_m, _q, b) => {
     return ok
   }
   if (b.action === 'set_quota') {
-    const patch = (b.quota ?? {}) as Record<string, { limit?: number }>
+    const patch = (b.quota ?? {}) as Record<string, { limit?: number; open_model?: string }>
     if (!Object.keys(patch).length) return fail(400, 'quota: nothing to change')
     for (const [name, p] of Object.entries(patch)) {
       if (!name) return fail(400, `quota: invalid window name ""`)
       if (p.limit !== undefined && (!Number.isInteger(p.limit) || p.limit < 0 || p.limit > 100)) return fail(400, '调度上限应在 0～100 之间（0 表示不设）')
+      if (p.open_model !== undefined && p.open_model.trim() !== p.open_model) return fail(400, '开窗模型名无效')
     }
     for (const a of selected) {
       for (const [name, p] of Object.entries(patch)) {
         const cur = { ...a.quota_settings[name] }
         if (p.limit !== undefined) cur.limit = p.limit || undefined
-        if (cur.limit) a.quota_settings[name] = cur
+        if (p.open_model !== undefined) cur.open_model = p.open_model || undefined
+        if (cur.limit || cur.open_model) a.quota_settings[name] = cur
         else delete a.quota_settings[name]
       }
     }
@@ -1390,6 +1396,12 @@ on('POST', '/usage/retention/run', () => {
 on('GET', '/settings/scheduling', (): SchedulingResponse => ({ settings: scheduling, defaults: schedulingDefaults }))
 on('PUT', '/settings/scheduling', (_m, _q, b): SchedulingResponse => {
   const given = b as Partial<Scheduling>
+  const open = { ...scheduling, ...given }
+  for (const [i, c] of open.window_open_cron.entries()) {
+    const err = demoCron(c).error
+    if (err) fail(400, `定时开窗的 cron 表达式无效：${open.window_open_cron.length > 1 ? `第 ${i + 1} 条：` : ''}${err}`)
+  }
+  if (open.window_open_enabled && (!open.window_open_cron.length || !open.window_open_model)) fail(400, '开启定时开窗时至少要有一条 cron 表达式，并选模型')
   scheduling = { ...scheduling, ...given }
   // 只给了统一的上限（旧客户端）时三档都用它；统一的上限跟着写成 Pro 档，和服务端一样。
   if (given.concurrency !== undefined && given.concurrency_free === undefined && given.concurrency_pro === undefined && given.concurrency_ultra === undefined) {
@@ -1584,11 +1596,66 @@ on('GET', '/ops/status', (): OpsStatus => {
     sample_interval_ms: SAMPLE,
   }
 })
+// 定时开窗的预览：演示站按浏览器本地时间算（不管所选时区），写法和服务端一样（五段，*、数字、范围、步长、列表）。
+function demoCron(expr: string): { error?: string; match?: (d: Date) => boolean; day?: (d: Date) => boolean } {
+  const parts = expr.trim().split(/\s+/)
+  if (parts.length !== 5) return { error: '要有 5 段：分 时 日 月 周' }
+  const ranges: [string, number, number][] = [['分', 0, 59], ['时', 0, 23], ['日', 1, 31], ['月', 1, 12], ['周', 0, 7]]
+  const sets: Set<number>[] = []
+  for (const [i, [name, lo, hi]] of ranges.entries()) {
+    const set = new Set<number>()
+    for (const item of parts[i].split(',')) {
+      const [rng, stepText] = item.split('/')
+      const step = stepText === undefined ? 1 : Number(stepText)
+      if (!Number.isInteger(step) || step < 1) return { error: `${name}：步长 "${stepText}" 无效` }
+      let [a, b] = [lo, hi]
+      if (rng !== '*') {
+        const m = /^(\d+)(?:-(\d+))?$/.exec(rng)
+        if (!m) return { error: `${name}："${rng}" 不是数字` }
+        a = Number(m[1])
+        b = m[2] !== undefined ? Number(m[2]) : stepText !== undefined ? hi : a
+      }
+      if (a < lo || b > hi || a > b) return { error: `${name}：取值应在 ${lo}～${hi}` }
+      for (let v = a; v <= b; v += step) set.add(i === 4 && v === 7 ? 0 : v)
+    }
+    sets.push(set)
+  }
+  const domStar = parts[2].startsWith('*')
+  const dowStar = parts[4].startsWith('*')
+  const day = (d: Date) => {
+    if (!sets[3].has(d.getMonth() + 1)) return false
+    const dom = sets[2].has(d.getDate())
+    const dow = sets[4].has(d.getDay())
+    return domStar || dowStar ? dom && dow : dom || dow
+  }
+  return { day, match: (d) => day(d) && sets[1].has(d.getHours()) && sets[0].has(d.getMinutes()) }
+}
+on('POST', '/settings/scheduling/window-open-preview', (_m, _q, b) => {
+  const crons = ((b.cron as string[]) ?? []).map(demoCron)
+  const bad = crons.findIndex((c) => c.error)
+  if (bad >= 0) fail(400, (crons.length > 1 ? `第 ${bad + 1} 条：` : '') + crons[bad].error)
+  const next: number[] = []
+  const t = new Date()
+  t.setSeconds(0, 0)
+  t.setMinutes(t.getMinutes() + 1)
+  const end = t.getTime() + 366 * DAY
+  while (next.length < 3 && t.getTime() < end) {
+    if (!crons.some((c) => c.day!(t))) {
+      t.setHours(24, 0, 0, 0)
+      continue
+    }
+    if (crons.some((c) => c.match!(t))) next.push(t.getTime())
+    t.setMinutes(t.getMinutes() + 1)
+  }
+  return { next }
+})
+
 const task = (t: Partial<OpsTask> & Pick<OpsTask, 'name' | 'interval_ms'>): OpsTask => ({
   running: false, last_at: 0, last_duration_ms: 0, last_ok_at: 0, next_at: 0, runs: 0, failures: 0, streak: 0, can_run: false, ...t,
 })
 const demoTasks: OpsTask[] = [
   task({ name: 'quota_refresh', interval_ms: 15 * MIN, last_at: start - 90_000, last_duration_ms: 8_400, last_note: '刷新 4 个账号', last_ok_at: start - 90_000, runs: 1 }),
+  task({ name: 'window_open', interval_ms: 30_000, last_at: start - 2 * HOUR, last_duration_ms: 3_200, last_note: '开窗 1 个账号', last_ok_at: start - 2 * HOUR, next_at: start + 30_000, runs: 1 }),
   task({ name: 'proxy_check', interval_ms: DAY, last_at: start - 60_000, last_duration_ms: 6_100, last_note: '测试 3 个代理，1 个没通过', last_ok_at: start - 60_000, runs: 1 }),
   task({ name: 'usage_purge', interval_ms: DAY, last_at: start - 20 * HOUR, last_duration_ms: 12, last_note: '自动清理 90 天前的记录，删除 0 条', last_ok_at: start - 20 * HOUR }),
   task({

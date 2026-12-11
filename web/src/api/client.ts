@@ -263,9 +263,11 @@ export interface QuotaWindow {
   reset_at?: number
   period_ms?: number
 }
-// QuotaSetting 是账号某个额度窗口的设置：limit 是调度上限（已用百分比 1～100），没设时没有这个字段。
+// QuotaSetting 是账号某个额度窗口的设置：limit 是调度上限（已用百分比 1～100），open_model 是重置后开窗用的模型；
+// 没设的没有对应字段。
 export interface QuotaSetting {
   limit?: number
+  open_model?: string
 }
 // Cooldown 是账号某个模型生效中的冷却；until 为 Unix 毫秒，reason 是分类（rate_limit、quota_exhausted 等）。
 export interface Cooldown {
@@ -686,6 +688,11 @@ export interface Scheduling {
   // 任一为 0 时不排队、立即拒绝。
   key_queue: number
   key_queue_wait: number
+  // window_open_* 是定时开窗：开关、cron 表达式（五段，可以几条）、用的模型、按哪个时区算（保存时填浏览器的时区）。
+  window_open_enabled: boolean
+  window_open_cron: string[]
+  window_open_model: string
+  window_open_timezone: string
 }
 export type StickyMode = 'off' | 'preferred' | 'strict'
 export type Strategy = 'round_robin' | 'smart' | 'reset_first'

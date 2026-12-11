@@ -28,6 +28,7 @@ import (
 // 后台任务的名称，也是运维页任务列表的顺序。
 const (
 	taskQuotaRefresh = "quota_refresh"
+	taskWindowOpen   = "window_open"
 	taskProxyCheck   = "proxy_check"
 	taskUsagePurge   = "usage_purge"
 	taskPriceSync    = "price_sync"
@@ -36,11 +37,12 @@ const (
 )
 
 // taskOrder 里的官方版本检查只在上游适配实现了 upstream.VersionChecker 时登记。
-var taskOrder = []string{taskQuotaRefresh, taskProxyCheck, taskUsagePurge, taskPriceSync, taskUpdateCheck, taskHubVersion}
+var taskOrder = []string{taskQuotaRefresh, taskWindowOpen, taskProxyCheck, taskUsagePurge, taskPriceSync, taskUpdateCheck, taskHubVersion}
 
 // taskNames 是体检说明里任务的写法。
 var taskNames = map[string]string{
 	taskQuotaRefresh: "额度刷新",
+	taskWindowOpen:   "窗口开窗",
 	taskProxyCheck:   "代理测试",
 	taskUsagePurge:   "用量清理",
 	taskPriceSync:    "价格同步",

@@ -50,7 +50,8 @@ func (p *Pool) strategyName() string {
 type health struct {
 	failure   float64
 	updated   time.Time
-	latencyMs float64 // 0 表示还没有样本
+	latencyMs float64   // 0 表示还没有样本
+	okAt      time.Time // 最近一次成功的时间
 }
 
 // failureAt 返回 now 时衰减后的失败率。
@@ -69,6 +70,9 @@ func (h *health) note(failed bool, firstByte time.Duration, now time.Time) {
 	}
 	h.failure = healthAlpha*sample + (1-healthAlpha)*h.failureAt(now)
 	h.updated = now
+	if !failed {
+		h.okAt = now
+	}
 	if ms := float64(firstByte.Milliseconds()); ms > 0 {
 		if h.latencyMs == 0 {
 			h.latencyMs = ms
@@ -86,6 +90,16 @@ func (p *Pool) healthLocked(accountID int64) *health {
 		p.health[accountID] = h
 	}
 	return h
+}
+
+// LastSuccess 返回账号最近一次请求成功的时间（只在本进程内记，重启后从头记），没有时为零值。
+func (p *Pool) LastSuccess(accountID int64) time.Time {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if h := p.health[accountID]; h != nil {
+		return h.okAt
+	}
+	return time.Time{}
 }
 
 // NoteFailure 记一次和账号有关的失败（连不上上游或代理、5xx、瞬时限流、流式第一帧前断开），计入近期失败率。

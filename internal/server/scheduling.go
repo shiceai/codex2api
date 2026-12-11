@@ -50,6 +50,12 @@ type schedulingView struct {
 	// 旧库里没有时按默认。
 	KeyQueue     int `json:"key_queue"`
 	KeyQueueWait int `json:"key_queue_wait"`
+	// WindowOpen* 是定时开窗（见 relay.WindowOpenSchedule）：开关、cron 表达式（可以几条）、用的模型、按哪个时区算
+	// （管理端保存时填浏览器的时区）。
+	WindowOpenEnabled  bool     `json:"window_open_enabled"`
+	WindowOpenCron     []string `json:"window_open_cron"`
+	WindowOpenModel    string   `json:"window_open_model"`
+	WindowOpenTimezone string   `json:"window_open_timezone"`
 }
 
 // schedulingSetting 存在 settings 的 scheduling 键，默认值是 relay.DefaultPolicy。
@@ -91,7 +97,19 @@ func schedulingFromPolicy(p relay.Policy) schedulingView {
 		UpstreamWebSocketWaitMs: int(p.UpstreamWebSocketWait / time.Millisecond),
 		KeyQueue:                p.KeyQueue,
 		KeyQueueWait:            secs(p.KeyQueueWait),
+		WindowOpenEnabled:       p.WindowOpen.Enabled,
+		WindowOpenCron:          nonNil(p.WindowOpen.Cron),
+		WindowOpenModel:         p.WindowOpen.Model,
+		WindowOpenTimezone:      p.WindowOpen.Timezone,
 	}
+}
+
+// nonNil 让空列表在 JSON 里是 [] 而不是 null。
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }
 
 func (v schedulingView) policy() relay.Policy {
@@ -118,6 +136,8 @@ func (v schedulingView) policy() relay.Policy {
 		UpstreamWebSocketWait: time.Duration(v.UpstreamWebSocketWaitMs) * time.Millisecond,
 		KeyQueue:              v.KeyQueue,
 		KeyQueueWait:          dur(v.KeyQueueWait),
+		WindowOpen: relay.WindowOpenSchedule{Enabled: v.WindowOpenEnabled, Cron: v.WindowOpenCron,
+			Model: v.WindowOpenModel, Timezone: v.WindowOpenTimezone},
 	}
 }
 
@@ -194,6 +214,9 @@ func (v schedulingView) validate() error {
 	case relay.StickyOff, relay.StickyPreferred, relay.StickyStrict:
 	default:
 		return fmt.Errorf("sticky_mode must be off, preferred or strict")
+	}
+	if err := v.validateWindowOpen(); err != nil {
+		return err
 	}
 	if v.QuotaRefresh != 0 && (v.QuotaRefresh < 300 || v.QuotaRefresh > 7200) {
 		return fmt.Errorf("quota_refresh must be 0 (off) or between 300 and 7200")

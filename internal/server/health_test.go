@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -116,7 +117,7 @@ func TestSchedulingSettings(t *testing.T) {
 		Defaults schedulingView `json:"defaults"`
 	}
 	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/settings/scheduling", nil, ""), &got)
-	if got.Settings != got.Defaults || got.Defaults.ConcurrencyFree != 2 || got.Defaults.ConcurrencyPro != 5 ||
+	if !reflect.DeepEqual(got.Settings, got.Defaults) || got.Defaults.ConcurrencyFree != 2 || got.Defaults.ConcurrencyPro != 5 ||
 		got.Defaults.ConcurrencyUltra != 10 || got.Defaults.Concurrency != 5 ||
 		got.Defaults.QuotaRefresh != 900 || got.Defaults.LowQuota != 10 || got.Defaults.Strategy != pool.StrategyRoundRobin {
 		t.Fatalf("未配置时应为默认值：%+v", got)

@@ -176,6 +176,7 @@ func NewService(ctx context.Context, cfg config.Config, st *store.Store, enc *cr
 	}
 	svc.startOps(ctx)
 	svc.relay.StartQuotaRefresh(svc.tasks.Get(taskQuotaRefresh))
+	svc.relay.StartWindowOpen(svc.tasks.Get(taskWindowOpen))
 	if cfg.PriceSync {
 		svc.prices.Start()
 	}

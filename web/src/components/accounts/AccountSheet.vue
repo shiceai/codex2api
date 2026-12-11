@@ -49,6 +49,8 @@ const shown = ref<Account | null>(null)
 watch(account, (a) => a && (shown.value = a), { immediate: true })
 // capOf 是窗口的调度上限（百分比），没设时为 0。
 const capOf = (name: string) => shown.value?.quota_settings?.[name]?.limit ?? 0
+// openOf 是窗口重置后开窗用的模型，没设时为空。
+const openOf = (name: string) => shown.value?.quota_settings?.[name]?.open_model ?? ''
 
 type RangeKey = '24h' | '7d'
 const ranges: { value: RangeKey; label: string; ms: number }[] = [
@@ -147,13 +149,14 @@ const concurrencyText = computed(() =>
                     <span :class="['w-16 shrink-0 text-right tabular-nums', isLow(w.remaining, lowQuota) && 'text-destructive']">剩余 {{ fmtPercent(w.remaining) }}</span>
                   </div>
                   <div
-                    v-if="w.models?.length || w.reset_at || capOf(w.name)"
+                    v-if="w.models?.length || w.reset_at || capOf(w.name) || openOf(w.name)"
                     class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums"
                   >
                     <span v-if="w.models?.length">适用 {{ w.models.join('、') }}</span>
                     <span v-if="w.reset_at">{{ fmtTime(w.reset_at) }} 重置</span>
                     <span v-if="shown.quota_capped?.includes(w.name)" class="text-amber-600 dark:text-amber-400">到了调度上限 {{ capOf(w.name) }}%，暂停派发</span>
                     <span v-else-if="capOf(w.name)">调度上限 {{ capOf(w.name) }}%</span>
+                    <span v-if="openOf(w.name) && !w.models?.length">重置后用 {{ openOf(w.name) }} 开窗</span>
                   </div>
                 </div>
                 <p v-if="!shown.quota" class="text-muted-foreground">还没查到额度，同步后显示</p>

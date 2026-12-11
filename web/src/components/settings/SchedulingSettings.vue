@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, errorMessage, type Scheduling, type SchedulingResponse, type StickyMode, type Strategy } from '@/api/client'
 import { Switch } from '@/components/ui/switch'
@@ -11,6 +11,8 @@ import UnitInput from './UnitInput.vue'
 import UnsavedBar from './UnsavedBar.vue'
 import { toastError } from '@/lib/toast'
 import { Button } from '@/components/ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import SuggestTagsInput from '@/components/SuggestTagsInput.vue'
 
 // 表单按界面上的单位存：额度刷新间隔、会话粘性的闲置失效以分钟显示，其余以秒；接口除建连等待用毫秒外都用秒。
 // 额度刷新间隔 0 表示关闭，表单拆成开关和分钟数，关闭时分钟数保留默认的 15。
@@ -39,8 +41,15 @@ interface Form {
   tosHours: number
   keyQueue: number
   keyQueueWait: number
+  // 定时开窗：openTz 是按哪个时区算，改了开窗的设置时换成浏览器的时区（见 touchOpen）。
+  openOn: boolean
+  openCron: string[]
+  openModel: string
+  openTz: string
 }
 const MIN = 60
+// browserTz 是浏览器的时区，定时开窗保存时用它。
+const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone
 const MS = 1000
 const QUOTA_DEFAULT_MIN = 15
 const IDLE_DEFAULT_SECS = 300
@@ -93,6 +102,10 @@ function toForm(s: Scheduling): Form {
     tosHours: s.tos_pause_hours,
     keyQueue: s.key_queue,
     keyQueueWait: s.key_queue_wait,
+    openOn: s.window_open_enabled,
+    openCron: [...s.window_open_cron],
+    openModel: s.window_open_model,
+    openTz: s.window_open_timezone,
   }
 }
 function toApi(f: Form): Scheduling {
@@ -122,6 +135,10 @@ function toApi(f: Form): Scheduling {
     upstream_websocket_wait_ms: r(f.wsWait * MS),
     key_queue: r(f.keyQueue),
     key_queue_wait: r(f.keyQueueWait),
+    window_open_enabled: f.openOn,
+    window_open_cron: f.openCron,
+    window_open_model: f.openModel,
+    window_open_timezone: f.openTz,
   }
 }
 
@@ -158,6 +175,9 @@ const problem = computed(() => {
     [inRange(f.rlMax, f.rlBase, 86400), '瞬时限流的冷却上限不能小于起始值，最多 86400 秒'],
     [inRange(f.serverError, 0, 3600), '5xx 休息时间应在 0～3600 秒'],
     [inRange(f.tosHours, 1, 72), '封禁后暂停时长应在 1～72 小时'],
+    [!f.openOn || (f.openCron.length > 0 && !!f.openModel), '开启定时开窗时要填时间和模型'],
+    [f.openCron.length <= 10, '定时开窗最多 10 条时间'],
+    [!openError.value, `定时开窗的时间无效：${openError.value}`],
   ]
   return checks.find(([ok]) => !ok)?.[1] ?? ''
 })
@@ -191,6 +211,71 @@ async function save() {
     saving.value = false
   }
 }
+
+// 定时开窗：可选的模型（号池里能请求的），接下来几次运行的时间（按表达式和时区向服务端预览）或表达式的错误。
+const openModels = ref<string[]>([])
+const openNext = ref<number[]>([])
+const openError = ref('')
+// openTzShown 是界面上说的时区：没存过时是浏览器的。
+const openTzShown = computed(() => form.value?.openTz || browserTz)
+// touchOpen 在改了定时开窗的设置时把时区换成浏览器的：按保存时浏览器的时区算。
+function touchOpen() {
+  if (form.value) form.value.openTz = browserTz
+}
+let previewSeq = 0
+let previewTimer: ReturnType<typeof setTimeout> | undefined
+watch(
+  () => form.value && JSON.stringify([form.value.openCron, openTzShown.value]),
+  () => {
+    clearTimeout(previewTimer)
+    previewTimer = setTimeout(preview, 300)
+  },
+)
+async function preview() {
+  const f = form.value
+  const seq = ++previewSeq
+  if (!f || !f.openCron.length) {
+    openNext.value = []
+    openError.value = ''
+    return
+  }
+  try {
+    const res = await api.post<{ next: number[] }>('/api/admin/settings/scheduling/window-open-preview', {
+      cron: f.openCron,
+      timezone: openTzShown.value,
+    })
+    if (seq !== previewSeq) return
+    openNext.value = res.next
+    openError.value = ''
+  } catch (e) {
+    if (seq !== previewSeq) return
+    openNext.value = []
+    openError.value = errorMessage(e)
+  }
+}
+onMounted(async () => {
+  try {
+    openModels.value = (await api.get<{ models: string[] }>('/api/admin/models')).models
+  } catch {
+    // 模型列表只是选项，取不到时只能保留已选的。
+  }
+})
+// fmtRun 按定时开窗的时区显示运行时间，如"12月12日周六 08:00"。
+function fmtRun(ms: number) {
+  return new Intl.DateTimeFormat(undefined, {
+    timeZone: openTzShown.value,
+    month: 'numeric',
+    day: 'numeric',
+    weekday: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(ms)
+}
+const openModelOptions = computed(() => {
+  const m = form.value?.openModel
+  return m && !openModels.value.includes(m) ? [m, ...openModels.value] : openModels.value
+})
 
 function discard() {
   form.value = toForm(JSON.parse(saved.value))
@@ -306,6 +391,46 @@ function restoreDefaults() {
         </SettingRow>
         <SettingRow label="额度低于此值时避让" description="先选别的账号，0 表示不避让" input-id="sched-low-quota">
           <UnitInput id="sched-low-quota" v-model="form.lowQuota" unit="%" :min="0" :max="50" />
+        </SettingRow>
+      </SettingCard>
+
+      <SettingCard title="定时开窗">
+        <template #info>
+          <p>额度窗口（如 5 小时）从第一次使用开始计时。到设定的时间给所有可用账号各发一条很短的请求，让空闲的窗口开始计时，早开早重置。</p>
+          <p>跳过额度用完的账号、5 小时窗口已在计时（有用量、离重置超过 30 分钟）的账号和目录里没有这个模型的账号。</p>
+          <p>时间用 cron 表达式（分 时 日 月 周），可以填几条：0 8 * * * 是每天 8 点，30 13 * * 1-5 是工作日 13:30。按保存时浏览器的时区算。</p>
+          <p>开窗请求不记进用量，结果在运维页的后台任务里看。按账号、按窗口的重置后开窗在账号的额度设置里设。</p>
+        </template>
+        <SettingRow label="定时开窗" description="到点给空闲的账号各发一条短请求" input-id="sched-open-on">
+          <Switch id="sched-open-on" v-model="form.openOn" @update:model-value="touchOpen" />
+        </SettingRow>
+        <SettingRow label="时间（cron）" :description="`按 ${openTzShown} 时区`" input-id="sched-open-cron">
+          <div class="w-64 max-w-full">
+            <SuggestTagsInput
+              id="sched-open-cron"
+              v-model="form.openCron"
+              :suggestions="[]"
+              :delimiter="/[;；]+/"
+              :maxlength="255"
+              placeholder="如 0 8 * * *，回车添加"
+              @update:model-value="touchOpen"
+            />
+          </div>
+        </SettingRow>
+        <SettingRow label="模型" description="开窗请求用的模型">
+          <Select v-model="form.openModel" @update:model-value="touchOpen">
+            <SelectTrigger class="w-64 max-w-full" aria-label="定时开窗的模型"><SelectValue placeholder="选择模型" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem v-for="m in openModelOptions" :key="m" :value="m">{{ m }}</SelectItem>
+            </SelectContent>
+          </Select>
+        </SettingRow>
+        <SettingRow v-if="form.openCron.length" label="接下来">
+          <span v-if="openError" class="w-64 max-w-full text-sm text-destructive">{{ openError }}</span>
+          <span v-else-if="openNext.length" class="w-64 max-w-full text-sm text-muted-foreground tabular-nums">
+            {{ openNext.map(fmtRun).join('、') }}
+          </span>
+          <span v-else class="w-64 max-w-full text-sm text-muted-foreground">没有匹配的时间</span>
         </SettingRow>
       </SettingCard>
 

@@ -54,6 +54,8 @@ type Policy struct {
 	// 并发满了立即拒绝（见 keylimit.go）。
 	KeyQueue     int
 	KeyQueueWait time.Duration
+	// WindowOpen 是定时开窗（见 windowopen.go），默认关。
+	WindowOpen WindowOpenSchedule
 }
 
 // DefaultPolicy 是未配置时的设置。5xx 休息时间按小号池取得较短：一两个号的池子不能因为一次 500
