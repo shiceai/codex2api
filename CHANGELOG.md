@@ -2,4 +2,28 @@
 
 格式：每个版本一节（`## vX.Y.Z - YYYY-MM-DD`），按"功能""改动""修复""升级说明"分小节，写给使用者看。
 
-开发中，还没有发布版本。
+## v1.0.0 - 2026-12-11
+
+首个正式版。
+
+### 功能
+
+- **三种接口。** OpenAI Responses（`/v1/responses`，流式和非流式，也能用 WebSocket 连）、Chat Completions 和 Anthropic Messages（含 `count_tokens`），Codex CLI、Claude Code、OpenAI SDK 等客户端可以直接接入。
+- **Codex CLI 原样运行。** 经 WebSocket 连接时同一会话复用连接、只发新增的内容；可以直接取网关的模型目录，模型能力和推理档位和上游一致。
+- **Chat Completions 和 Anthropic Messages 的转换。** 支持工具调用、图片、文件、思考和结构化输出；Anthropic 的思考强度和预算换成上游的推理档位，Claude Code 的联网搜索可用。
+- **账号接入。** 在管理端用 ChatGPT 账号登录添加，或粘贴 `auth.json`、令牌、别的网关导出的账号文件批量导入；令牌到期前自动刷新，凭据失效时自动停用。
+- **号池调度。** 轮询、智能打分或重置优先选号，失败自动换号，按额度窗口避让快用完的账号，同一对话优先用同一账号，每个账号有并发上限。
+- **额度和订阅。** 显示各账号的 5 小时和每周额度、重置时间和订阅到期时间；窗口重置后或按定时开窗，到期前提醒。
+- **降低风控。** 请求按官方 Codex CLI 的样子发；可选新号预热和封禁保护；每个账号绑定固定的出口代理，可测试出口和到上游的延迟。
+- **API Key。** 支持到期时间、Token 上限、并发和每分钟请求数、允许的模型和可用的账号分组。
+- **用量和费用。** 按 OpenAI 官方价估算费用（服务档位、长上下文、缓存读写、网页搜索），可设下游计费；每次调用可查看各阶段耗时、上游连接和失败原因。
+- **告警通知。** 账号被停用、凭据失效、没有可用账号、额度快用完、订阅快到期、号池暂停等发到 Webhook、钉钉、飞书、企业微信或 Telegram。
+- **管理端。** 概览、账号、密钥、代理、用量、设置、运维和接入指南，桌面和手机都能用，支持浅色和深色。
+- **在线升级。** 一键升级到新的正式版，自动校验并备份数据库，启动失败时自动回退；`CODEX2API_UPDATE=off` 可关闭。
+
+### 部署
+
+- **一键安装。** `curl -fsSL https://github.com/shiceai/codex2api/releases/latest/download/install.sh | sudo bash`，默认安装为 systemd 服务，只监听本机 8251 端口；加 `--docker` 使用 Docker 部署，`--uninstall` 卸载。
+- **二进制包。** 下载对应平台的压缩包，用 `SHA256SUMS.txt` 校验，或运行 `gh attestation verify <压缩包> -R shiceai/codex2api` 核验来源。
+- **容器镜像。** `ghcr.io/shiceai/codex2api:1.0.0`，支持 linux/amd64 和 linux/arm64。
+- 部署步骤见包内的 `deploy.md`，使用前请先阅读 README 中的风险提示。
