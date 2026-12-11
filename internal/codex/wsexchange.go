@@ -113,6 +113,9 @@ func (a *Adapter) sendWS(ctx context.Context, hc *http.Client, acc upstream.Acco
 	if b.turnState != "" {
 		call.ClientHeader = http.Header{headerTurnState: {b.turnState}}
 	}
+	if call.ModelsTag = b.modelsTag; call.ModelsTag == "" {
+		call.ModelsTag = conn.modelsTag
+	}
 	call.Stream = upstream.NewStream(b, call.HeaderAt, a.classifyEvent)
 	call.Stream.SetRewrite(stripMetadataHeaders)
 	call.Body = call.Stream
@@ -168,6 +171,7 @@ type wsBody struct {
 	buf        bytes.Buffer
 	end        bool
 	turnState  string
+	modelsTag  string // 这一轮 codex.response.metadata 里的模型目录版本标记
 	responseID string
 	closed     chan struct{}
 	closeOnce  sync.Once
@@ -217,6 +221,9 @@ func (b *wsBody) handle(m []byte, typ string) {
 			if b.turnState == "" {
 				b.turnState = ts
 			}
+		}
+		if t := modelsTag(gjson.GetBytes(m, "headers.x-models-etag").String()); t != "" {
+			b.modelsTag = t
 		}
 		if b.clientWS {
 			writeEvent(&b.buf, typ, m)

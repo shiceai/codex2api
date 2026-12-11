@@ -77,6 +77,22 @@ func (r modelsResponse) catalog() []upstream.Model {
 	return out
 }
 
+// headerModelsTag 是生成响应里的模型目录版本标记（HTTP 响应头、WebSocket 握手响应头，WebSocket 上每轮的
+// codex.response.metadata 里也有，实抓）：和取目录时响应的 ETag 是同一个值，变了说明账号的目录有了新版本。
+const headerModelsTag = "X-Models-Etag"
+
+// modelsTagLimit 是版本标记的最大长度，超过的不认。
+const modelsTagLimit = 256
+
+// modelsTag 整理上游给的版本标记：去掉首尾空白，太长或带控制字符的不认（返回空）。
+func modelsTag(v string) string {
+	v = strings.TrimSpace(v)
+	if len(v) > modelsTagLimit || strings.ContainsFunc(v, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return ""
+	}
+	return v
+}
+
 // usageResponse 是 /wham/usage 的响应（未实抓核对）：
 //
 //	{"plan_type":"pro",

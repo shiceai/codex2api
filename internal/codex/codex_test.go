@@ -103,6 +103,7 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("client_version") != baseClientVersion {
 			f.t.Errorf("模型目录没带 client_version：%s", r.URL.RawQuery)
 		}
+		w.Header().Set("Etag", `W/"m1"`)
 		_, _ = io.WriteString(w, `{"models":[{"slug":"gpt-5.5","display_name":"GPT-5.5","priority":1,"context_window":272000,
 			"supported_reasoning_levels":[{"effort":"low","description":"x"},{"effort":"medium"},{"effort":"high"},{"effort":"xhigh"}]},
 			{"slug":"gpt-5.5-codex-mini","display_name":"GPT-5.5-Codex-Mini","priority":5},
@@ -136,6 +137,7 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("X-Models-Etag", ` W/"m1" `)
 		if f.turnState != "" {
 			w.Header().Set("X-Codex-Turn-State", f.turnState)
 		}
@@ -228,6 +230,9 @@ func TestImportWithRefreshToken(t *testing.T) {
 		gjson.GetBytes(s.Models[1].Native, "supported_reasoning_levels.0.description").String() != "x" {
 		t.Fatalf("模型应带上目录里的原样对象：%s", s.Models[1].Native)
 	}
+	if s.ModelsTag != `W/"m1"` {
+		t.Fatalf("目录的版本标记应取 ETag：%q", s.ModelsTag)
+	}
 	if len(s.Quota) != 3 {
 		t.Fatalf("额度窗口应有 3 个（未知模型的跳过）：%+v", s.Quota)
 	}
@@ -302,7 +307,7 @@ func TestTokenRefresh(t *testing.T) {
 }
 
 // 发请求：改写请求体（流式、补字段、展开字符串 input、去掉不收的字段、搜索工具改名、安装身份），zstd 压缩，带身份头；
-// 读回的事件流能取到用量。
+// 读回的事件流能取到用量，响应头里的目录版本标记交给通用层。
 func TestSend(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	f := &fakeBackend{}
@@ -320,6 +325,9 @@ func TestSend(t *testing.T) {
 	u := call.Stream.Usage()
 	if u == nil || u.InputTokens != 10 || u.CachedTokens != 4 || u.OutputTokens != 7 || u.ReasoningTokens != 3 {
 		t.Fatalf("用量不对：%+v", u)
+	}
+	if call.ModelsTag != `W/"m1"` {
+		t.Fatalf("响应头里的目录版本标记：%q", call.ModelsTag)
 	}
 	h := f.lastHeader
 	for k, want := range map[string]string{"Authorization": "Bearer at-live", "Chatgpt-Account-Id": "acct-1", "Originator": clientOriginator,

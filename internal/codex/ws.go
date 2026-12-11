@@ -90,6 +90,7 @@ type wsConn struct {
 	created   time.Time
 	maxMsg    int64  // 上游给的单条消息上限，0 是没给
 	requestID string // 握手响应的 x-oai-request-id
+	modelsTag string // 握手响应的模型目录版本标记（见 headerModelsTag）
 
 	msgs     chan []byte
 	done     chan struct{} // 读协程退出时关闭，之后 err 可读
@@ -393,7 +394,7 @@ func (a *Adapter) dialWS(ctx context.Context, hc *http.Client, h http.Header, ac
 	}
 	ws.SetReadLimit(limit)
 	return &wsConn{ws: ws, created: time.Now(), maxMsg: maxMsg, requestID: requestID(resp.Header),
-		msgs: make(chan []byte, wsQueue), done: make(chan struct{}), stop: make(chan struct{})}, false, nil
+		modelsTag: modelsTag(resp.Header.Get(headerModelsTag)), msgs: make(chan []byte, wsQueue), done: make(chan struct{}), stop: make(chan struct{})}, false, nil
 }
 
 // offerTransport 把握手请求的压缩扩展换回官方 CLI 的写法（库只会写 permessage-deflate）。

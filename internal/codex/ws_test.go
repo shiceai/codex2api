@@ -192,7 +192,7 @@ func TestSendWebSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	if call.Proto != "websocket" || call.Reused || call.Incremental || call.RequestID != "resp_1" ||
-		call.ClientHeader.Get(headerTurnState) != "ts-1" {
+		call.ClientHeader.Get(headerTurnState) != "ts-1" || call.ModelsTag != "e" {
 		t.Fatalf("响应不对：proto=%s reused=%v incremental=%v id=%s header=%v", call.Proto, call.Reused, call.Incremental,
 			call.RequestID, call.ClientHeader)
 	}

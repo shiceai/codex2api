@@ -178,11 +178,11 @@ func (a *Adapter) snapshot(ctx context.Context, hc *http.Client, c *credential, 
 	snap := upstream.Snapshot{Email: c.Email}
 	plan := c.PlanType
 	if what&upstream.PartModels != 0 {
-		models, err := a.fetchModels(ctx, hc, c)
+		models, tag, err := a.fetchModels(ctx, hc, c)
 		if err != nil {
 			return snap, err
 		}
-		snap.Models = models
+		snap.Models, snap.ModelsTag = models, tag
 	}
 	if what&upstream.PartQuota != 0 {
 		u, err := a.fetchUsage(ctx, hc, c)
@@ -215,31 +215,31 @@ func (a *Adapter) accountHeaders(h http.Header, c *credential) {
 	h.Set("User-Agent", a.userAgent())
 }
 
-// getJSON 发一个控制面 GET，2xx 时把正文解到 out；非 2xx 返回分好类的 *upstream.Failure。
-func (a *Adapter) getJSON(ctx context.Context, hc *http.Client, u string, headers func(http.Header), out any) error {
+// getJSON 发一个控制面 GET，2xx 时把正文解到 out、返回响应头；非 2xx 返回分好类的 *upstream.Failure。
+func (a *Adapter) getJSON(ctx context.Context, hc *http.Client, u string, headers func(http.Header), out any) (http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	headers(req.Header)
 	req.Header.Set("Accept", "application/json")
 	resp, err := hc.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, controlBodyLimit))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if resp.StatusCode/100 != 2 {
 		f := a.Classify(resp.StatusCode, resp.Header, raw, a.clock())
-		return &f
+		return nil, &f
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("codex: decode %s: %w", u, err)
+		return nil, fmt.Errorf("codex: decode %s: %w", u, err)
 	}
-	return nil
+	return resp.Header, nil
 }
 
 // Send 按 Codex 的要求改写请求体（见 prepareBody）后发出：允许 WebSocket 且认得出对话时先试 WebSocket（见
@@ -284,7 +284,7 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Accoun
 	}
 	a.cookies.note(acc.ID, resp.Header, a.clock())
 	call := &upstream.Call{Status: resp.StatusCode, Proto: resp.Proto, Header: resp.Header, HeaderAt: time.Now(),
-		RequestID: requestID(resp.Header), Body: resp.Body, Sent: sent}
+		RequestID: requestID(resp.Header), Body: resp.Body, Sent: sent, ModelsTag: modelsTag(resp.Header.Get(headerModelsTag))}
 	body := resp.Body
 	if ts := resp.Header.Get(headerTurnState); ts != "" {
 		a.turns.note(ts, acc.ID, a.clock())
@@ -362,20 +362,21 @@ func compress(b []byte) ([]byte, error) {
 	return zstdEncoder.EncodeAll(b, make([]byte, 0, len(b)/3)), nil
 }
 
-// fetchModels 取账号的模型目录。
-func (a *Adapter) fetchModels(ctx context.Context, hc *http.Client, c *credential) ([]upstream.Model, error) {
+// fetchModels 取账号的模型目录和它的版本标记（响应的 ETag，实抓）。
+func (a *Adapter) fetchModels(ctx context.Context, hc *http.Client, c *credential) ([]upstream.Model, string, error) {
 	var out modelsResponse
 	u := a.backendURL(modelsPath) + "?" + url.Values{"client_version": {a.ClientVersion()}}.Encode()
-	if err := a.getJSON(ctx, hc, u, func(h http.Header) { a.modelHeaders(h, c) }, &out); err != nil {
-		return nil, err
+	h, err := a.getJSON(ctx, hc, u, func(h http.Header) { a.modelHeaders(h, c) }, &out)
+	if err != nil {
+		return nil, "", err
 	}
-	return out.catalog(), nil
+	return out.catalog(), modelsTag(h.Get("Etag")), nil
 }
 
 // fetchUsage 取账号的额度。
 func (a *Adapter) fetchUsage(ctx context.Context, hc *http.Client, c *credential) (*usageResponse, error) {
 	var out usageResponse
-	if err := a.getJSON(ctx, hc, a.backendURL(usagePath), func(h http.Header) { a.accountHeaders(h, c) }, &out); err != nil {
+	if _, err := a.getJSON(ctx, hc, a.backendURL(usagePath), func(h http.Header) { a.accountHeaders(h, c) }, &out); err != nil {
 		return nil, err
 	}
 	out.now = a.clock()
