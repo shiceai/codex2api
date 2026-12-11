@@ -79,7 +79,7 @@ func TestResponsesStream(t *testing.T) {
 	h := importAndKey(t, srv)
 
 	resp := doReq(t, srv, http.MethodPost, "/v1/responses", h, `{"model":"mock-max","stream":true,"input":"stream me",
-		"reasoning":{"effort":"high","summary":"auto"}}`)
+		"reasoning":{"effort":"high","summary":"auto"},"service_tier":" Priority "}`)
 	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		t.Fatalf("status %d %s: %s", resp.StatusCode, resp.Header.Get("Content-Type"), readBody(resp))
 	}
@@ -124,7 +124,7 @@ func TestResponsesStream(t *testing.T) {
 		t.Fatalf("text %q summary %q final %+v", text.String(), summary.String(), final)
 	}
 	rec := waitUsage(t, st, 1)[0]
-	if !rec.Stream || rec.Reasoning != "high" || rec.FirstTokenMs == nil {
+	if !rec.Stream || rec.Reasoning != "high" || rec.ServiceTier != "priority" || rec.FirstTokenMs == nil {
 		t.Fatalf("usage record = %+v", rec)
 	}
 }

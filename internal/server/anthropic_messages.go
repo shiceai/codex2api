@@ -39,6 +39,7 @@ func (s *Service) handleMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	req := inboundRequest(r, c.Model, c.Stream)
 	req.Body, req.Model, req.Reasoning = c.Body, model, c.Effort
+	withServiceTier(&req)
 	s.generateConverted(w, r, req, start, c.ConvertResponse,
 		func(out io.Writer) streamConverter { return c.NewStreamer(out) }, anthropicPing)
 }

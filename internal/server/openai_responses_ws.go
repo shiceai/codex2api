@@ -376,6 +376,7 @@ func (s *Service) serveWSRequest(ctx context.Context, r *http.Request, c *wsClie
 	model := s.resolveModel(requested)
 	req := inboundRequest(r, requested, true)
 	req.Body, req.Model, req.Reasoning, req.ClientWebSocket = raw, model, in.Get("reasoning.effort").String(), true
+	withServiceTier(&req)
 	for _, k := range []string{"Upgrade", "Connection", "Sec-Websocket-Key", "Sec-Websocket-Version", "Sec-Websocket-Extensions"} {
 		req.Header.Del(k)
 	}

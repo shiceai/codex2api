@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/shiceai/codex2api/internal/logx"
 	"github.com/shiceai/codex2api/internal/outbound"
@@ -331,6 +332,8 @@ type Request struct {
 	RequestModel string
 	// Reasoning 是请求的推理强度（Responses 的 reasoning.effort），记进用量。
 	Reasoning string
+	// ServiceTier 是请求的服务档位（Responses 的 service_tier，见 NormalizeServiceTier），记进用量、按它计价。
+	ServiceTier string
 	// Protocol 是入站接口（store.ProtocolOpenAIResponses 等），记进用量。
 	Protocol string
 	Stream   bool
@@ -907,6 +910,7 @@ func usageRecord(requestID string, req Request, tr *trace, c *call) *store.Usage
 		ResolvedModel: c.lease.Model,
 		Protocol:      req.Protocol,
 		Reasoning:     req.Reasoning,
+		ServiceTier:   req.ServiceTier,
 		StatusCode:    c.up.Status,
 		Stream:        req.Stream,
 		LatencyMs:     now.Sub(tr.start).Milliseconds(),
@@ -961,7 +965,13 @@ func (r *Relay) recordUsage(resp *Response) {
 		if usage.CacheWriteTokens != nil {
 			args = append(args, "cache_write", *usage.CacheWriteTokens)
 		}
+		if usage.CacheWriteLongTokens != nil {
+			args = append(args, "cache_write_long", *usage.CacheWriteLongTokens)
+		}
 		args = append(args, "output", usage.OutputTokens, "reasoning", usage.ReasoningTokens)
+		if usage.WebSearchCalls > 0 {
+			args = append(args, "web_search", usage.WebSearchCalls)
+		}
 		slog.DebugContext(logx.WithRequestID(context.Background(), resp.requestID), "上游计量", args...)
 	}
 	cost := r.cost(rec)
@@ -977,7 +987,7 @@ func (r *Relay) recordUsage(resp *Response) {
 }
 
 // fillUsage 把上游用量写进用量记录：输入含读缓存和写缓存；Responses 的输出含思考，记录里的输出按库里的口径去掉思考
-// （思考另记，见 store.UsageRecord），合计不变。写缓存上游报了才记，没报时留空。
+// （思考另记，见 store.UsageRecord），合计不变。写缓存（和其中长留存的部分）上游报了才记，没报时留空。
 func fillUsage(rec *store.UsageRecord, u *upstream.Usage) {
 	thoughts := min(u.ReasoningTokens, u.OutputTokens)
 	rec.PromptTokens = u.InputTokens
@@ -989,6 +999,24 @@ func fillUsage(rec *store.UsageRecord, u *upstream.Usage) {
 		write := *u.CacheWriteTokens
 		rec.CacheWriteTokens = &write
 	}
+	if u.CacheWriteLongTokens != nil {
+		long := *u.CacheWriteLongTokens
+		rec.CacheWriteLongTokens = &long
+	}
+	rec.WebSearchCalls = u.WebSearchCalls
+}
+
+// serviceTierLimit 是记进用量的服务档位的最大长度，更长的不记。
+const serviceTierLimit = 32
+
+// NormalizeServiceTier 整理请求里的服务档位（Responses 的 service_tier）：去掉首尾空白、转小写；太长或带控制字符的
+// 当作没写。
+func NormalizeServiceTier(tier string) string {
+	tier = strings.ToLower(strings.TrimSpace(tier))
+	if len(tier) > serviceTierLimit || strings.ContainsFunc(tier, unicode.IsControl) {
+		return ""
+	}
+	return tier
 }
 
 // midStreamError 处理上游在流式中途推来的错误帧：和非 2xx 一样冷却或停用账号。这次请求已经开始输出，不再换号。

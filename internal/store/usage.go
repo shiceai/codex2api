@@ -23,16 +23,22 @@ type UsageRecord struct {
 	Protocol string `json:"protocol"`
 	// Reasoning 是推理强度：客户端要的 effort（low/medium/high/xhigh/max）或 "adaptive"、"budget:<N>"。
 	Reasoning string `json:"reasoning"`
+	// ServiceTier 是请求的服务档位（Responses 的 service_tier，小写），没写时为空。
+	ServiceTier string `json:"service_tier"`
 	// PromptTokens 是输入 token 总数，含读缓存的 CachedTokens 和写缓存的 CacheWriteTokens；OutputTokens 不含思考的
 	// ThoughtsTokens，TotalTokens 是三者之和。
 	PromptTokens     int64  `json:"prompt_tokens"`
 	OutputTokens     int64  `json:"output_tokens"`
 	CachedTokens     *int64 `json:"cached_tokens"`
 	CacheWriteTokens *int64 `json:"cache_write_tokens"`
-	ThoughtsTokens   *int64 `json:"thoughts_tokens"`
-	TotalTokens      int64  `json:"total_tokens"`
-	StatusCode       int    `json:"status_code"`
-	Stream           bool   `json:"stream"`
+	// CacheWriteLongTokens 是 CacheWriteTokens 里按长留存写入的部分（OpenAI 的 12 小时档），上游没报时为 nil。
+	CacheWriteLongTokens *int64 `json:"cache_write_long_tokens"`
+	ThoughtsTokens       *int64 `json:"thoughts_tokens"`
+	TotalTokens          int64  `json:"total_tokens"`
+	// WebSearchCalls 是回复里网页搜索的次数。
+	WebSearchCalls int64 `json:"web_search_calls"`
+	StatusCode     int   `json:"status_code"`
+	Stream         bool  `json:"stream"`
 	// FirstTokenMs 是首字延迟：从网关收到请求到读到第一个带内容的流式帧。
 	FirstTokenMs *int64 `json:"first_token_ms"`
 	LatencyMs    int64  `json:"latency_ms"`
@@ -70,8 +76,9 @@ func (s *Store) InsertUsage(ctx context.Context, records ...*UsageRecord) error 
 		INSERT INTO usage_records
 		  (request_id,api_key_id,account_id,request_model,resolved_model,upstream_model,reasoning,
 		   prompt_tokens,output_tokens,cached_tokens,cache_write_tokens,thoughts_tokens,total_tokens,status_code,stream,
-		   first_token_ms,latency_ms,created_at,client_ip,user_agent,detail_json,cost_nanos,protocol)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+		   first_token_ms,latency_ms,created_at,client_ip,user_agent,detail_json,cost_nanos,protocol,
+		   service_tier,cache_write_long_tokens,web_search_calls)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return err
 	}
@@ -92,7 +99,8 @@ func (s *Store) InsertUsage(ctx context.Context, records ...*UsageRecord) error 
 		}
 		if _, err := stmt.ExecContext(ctx, r.RequestID, r.APIKeyID, r.AccountID, r.RequestModel, r.ResolvedModel,
 			r.UpstreamModel, r.Reasoning, r.PromptTokens, r.OutputTokens, r.CachedTokens, r.CacheWriteTokens, r.ThoughtsTokens,
-			r.TotalTokens, r.StatusCode, stream, r.FirstTokenMs, r.LatencyMs, createdAt, r.ClientIP, r.UserAgent, string(r.Detail), r.CostNanos, protocol); err != nil {
+			r.TotalTokens, r.StatusCode, stream, r.FirstTokenMs, r.LatencyMs, createdAt, r.ClientIP, r.UserAgent, string(r.Detail), r.CostNanos, protocol,
+			r.ServiceTier, r.CacheWriteLongTokens, r.WebSearchCalls); err != nil {
 			return err
 		}
 	}
@@ -102,22 +110,24 @@ func (s *Store) InsertUsage(ctx context.Context, records ...*UsageRecord) error 
 // usageCols 是读用量记录的列，顺序与 scanUsage 一致；查询里 usage_records 的别名必须是 u。
 const usageCols = `u.id,u.request_id,u.api_key_id,u.account_id,u.request_model,u.resolved_model,u.upstream_model,
 	u.reasoning,u.prompt_tokens,u.output_tokens,u.cached_tokens,u.cache_write_tokens,u.thoughts_tokens,u.total_tokens,u.status_code,
-	u.stream,u.first_token_ms,u.latency_ms,u.created_at,u.client_ip,u.user_agent,u.detail_json,u.cost_nanos,u.protocol`
+	u.stream,u.first_token_ms,u.latency_ms,u.created_at,u.client_ip,u.user_agent,u.detail_json,u.cost_nanos,u.protocol,
+	u.service_tier,u.cache_write_long_tokens,u.web_search_calls`
 
 // scanUsage 按 usageCols 的顺序读一行到 r，extra 是查询里跟在后面的附加列。
 func scanUsage(row interface{ Scan(...any) error }, r *UsageRecord, extra ...any) error {
 	var stream int
-	var cached, cacheWrite, thoughts, firstToken, cost sql.NullInt64
+	var cached, cacheWrite, cacheWriteLong, thoughts, firstToken, cost sql.NullInt64
 	var detail string
 	dest := []any{&r.ID, &r.RequestID, &r.APIKeyID, &r.AccountID, &r.RequestModel, &r.ResolvedModel, &r.UpstreamModel,
 		&r.Reasoning, &r.PromptTokens, &r.OutputTokens, &cached, &cacheWrite, &thoughts, &r.TotalTokens, &r.StatusCode,
-		&stream, &firstToken, &r.LatencyMs, &r.CreatedAt, &r.ClientIP, &r.UserAgent, &detail, &cost, &r.Protocol}
+		&stream, &firstToken, &r.LatencyMs, &r.CreatedAt, &r.ClientIP, &r.UserAgent, &detail, &cost, &r.Protocol,
+		&r.ServiceTier, &cacheWriteLong, &r.WebSearchCalls}
 	if err := row.Scan(append(dest, extra...)...); err != nil {
 		return err
 	}
 	r.Stream = stream == 1
 	r.CachedTokens, r.CacheWriteTokens, r.ThoughtsTokens, r.FirstTokenMs = nullInt(cached), nullInt(cacheWrite), nullInt(thoughts), nullInt(firstToken)
-	r.CostNanos = nullInt(cost)
+	r.CostNanos, r.CacheWriteLongTokens = nullInt(cost), nullInt(cacheWriteLong)
 	if detail != "" {
 		r.Detail = json.RawMessage(detail)
 	}

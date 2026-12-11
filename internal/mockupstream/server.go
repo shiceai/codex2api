@@ -468,7 +468,8 @@ func (e *events) completed(text string, reasoning bool) {
 		thoughts = 3
 	}
 	resp["usage"] = map[string]any{
-		"input_tokens": 30, "input_tokens_details": map[string]any{"cached_tokens": 20, "cache_write_tokens": 0},
+		"input_tokens": 30, "input_tokens_details": map[string]any{"cached_tokens": 20, "cache_write_tokens": 0,
+			"cache_write_tokens_details": map[string]any{"ttl_30m_tokens": 0, "ttl_12h_tokens": 0}},
 		"output_tokens": 7, "output_tokens_details": map[string]any{"reasoning_tokens": thoughts},
 		"total_tokens": 37,
 	}

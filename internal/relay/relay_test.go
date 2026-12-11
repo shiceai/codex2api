@@ -550,7 +550,7 @@ func TestUsageRecordedOnClose(t *testing.T) {
 	for _, tc := range cases {
 		ctx := logx.WithRequestID(context.Background(), tc.reqID)
 		req := Request{Body: []byte(`{"model":"mock-max","input":"hi","reasoning":{"effort":"high"}}`), Model: large,
-			Reasoning: "high", Protocol: store.ProtocolOpenAIResponses, Stream: tc.stream, APIKeyID: 9}
+			Reasoning: "high", ServiceTier: "priority", Protocol: store.ProtocolOpenAIResponses, Stream: tc.stream, APIKeyID: 9}
 		resp, err := e.relay.Generate(ctx, req)
 		if tc.status != 200 {
 			if err == nil {
@@ -587,19 +587,20 @@ func TestUsageRecordedOnClose(t *testing.T) {
 			t.Fatalf("缺少请求 %s 的用量记录", tc.reqID)
 		}
 		if r.StatusCode != tc.status || r.Stream != tc.stream || r.AccountID != e.ids["a"] || r.APIKeyID != 9 ||
-			r.ResolvedModel != large || r.Reasoning != "high" || r.Protocol != store.ProtocolOpenAIResponses {
+			r.ResolvedModel != large || r.Reasoning != "high" || r.ServiceTier != "priority" || r.Protocol != store.ProtocolOpenAIResponses {
 			t.Fatalf("请求 %s 的用量记录不对：%+v", tc.reqID, r)
 		}
 		if (r.FirstTokenMs != nil) != tc.stream {
 			t.Fatalf("请求 %s 的首字延迟不对：%v", tc.reqID, r.FirstTokenMs)
 		}
 	}
-	// 成功的请求（流式、非流式都一样）记上游报的用量：输入含读缓存，写缓存报了 0 就记 0，输出不含思考（上游报的输出
-	// 7 里有 3 个思考），合计含思考。
+	// 成功的请求（流式、非流式都一样）记上游报的用量：输入含读缓存，写缓存（和其中的长留存）报了 0 就记 0，输出不含
+	// 思考（上游报的输出 7 里有 3 个思考），合计含思考。
 	for _, id := range []string{"req-plain", "req-stream"} {
 		r := byID[id]
 		if r.PromptTokens != 30 || r.OutputTokens != 4 || r.TotalTokens != 37 || r.CachedTokens == nil || *r.CachedTokens != 20 ||
-			r.CacheWriteTokens == nil || *r.CacheWriteTokens != 0 || r.ThoughtsTokens == nil || *r.ThoughtsTokens != 3 {
+			r.CacheWriteTokens == nil || *r.CacheWriteTokens != 0 || r.CacheWriteLongTokens == nil || *r.CacheWriteLongTokens != 0 ||
+			r.ThoughtsTokens == nil || *r.ThoughtsTokens != 3 || r.WebSearchCalls != 0 {
 			t.Fatalf("请求 %s 的用量不对：%+v", id, r)
 		}
 	}
@@ -644,5 +645,15 @@ func TestUnknownModelRefreshesCatalog(t *testing.T) {
 	e.up.SetCatalog("a", standard, "mock-max", "mock-next")
 	if m, ok := e.relay.LookupModel(context.Background(), nil, "mock-next"); !ok || m.ID != "mock-next" {
 		t.Fatalf("间隔过后查模型应触发刷新并找到新模型，实际 %+v %v", m, ok)
+	}
+}
+
+// 服务档位：去掉首尾空白、转小写；太长或带控制字符的当作没写。
+func TestNormalizeServiceTier(t *testing.T) {
+	cases := map[string]string{"": "", " Priority ": "priority", "flex": "flex", strings.Repeat("x", 33): "", "fa\nst": ""}
+	for in, want := range cases {
+		if got := NormalizeServiceTier(in); got != want {
+			t.Errorf("NormalizeServiceTier(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

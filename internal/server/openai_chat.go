@@ -26,6 +26,7 @@ func (s *Service) handleChatCompletions(w http.ResponseWriter, r *http.Request) 
 	}
 	req := inboundRequest(r, c.Model, c.Stream)
 	req.Body, req.Model, req.Reasoning = c.Body, s.resolveModel(c.Model), c.Effort
+	withServiceTier(&req)
 	withPromptCacheKey(&req, c.PromptCacheKey)
 	s.generateConverted(w, r, req, start,
 		func(raw []byte) ([]byte, error) { return chat2responses.ConvertResponse(raw, c.Model) },

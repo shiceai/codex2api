@@ -53,6 +53,11 @@ func withPromptCacheKey(req *relay.Request, key string) {
 	}
 }
 
+// withServiceTier 记下请求体（已转成 Responses）里的服务档位，按它计价。
+func withServiceTier(req *relay.Request) {
+	req.ServiceTier = relay.NormalizeServiceTier(gjson.GetBytes(req.Body, "service_tier").String())
+}
+
 // handleResponses 处理 POST /v1/responses。
 func (s *Service) handleResponses(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
@@ -74,6 +79,7 @@ func (s *Service) handleResponses(w http.ResponseWriter, r *http.Request) {
 	model := s.resolveModel(requested)
 	req := inboundRequest(r, requested, stream)
 	req.Body, req.Model, req.Reasoning = body, model, in.Get("reasoning.effort").String()
+	withServiceTier(&req)
 	withPromptCacheKey(&req, in.Get("prompt_cache_key").String())
 	if !keyAllowsModel(apiKeyFromContext(r.Context()), model) {
 		s.relay.RecordRejected(r.Context(), req, start, http.StatusForbidden,

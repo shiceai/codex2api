@@ -80,7 +80,7 @@ func TestChatCompletionsStream(t *testing.T) {
 	h := importAndKey(t, srv)
 
 	resp := doReq(t, srv, http.MethodPost, "/v1/chat/completions", h, `{"model":"mock-max","stream":true,
-		"stream_options":{"include_usage":true},"reasoning_effort":"high","messages":[{"role":"user","content":"hi"}]}`)
+		"stream_options":{"include_usage":true},"reasoning_effort":"high","service_tier":"flex","messages":[{"role":"user","content":"hi"}]}`)
 	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		t.Fatalf("status %d: %s", resp.StatusCode, readBody(resp))
 	}
@@ -122,7 +122,7 @@ func TestChatCompletionsStream(t *testing.T) {
 	if content.String() != "Hello from tok_test (mock-max)." || reasoning.String() != "Let me think." || finish != "stop" || usage != 37 {
 		t.Fatalf("content %q reasoning %q finish %q usage %d", content.String(), reasoning.String(), finish, usage)
 	}
-	if rec := waitUsage(t, st, 1)[0]; !rec.Stream || rec.Reasoning != "high" || rec.Protocol != store.ProtocolOpenAI {
+	if rec := waitUsage(t, st, 1)[0]; !rec.Stream || rec.Reasoning != "high" || rec.ServiceTier != "flex" || rec.Protocol != store.ProtocolOpenAI {
 		t.Fatalf("usage record = %+v", rec)
 	}
 

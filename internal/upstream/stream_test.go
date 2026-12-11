@@ -50,6 +50,39 @@ func TestStreamCompleted(t *testing.T) {
 	}
 }
 
+// 用量的细项：写缓存里的长留存（12 小时档）；网页搜索只数动作是搜索的，输出项以 output_item.done 交出的为准
+// （最终响应里的 output 不重复数），没有时数最终响应的 output。
+func TestStreamUsageDetails(t *testing.T) {
+	search := func(i int, action string) string {
+		return `{"type":"response.output_item.done","output_index":` + string(rune('0'+i)) +
+			`,"item":{"type":"web_search_call","status":"completed","action":{"type":"` + action + `"}}}`
+	}
+	done := `{"type":"response.completed","response":{"status":"completed","output":[{"type":"web_search_call","action":{"type":"search"}}],"usage":{"input_tokens":30,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":9,"cache_write_tokens_details":{"ttl_30m_tokens":5,"ttl_12h_tokens":4}},"output_tokens":7}}}`
+	s := newTestStream(sse(evCreated, search(0, "search"), search(1, "open_page"), search(2, "search"), search(3, "find_in_page"), done))
+	if _, err := io.ReadAll(s); err != nil {
+		t.Fatal(err)
+	}
+	u := s.Usage()
+	if u.CacheWriteTokens == nil || *u.CacheWriteTokens != 9 || u.CacheWriteLongTokens == nil || *u.CacheWriteLongTokens != 4 ||
+		u.WebSearchCalls != 2 {
+		t.Fatalf("usage: %+v", u)
+	}
+	s = newTestStream(sse(evCreated, done))
+	if _, err := io.ReadAll(s); err != nil {
+		t.Fatal(err)
+	}
+	if u := s.Usage(); u.WebSearchCalls != 1 {
+		t.Fatalf("web searches from final output: %+v", u)
+	}
+	s = newTestStream(sse(evCreated, evCompleted))
+	if _, err := io.ReadAll(s); err != nil {
+		t.Fatal(err)
+	}
+	if u := s.Usage(); u.CacheWriteLongTokens != nil || u.WebSearchCalls != 0 {
+		t.Fatalf("no details: %+v", u)
+	}
+}
+
 // 改写钩子：返回非 nil 的事件按新的 data 重新编码，返回 nil 的原样交出，返回空的不交出；用量照常取。
 func TestStreamRewrite(t *testing.T) {
 	evMeta := `{"type":"response.metadata","headers":{"secret":"x"}}`

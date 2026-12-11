@@ -20,6 +20,11 @@ type Usage struct {
 	ReasoningTokens int64 // 输出里思考的部分
 	// CacheWriteTokens 是输入里写缓存的部分（和读缓存不重叠），上游没报时为 nil。
 	CacheWriteTokens *int64
+	// CacheWriteLongTokens 是写缓存里按长留存写入的部分（Responses 的 ttl_12h_tokens），上游没报时为 nil。
+	CacheWriteLongTokens *int64
+	// WebSearchCalls 是回复里网页搜索的次数：输出项里动作是搜索（search）的 web_search_call，打开网页、页内查找不算
+	// （官方按搜索次数收费）。
+	WebSearchCalls int64
 	// Status 是响应的结束状态（completed、incomplete），IncompleteReason 是没完成的原因（如 max_output_tokens）。
 	Status           string
 	IncompleteReason string
@@ -155,6 +160,7 @@ func (s *Stream) handle(raw []byte, event string, data []byte) {
 		s.done = true
 		s.final = head.Response
 		s.usage = parseUsage(head.Response)
+		s.usage.WebSearchCalls = s.webSearches()
 	case typ == "response.output_item.done":
 		if len(head.Item) > 0 {
 			if s.items == nil {
@@ -202,8 +208,11 @@ func parseUsage(resp json.RawMessage) *Usage {
 		Usage *struct {
 			InputTokens        int64 `json:"input_tokens"`
 			InputTokensDetails *struct {
-				CachedTokens     int64  `json:"cached_tokens"`
-				CacheWriteTokens *int64 `json:"cache_write_tokens"`
+				CachedTokens            int64  `json:"cached_tokens"`
+				CacheWriteTokens        *int64 `json:"cache_write_tokens"`
+				CacheWriteTokensDetails *struct {
+					TTL12h *int64 `json:"ttl_12h_tokens"`
+				} `json:"cache_write_tokens_details"`
 			} `json:"input_tokens_details"`
 			OutputTokens        int64 `json:"output_tokens"`
 			OutputTokensDetails *struct {
@@ -221,12 +230,43 @@ func parseUsage(resp json.RawMessage) *Usage {
 		if v.Usage.InputTokensDetails != nil {
 			u.CachedTokens = v.Usage.InputTokensDetails.CachedTokens
 			u.CacheWriteTokens = v.Usage.InputTokensDetails.CacheWriteTokens
+			if d := v.Usage.InputTokensDetails.CacheWriteTokensDetails; d != nil && u.CacheWriteTokens != nil {
+				u.CacheWriteLongTokens = d.TTL12h
+			}
 		}
 		if v.Usage.OutputTokensDetails != nil {
 			u.ReasoningTokens = v.Usage.OutputTokensDetails.ReasoningTokens
 		}
 	}
 	return u
+}
+
+// webSearches 数输出项里的网页搜索：有 response.output_item.done 交出的输出项时数它们，否则数最终响应的 output。
+func (s *Stream) webSearches() int64 {
+	items := make([]json.RawMessage, 0, len(s.items))
+	for _, it := range s.items {
+		items = append(items, it)
+	}
+	if len(items) == 0 {
+		var v struct {
+			Output []json.RawMessage `json:"output"`
+		}
+		_ = json.Unmarshal(s.final, &v)
+		items = v.Output
+	}
+	var n int64
+	for _, raw := range items {
+		var it struct {
+			Type   string `json:"type"`
+			Action struct {
+				Type string `json:"type"`
+			} `json:"action"`
+		}
+		if json.Unmarshal(raw, &it) == nil && it.Type == "web_search_call" && it.Action.Type == "search" {
+			n++
+		}
+	}
+	return n
 }
 
 // Close 关闭上游的响应体。
