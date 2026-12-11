@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -78,6 +79,19 @@ func (c *credential) applyClaims() {
 	}
 }
 
+// planExpires 是令牌声明里的订阅到期时间，没有时为零值（通用层留着上次的）。令牌刷新后才更新，自动续费的要等下次刷新。
+func (c *credential) planExpires() time.Time {
+	var out time.Time
+	for _, tok := range []string{c.AccessToken, c.IDToken} { // 同 applyClaims，后面的优先
+		if cl, ok := parseClaims(tok); ok {
+			if t := claimTime(cl.Auth.SubscriptionUntil); !t.IsZero() {
+				out = t
+			}
+		}
+	}
+	return out
+}
+
 // claims 是 ChatGPT 令牌（JWT）里用到的声明。只解码不验签：令牌是否有效由上游判断。
 type claims struct {
 	Exp     int64  `json:"exp"`
@@ -91,7 +105,37 @@ type claims struct {
 		PlanType  string `json:"chatgpt_plan_type"`
 		ChatGPTID string `json:"chatgpt_user_id"`
 		UserID    string `json:"user_id"`
+		// SubscriptionUntil 是付费订阅当前周期的结束时间，在 id token 里，实测是 RFC 3339 文本（如
+		// 2026-11-21T08:54:50+00:00）；Unix 秒、毫秒也认。订阅过期降成 Free 后仍可能留着。
+		SubscriptionUntil json.RawMessage `json:"chatgpt_subscription_active_until"`
 	} `json:"https://api.openai.com/auth"`
+}
+
+// claimTime 解析令牌声明里的时间：RFC 3339 文本（不带时区的按 UTC），或 Unix 秒、毫秒（数字或数字文本，大于 1e12 的按毫秒）。认不出、
+// 为空或不是正数时返回零值。
+func claimTime(raw json.RawMessage) time.Time {
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		s = string(raw) // 数字
+	}
+	s = strings.TrimSpace(s)
+	if s == "" || s == "null" {
+		return time.Time{}
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t
+	}
+	if t, err := time.Parse("2006-01-02T15:04:05.999999999", s); err == nil { // 不带时区的按 UTC
+		return t
+	}
+	n, err := strconv.ParseFloat(s, 64)
+	if err != nil || n <= 0 {
+		return time.Time{}
+	}
+	if n > 1e12 {
+		return time.UnixMilli(int64(n))
+	}
+	return time.UnixMilli(int64(n * 1000))
 }
 
 func (cl *claims) email() string {

@@ -175,7 +175,7 @@ func (a *Adapter) Refresh(ctx context.Context, hc *http.Client, acc upstream.Acc
 }
 
 func (a *Adapter) snapshot(ctx context.Context, hc *http.Client, c *credential, what upstream.Parts) (upstream.Snapshot, error) {
-	snap := upstream.Snapshot{Email: c.Email}
+	snap := upstream.Snapshot{Email: c.Email, PlanExpires: c.planExpires()}
 	plan := c.PlanType
 	if what&upstream.PartModels != 0 {
 		models, tag, err := a.fetchModels(ctx, hc, c)

@@ -620,3 +620,43 @@ func TestClassifyAdvice(t *testing.T) {
 		t.Fatalf("流里的轮次限流：%+v %+v", f, f.Advice)
 	}
 }
+
+// 订阅到期时间：RFC 3339 文本（带不带小数、时区）、Unix 秒、毫秒（数字或数字文本）都认；空、null、认不出的为零值。
+func TestClaimTime(t *testing.T) {
+	want := time.Date(2026, 12, 14, 3, 54, 50, 0, time.UTC)
+	for raw, exp := range map[string]time.Time{
+		`"2026-12-14T03:54:50+00:00"`:        want,
+		`"2026-12-14T11:54:50.000000+08:00"`: want,
+		`"2026-12-14T03:54:50Z"`:             want,
+		`"2026-12-14T03:54:50"`:              want,
+		`1797220490`:                         want,
+		`"1797220490"`:                       want,
+		`1797220490000`:                      want,
+		`1797220490.5`:                       want.Add(500 * time.Millisecond),
+		`""`:                                 {},
+		`null`:                               {},
+		`"soon"`:                             {},
+		`0`:                                  {},
+		``:                                   {},
+	} {
+		if got := claimTime(json.RawMessage(raw)); !got.Equal(exp) {
+			t.Errorf("%s: got %v want %v", raw, got, exp)
+		}
+	}
+}
+
+// 快照带上 id token 里的订阅到期时间（实测的写法）；没有这个声明时为零值。
+func TestPlanExpiresClaim(t *testing.T) {
+	until := time.Date(2026, 12, 14, 3, 54, 50, 0, time.UTC)
+	id := makeJWT(t, map[string]any{"https://api.openai.com/auth": map[string]any{
+		"chatgpt_account_id": "acct-1", "chatgpt_plan_type": "plus", "chatgpt_subscription_active_until": "2026-12-14T03:54:50+00:00"}})
+	c := &credential{AccessToken: accessToken(t, until, "plus"), IDToken: id, PlanType: "plus"}
+	snap, err := (&Adapter{}).snapshot(context.Background(), nil, c, 0)
+	if err != nil || !snap.PlanExpires.Equal(until) || snap.Tier != upstream.TierPro {
+		t.Fatalf("snapshot: %+v %v", snap, err)
+	}
+	c.IDToken = ""
+	if got := c.planExpires(); !got.IsZero() {
+		t.Fatalf("no claim: %v", got)
+	}
+}
