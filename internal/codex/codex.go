@@ -1,8 +1,9 @@
 // Package codex 是 Codex 上游的适配：ChatGPT 账号（官方 Codex CLI 登录的 OAuth 令牌）经 chatgpt.com 的 Codex 后端
 // 调用模型。
 //
-// 请求形态照官方 Codex CLI 0.175.0 的实抓（2026-12-09：模型目录、生成请求的 HTTP 和 WebSocket），登录、刷新令牌、
-// 额度接口和部分请求体改写还没实抓核对（标"未实抓核对"的地方）。
+// 请求形态照官方 Codex CLI 的实抓：0.175.0（2026-12-09）的模型目录、生成请求的 HTTP 和 WebSocket，0.177.1
+// （2026-12-12）的令牌刷新、额度、登录换令牌的请求。额度的响应、部分请求体改写和错误代码还没实抓核对（标"未实抓核对"
+// 的地方）。
 package codex
 
 import (
@@ -23,7 +24,7 @@ import (
 	"github.com/shiceai/codex2api/internal/upstream"
 )
 
-// 上游地址：生成和模型目录实抓核对过，额度、刷新令牌未实抓核对。
+// 上游地址都实抓核对过。
 const (
 	backendBase   = "https://chatgpt.com/backend-api"
 	responsesPath = "/codex/responses"

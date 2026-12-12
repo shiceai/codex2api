@@ -19,7 +19,9 @@ import (
 
 // 登录添加账号（upstream.Authorizer）：官方 Codex 客户端的 OAuth 授权码加 PKCE 登录。授权页套在 Codex 桌面版的
 // 登录页里，登录后跳回本机的回调地址（服务不监听，管理员把地址栏里的地址粘贴回来），再用授权码换令牌。
-// 未实抓核对：授权页地址和参数、回调地址、换令牌的请求。
+// 换令牌的请求照 codex login 的实抓（0.177.1）。CLI 的授权链接是直接打开 authorizeURL（回调地址、scope 同这里，
+// 另带 id_token_add_organizations=true、codex_cli_simplified_flow=true，没有稳定 ID），这里有意保留桌面版的登录页：
+// 授权页在管理员自己的浏览器里打开，不经网关的出口。
 const (
 	authorizeURL   = "https://auth.openai.com/oauth/authorize"
 	desktopAuthURL = "https://chatgpt.com/codex/desktop-auth"
