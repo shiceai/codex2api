@@ -28,12 +28,21 @@ import (
 type Fingerprint struct {
 	ID  string
 	Raw []byte
+	// RustlsOrder 为 true 时每次握手按 rustls 的规则用新的随机种子重排扩展顺序（抓的是 rustls 的握手时打开，见 rustls.go）。
+	RustlsOrder bool
 }
 
 // spec 把抓到的 ClientHello 还原成 uTLS 规格。每次新建（规格里含可变状态，不跨连接共享）。
 func (f *Fingerprint) spec() (*utls.ClientHelloSpec, error) {
+	raw := f.Raw
+	if f.RustlsOrder {
+		var ok bool
+		if raw, ok = rustlsShuffle(raw); !ok {
+			return nil, fmt.Errorf("按 rustls 规则重排扩展失败：%s 的 ClientHello 格式不对", f.ID)
+		}
+	}
 	fp := &utls.Fingerprinter{AllowBluntMimicry: true}
-	s, err := fp.FingerprintClientHello(f.Raw)
+	s, err := fp.FingerprintClientHello(raw)
 	if err != nil {
 		return nil, fmt.Errorf("还原 ClientHello 失败：%w", err)
 	}
