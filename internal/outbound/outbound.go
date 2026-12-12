@@ -150,6 +150,9 @@ type Route struct {
 	Control *http.Client // 控制面（额度、模型目录等）：整体超时 30 秒
 	Data    *http.Client // 数据面 HTTP：不设整体超时，按请求 ctx 控制（流式需要长连接）
 	WS      *http.Client // 数据面 WebSocket 握手：带指纹时用 WS 的指纹，否则同 Data
+	// 以下给自己写 HTTP/1.1 的有序请求用（见 PostOrdered）：按同样的出口和指纹直接拨号，绕开 net/http 的头规范化。
+	proxy  *url.URL     // nil 为直连（或走环境代理）
+	httpFP *Fingerprint // HTTP 路径的 TLS 指纹，nil 为 Go 默认 TLS
 }
 
 // Routes 按出口和指纹缓存 Route，同一出口同一指纹的连接才复用。可并发使用。
@@ -189,6 +192,8 @@ func (rs *Routes) GetFP(proxy string, httpFP, wsFP *Fingerprint) (*Route, error)
 	r := &Route{
 		Control: &http.Client{Timeout: 30 * time.Second, Transport: controlTransport(fixed, pu, httpFP)},
 		Data:    &http.Client{Transport: dataTransport(fixed, pu, httpFP)},
+		proxy:   pu,
+		httpFP:  httpFP,
 	}
 	if wsFP == nil && httpFP == nil {
 		r.WS = r.Data
