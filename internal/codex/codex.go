@@ -120,7 +120,7 @@ func (a *Adapter) Import(ctx context.Context, hc *http.Client, raw, settings str
 			return nil, err
 		}
 	case c.AccessToken == "", !exp.IsZero() && exp.Sub(a.clock()) <= refreshMargin && c.RefreshToken != "":
-		if err := a.refresh(ctx, hc, c, p); err != nil {
+		if err := a.refresh(ctx, hc, c, p, refreshProactive); err != nil {
 			return nil, err
 		}
 	case !exp.IsZero() && !exp.After(a.clock()):
@@ -161,7 +161,11 @@ func (a *Adapter) Token(ctx context.Context, hc *http.Client, acc upstream.Accou
 		f := upstream.NewFailure(http.StatusUnauthorized, upstream.KindUnauthorized, msg, nil)
 		return upstream.Token{}, &f
 	}
-	if err := a.refresh(ctx, hc, c, a.profileFor(acc)); err != nil {
+	reason := refreshProactive
+	if force {
+		reason = refreshUnauthorized
+	}
+	if err := a.refresh(ctx, hc, c, a.profileFor(acc), reason); err != nil {
 		return upstream.Token{}, err
 	}
 	return upstream.Token{Access: c.AccessToken, Expires: expiry(c.AccessToken), Credential: c.encode()}, nil
@@ -211,7 +215,7 @@ func (a *Adapter) modelHeaders(h http.Header, c *credential, p *clientProfile) {
 	h.Set("User-Agent", p.userAgent(a.ClientVersion(), false))
 }
 
-// accountHeaders 是账号接口（额度）的请求头：不带 originator 和版本。未实抓核对。
+// accountHeaders 是账号接口（额度）的请求头：不带 originator 和版本（实抓 2026-12-12，app-server 查额度）。
 func (a *Adapter) accountHeaders(h http.Header, c *credential, p *clientProfile) {
 	h.Set("Authorization", "Bearer "+c.AccessToken)
 	h.Set("Chatgpt-Account-Id", c.AccountID)
@@ -393,32 +397,54 @@ func (a *Adapter) fetchModels(ctx context.Context, hc *http.Client, c *credentia
 var modelsHeaderOrder = []string{"version", "authorization", "chatgpt-account-id", "originator", "user-agent", "accept",
 	"accept-encoding", "host"}
 
+// usageHeaderOrder 是额度请求的请求头顺序（全小写，实抓 2026-12-12）。
+var usageHeaderOrder = []string{"user-agent", "authorization", "chatgpt-account-id", "accept", "accept-encoding", "host"}
+
 // fetchUsage 取账号的额度。
 func (a *Adapter) fetchUsage(ctx context.Context, hc *http.Client, c *credential, p *clientProfile) (*usageResponse, error) {
 	var out usageResponse
-	if _, err := a.getJSON(ctx, hc, a.backendURL(usagePath), func(h http.Header) { a.accountHeaders(h, c, p) }, &out); err != nil {
+	if _, err := a.getJSON(outbound.WithHeaderOrder(ctx, usageHeaderOrder), hc, a.backendURL(usagePath), func(h http.Header) {
+		a.accountHeaders(h, c, p)
+		h.Set("Accept", "*/*")                // 实抓
+		h.Set("Accept-Encoding", "zstd,gzip") // 实抓
+	}, &out); err != nil {
 		return nil, err
 	}
 	out.now = a.clock()
 	return &out, nil
 }
 
+// refreshHeaderOrder 是令牌刷新请求的请求头顺序（全小写，实抓 2026-12-12）：带客户端身份，不带令牌和账号头。
+var refreshHeaderOrder = []string{"content-type", "originator", "user-agent", "accept", "accept-encoding", "host", "content-length"}
+
+// 令牌刷新的原因（请求体的 refresh_reason，实抓；官方还有 scheduled、forced，我们用不到）。
+const (
+	refreshProactive    = "proactive_expiry"      // 快过期、已过期时主动刷新
+	refreshUnauthorized = "unauthorized_recovery" // 上游拒绝了令牌，强制刷新
+)
+
 // refresh 用 refresh token 换一份新令牌，写回 c：没给的 refresh token、id token 沿用旧的，再从新令牌里更新身份。
-// 未实抓核对：JSON 体，带客户端身份头。
-func (a *Adapter) refresh(ctx context.Context, hc *http.Client, c *credential, p *clientProfile) error {
+// 请求形态照实抓（2026-12-12）：紧凑 JSON（字段按名字排），请求头见 refreshHeaderOrder。
+func (a *Adapter) refresh(ctx context.Context, hc *http.Client, c *credential, p *clientProfile, reason string) error {
 	body, _ := json.Marshal(map[string]string{"client_id": oauthClientID, "grant_type": "refresh_token",
-		"refresh_token": c.RefreshToken})
-	resp, err := outbound.Post(ctx, hc, a.tokenEndpoint(), body, func(h http.Header) {
+		"refresh_reason": reason, "refresh_token": c.RefreshToken})
+	resp, err := outbound.Post(outbound.WithHeaderOrder(ctx, refreshHeaderOrder), hc, a.tokenEndpoint(), body, func(h http.Header) {
 		h.Set("Content-Type", "application/json")
-		h.Set("Accept", "application/json")
 		h.Set("Originator", clientOriginator)
 		h.Set("User-Agent", p.userAgent(a.ClientVersion(), false))
+		h.Set("Accept", "*/*")
+		h.Set("Accept-Encoding", "zstd,gzip")
 	})
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	dec, _, err := outbound.DecodeBody(resp.Header.Get("Content-Encoding"), resp.Body)
+	if err != nil {
+		return err
+	}
+	defer dec.Close()
+	raw, err := io.ReadAll(io.LimitReader(dec, 64<<10))
 	if err != nil {
 		return err
 	}

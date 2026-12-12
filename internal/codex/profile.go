@@ -152,17 +152,13 @@ func (s accountSettings) encode() (string, error) {
 
 func accountProfileID(raw string) string { return parseAccountSettings(raw).Profile }
 
-// userAgent 拼 CLI 的 UA："codex_exec/<版本> (<系统> <系统版本>; <架构>) <终端>"。生成请求和 WebSocket 握手末尾多
-// "(codex_exec; <版本>)"（实抓）；models、令牌、额度等请求没有这个后缀。
+// userAgent 拼 CLI 的 UA："codex_exec/<版本> (<系统> <系统版本>; <架构>) <终端>"，generation 时末尾多
+// "(codex_exec; <版本>)"。实抓：生成请求和 WebSocket 握手都带这个后缀；models、令牌刷新、额度等请求两种都有（进程里
+// 有的客户端建在加后缀之前），我们统一不带。
 func (p *clientProfile) userAgent(version string, generation bool) string {
-	return p.userAgentAs(clientOriginator, version, generation)
-}
-
-// userAgentAs 用指定的客户端名拼 UA（登录沿用另一个客户端名，见 oauth.go 的 loginOriginator）。
-func (p *clientProfile) userAgentAs(originator, version string, generation bool) string {
-	ua := originator + "/" + version + " (" + p.osType + " " + p.osVersion + "; " + p.arch + ") " + p.terminal
+	ua := clientOriginator + "/" + version + " (" + p.osType + " " + p.osVersion + "; " + p.arch + ") " + p.terminal
 	if generation {
-		ua += " (" + originator + "; " + version + ")"
+		ua += " (" + clientOriginator + "; " + version + ")"
 	}
 	return ua
 }

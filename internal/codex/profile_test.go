@@ -118,13 +118,6 @@ func TestCapturedUserAgent(t *testing.T) {
 }
 
 // TestLoginUserAgent 核对登录的 UA 用登录的客户端名，系统段仍跟画像。
-func TestLoginUserAgent(t *testing.T) {
-	want := "codex_cli_rs/0.177.1 (Debian 12.0.0; x86_64) xterm-256color"
-	if got := defaultProfile().userAgentAs(loginOriginator, "0.177.1", false); got != want {
-		t.Errorf("登录 UA = %q，应为 %q", got, want)
-	}
-}
-
 // TestProfileList 核对画像列表：三系统的 CLI，第一个是默认 linux-cli，WebSocket 都用 rustls。
 func TestProfileList(t *testing.T) {
 	ids := make([]string, len(clientProfiles))
@@ -466,6 +459,13 @@ func TestModelsRequestShape(t *testing.T) {
 	if got := strings.Join(modelsHeaderOrder, ","); got != want {
 		t.Fatalf("模型目录请求头顺序 = %s，应为实抓的 %s", got, want)
 	}
+	// 额度请求：accept 同样是 */*，不带 originator 和版本（实抓）。
+	if _, err := a.fetchUsage(context.Background(), hc, &credential{AccessToken: "at", AccountID: "acct"}, defaultProfile()); err != nil {
+		t.Fatal(err)
+	}
+	if h := f.lastHeader; h.Get("Accept") != "*/*" || h.Get("Accept-Encoding") != "zstd,gzip" || h.Get("Originator") != "" || h.Get("Version") != "" {
+		t.Fatalf("额度请求头不对：%v", h)
+	}
 }
 
 // WebSocket 握手请求头的写出顺序和写法照实抓；实抓里没有的转发头按名字排在 sec-websocket-extensions 前。
@@ -483,5 +483,66 @@ func TestWSHeaderNames(t *testing.T) {
 		"x-openai-memgen-request,x-openai-subagent,sec-websocket-extensions"
 	if got := strings.Join(wsHeaderNames(h), ","); got != want {
 		t.Fatalf("握手头顺序 =\n%s\n应为\n%s", got, want)
+	}
+}
+
+// 令牌刷新和登录换令牌的请求形态照实抓（2026-12-12，CLI 0.177.1）：刷新是紧凑 JSON、带 refresh_reason 和客户端身份头、
+// 不带令牌和账号头；换令牌是按原始字段顺序的表单，不带客户端身份头。头的顺序经出口时按各自的表写。
+func TestTokenRequestShapes(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	f := &fakeBackend{rt: "rt-1", authCode: "code-1", authVerifier: "verifier-1"}
+	f.newAccess = accessToken(t, now.Add(10*24*time.Hour), "plus")
+	a, hc := newTestAdapter(t, f, now)
+	ctx := context.Background()
+
+	// 快过期：主动刷新。
+	expiring := &credential{AccessToken: accessToken(t, now.Add(time.Minute), "plus"), RefreshToken: "rt-1", AccountID: "acct-1"}
+	if _, err := a.Token(ctx, hc, upstream.Account{ID: 1, Credential: expiring.encode()}, false); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"client_id":"` + oauthClientID + `","grant_type":"refresh_token","refresh_reason":"proactive_expiry","refresh_token":"rt-1"}`
+	if f.tokenBody != want {
+		t.Fatalf("刷新请求体 =\n%s\n应为\n%s", f.tokenBody, want)
+	}
+	h := f.tokenHeader
+	for k, v := range map[string]string{"Content-Type": "application/json", "Originator": clientOriginator, "Accept": "*/*",
+		"Accept-Encoding": "zstd,gzip", "User-Agent": defaultProfile().userAgent(baseClientVersion, false),
+		"Authorization": "", "Chatgpt-Account-Id": ""} {
+		if got := h.Get(k); got != v {
+			t.Errorf("刷新请求头 %s = %q，应为 %q", k, got, v)
+		}
+	}
+	// 上游拒绝了令牌：强制刷新。
+	fresh := &credential{AccessToken: accessToken(t, now.Add(time.Hour), "plus"), RefreshToken: "rt-new", AccountID: "acct-1"}
+	if _, err := a.Token(ctx, hc, upstream.Account{ID: 1, Credential: fresh.encode()}, true); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.tokenBody, `"refresh_reason":"unauthorized_recovery"`) {
+		t.Fatalf("强制刷新的原因不对：%s", f.tokenBody)
+	}
+
+	if _, err := a.Exchange(ctx, hc, "code-1", "verifier-1", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	wantForm := "grant_type=authorization_code&client_id=" + oauthClientID + "&code=code-1" +
+		"&redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&code_verifier=verifier-1"
+	if f.tokenBody != wantForm {
+		t.Fatalf("换令牌表单 =\n%s\n应为\n%s", f.tokenBody, wantForm)
+	}
+	if h := f.tokenHeader; h.Get("Accept") != "*/*" || h.Get("Accept-Encoding") != "zstd,gzip" || h.Get("Originator") != "" {
+		t.Fatalf("换令牌请求头不对：%v", h)
+	}
+
+	for name, c := range map[string]struct {
+		got  []string
+		want string
+	}{
+		"刷新":  {refreshHeaderOrder, "content-type,originator,user-agent,accept,accept-encoding,host,content-length"},
+		"换令牌": {exchangeHeaderOrder, "content-type,accept,accept-encoding,host,content-length"},
+		"额度":  {usageHeaderOrder, "user-agent,authorization,chatgpt-account-id,accept,accept-encoding,host"},
+	} {
+		if got := strings.Join(c.got, ","); got != c.want {
+			t.Errorf("%s请求头顺序 = %s，应为实抓的 %s", name, got, c.want)
+		}
 	}
 }

@@ -58,6 +58,8 @@ type fakeBackend struct {
 	authVerifier string
 	lastForm     url.Values
 	tokenUA      string // 最近一次 /oauth/token 请求的 User-Agent
+	tokenHeader  http.Header
+	tokenBody    string // 最近一次 /oauth/token 请求的原始请求体
 }
 
 func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -66,6 +68,10 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/oauth/token":
 		f.tokenUA = r.Header.Get("User-Agent")
+		f.tokenHeader = r.Header.Clone()
+		raw, _ := io.ReadAll(r.Body)
+		f.tokenBody = string(raw)
+		r.Body = io.NopCloser(strings.NewReader(f.tokenBody))
 		if strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
 			_ = r.ParseForm()
 			f.lastForm = r.PostForm
@@ -119,6 +125,7 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = io.WriteString(w, body)
 	case "/backend-api/wham/usage":
+		f.lastHeader = r.Header.Clone()
 		if f.usageStatus != 0 {
 			w.WriteHeader(f.usageStatus)
 			_, _ = io.WriteString(w, `{"detail":"Unauthorized"}`)
@@ -552,7 +559,7 @@ func TestOAuthLogin(t *testing.T) {
 	}
 }
 
-// 重新授权：换令牌和导入的请求用目标账号自己的画像（和出口的 TLS 指纹一致），不用全局默认。
+// 重新授权：导入的请求用目标账号自己的画像（和出口的 TLS 指纹一致），不用全局默认。
 func TestReauthorizeUsesAccountProfile(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	f := &fakeBackend{authCode: "code-1", authVerifier: "verifier-1"}
@@ -571,20 +578,15 @@ func TestReauthorizeUsesAccountProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(f.tokenUA, "(Windows 10.0.22631; x86_64)") || !strings.HasPrefix(f.tokenUA, loginOriginator+"/") {
-		t.Fatalf("换令牌的 UA 应是目标账号的 Windows 画像：%q", f.tokenUA)
+	// 换令牌请求不带客户端身份头（实抓），画像只决定出口的 TLS 指纹。测试的客户端不经出口，UA 是 net/http 补的。
+	if strings.HasPrefix(f.tokenUA, "codex") || f.tokenHeader.Get("Originator") != "" {
+		t.Fatalf("换令牌不应带客户端身份头：%v", f.tokenHeader)
 	}
 	if _, err := a.Import(ctx, hc, cred, settings); err != nil {
 		t.Fatal(err)
 	}
 	if ua := f.lastHeader.Get("User-Agent"); !strings.Contains(ua, "(Windows 10.0.22631; x86_64)") {
 		t.Fatalf("导入时的 UA 应是目标账号的 Windows 画像：%q", ua)
-	}
-	if _, err := a.Exchange(ctx, hc, "code-1", "verifier-1", session, ""); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(f.tokenUA, "(Debian 12.0.0; x86_64)") {
-		t.Fatalf("新账号换令牌应用默认画像：%q", f.tokenUA)
 	}
 }
 

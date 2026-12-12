@@ -27,8 +27,8 @@ const (
 	authScope      = "openid profile email offline_access api.connectors.read api.connectors.invoke"
 	// stableIDDomain 是从安装身份算授权页里稳定 ID 的域分隔串（末尾带 \0）。
 	stableIDDomain = "openai/codex-desktop/surface-stable-id/v1\x00"
-	// loginOriginator 是登录用的客户端名，不跟画像走：codex exec 不做登录，生成请求的 codex_exec 放这里对不上。
-	// 未实抓核对，沿用原来的值。
+	// loginOriginator 是授权链接里的客户端名，不跟画像走：codex exec 不做登录，登录是 codex login（实抓 2026-12-12，
+	// 授权链接带 originator=codex_cli_rs）。换令牌请求不带客户端身份头。
 	loginOriginator = "codex_cli_rs"
 )
 
@@ -79,26 +79,30 @@ func surfaceStableID(installation string) (string, error) {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
 }
 
-// Exchange 用授权码换令牌，返回能交给 Import 的凭据（三个令牌加安装身份）。
-func (a *Adapter) Exchange(ctx context.Context, hc *http.Client, code, verifier, session, settings string) (string, error) {
-	form := url.Values{
-		"grant_type":    {"authorization_code"},
-		"client_id":     {oauthClientID},
-		"code":          {code},
-		"redirect_uri":  {redirectURI},
-		"code_verifier": {verifier},
-	}
-	resp, err := outbound.Post(ctx, hc, a.tokenEndpoint(), []byte(form.Encode()), func(h http.Header) {
+// exchangeHeaderOrder 是登录换令牌请求的请求头顺序（全小写，实抓 2026-12-12，codex login）：不带客户端身份头，
+// 所以这里不用画像（出网的 TLS 指纹仍按账号的画像，由通用层选出口）。
+var exchangeHeaderOrder = []string{"content-type", "accept", "accept-encoding", "host", "content-length"}
+
+// Exchange 用授权码换令牌，返回能交给 Import 的凭据（三个令牌加安装身份）。表单字段按实抓的顺序拼（url.Values 会按
+// 名字排序，和官方不同）。
+func (a *Adapter) Exchange(ctx context.Context, hc *http.Client, code, verifier, session, _ string) (string, error) {
+	form := "grant_type=authorization_code&client_id=" + url.QueryEscape(oauthClientID) + "&code=" + url.QueryEscape(code) +
+		"&redirect_uri=" + url.QueryEscape(redirectURI) + "&code_verifier=" + url.QueryEscape(verifier)
+	resp, err := outbound.Post(outbound.WithHeaderOrder(ctx, exchangeHeaderOrder), hc, a.tokenEndpoint(), []byte(form), func(h http.Header) {
 		h.Set("Content-Type", "application/x-www-form-urlencoded")
-		h.Set("Accept", "application/json")
-		h.Set("Originator", loginOriginator)
-		h.Set("User-Agent", a.profileFor(upstream.Account{Settings: settings}).userAgentAs(loginOriginator, a.ClientVersion(), false))
+		h.Set("Accept", "*/*")
+		h.Set("Accept-Encoding", "zstd,gzip")
 	})
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	dec, _, err := outbound.DecodeBody(resp.Header.Get("Content-Encoding"), resp.Body)
+	if err != nil {
+		return "", err
+	}
+	defer dec.Close()
+	raw, err := io.ReadAll(io.LimitReader(dec, 64<<10))
 	if err != nil {
 		return "", err
 	}
