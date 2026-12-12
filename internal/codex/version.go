@@ -44,12 +44,6 @@ func (a *Adapter) ClientVersion() string {
 	return baseClientVersion
 }
 
-// userAgent 是账号无关请求（登录、PAT 核验）的客户端 UA：按全局默认画像拼，不带生成请求的应用后缀。账号相关的请求
-// 按该账号的画像拼（见各请求头构造），不走这里。
-func (a *Adapter) userAgent() string {
-	return a.globalDefaultProfile().userAgent(a.ClientVersion(), false)
-}
-
 // CheckVersion 查一次 npm 上的正式版，比现在声明的新就换用。
 func (a *Adapter) CheckVersion(ctx context.Context) (string, error) {
 	latest, err := a.fetchLatestVersion(ctx)

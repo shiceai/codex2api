@@ -93,7 +93,7 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.rt = "rt-new"
 		_ = json.NewEncoder(w).Encode(map[string]string{"access_token": f.newAccess, "refresh_token": f.rt})
 	case whoamiPath:
-		if r.Header.Get("Authorization") != "Bearer at-good" || r.Header.Get("Originator") != originatorCLI {
+		if r.Header.Get("Authorization") != "Bearer at-good" || r.Header.Get("Originator") != clientOriginator {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -333,7 +333,7 @@ func TestSend(t *testing.T) {
 		t.Errorf("应记下连接和请求发完的时间：%+v", call.Conn)
 	}
 	h := f.lastHeader
-	for k, want := range map[string]string{"Authorization": "Bearer at-live", "Chatgpt-Account-Id": "acct-1", "Originator": originatorCLI,
+	for k, want := range map[string]string{"Authorization": "Bearer at-live", "Chatgpt-Account-Id": "acct-1", "Originator": clientOriginator,
 		"Version": baseClientVersion, "User-Agent": "codex_exec/" + baseClientVersion + " (Debian 12.0.0; x86_64) xterm-256color (codex_exec; " + baseClientVersion + ")", "Accept": "text/event-stream", "Content-Encoding": "zstd",
 		"X-Codex-Installation-Id": "inst-1", "X-Codex-Routing-Hint": "model=gpt-5.5;tier=priority"} {
 		if got := h.Get(k); got != want {
@@ -510,7 +510,7 @@ func TestOAuthLogin(t *testing.T) {
 	}
 	for k, want := range map[string]string{"response_type": "code", "client_id": oauthClientID, "redirect_uri": redirectURI,
 		"state": "st-1", "code_challenge": base64.RawURLEncoding.EncodeToString(sum[:]), "code_challenge_method": "S256",
-		"scope": authScope, "originator": originatorCLI, "source_surface_stable_id": stable, "codex_origin_stable_id": stable} {
+		"scope": authScope, "originator": loginOriginator, "source_surface_stable_id": stable, "codex_origin_stable_id": stable} {
 		if q.Get(k) != want {
 			t.Errorf("授权参数 %s = %q，应是 %q", k, q.Get(k), want)
 		}

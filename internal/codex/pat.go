@@ -46,7 +46,7 @@ func (a *Adapter) patIdentity(ctx context.Context, hc *http.Client, c *credentia
 	}
 	req.Header.Set("Authorization", "Bearer "+c.AccessToken)
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Originator", p.originator)
+	req.Header.Set("Originator", clientOriginator)
 	req.Header.Set("User-Agent", p.userAgent(a.ClientVersion(), false))
 	resp, err := hc.Do(req)
 	if err != nil {

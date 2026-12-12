@@ -65,7 +65,7 @@ func TestProfilesWellFormed(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	for _, p := range clientProfiles {
-		if p.id == "" || p.label == "" || p.originator == "" || p.osType == "" || p.osVersion == "" || p.arch == "" || p.terminal == "" {
+		if p.id == "" || p.label == "" || p.osType == "" || p.osVersion == "" || p.arch == "" || p.terminal == "" {
 			t.Errorf("画像字段不全：%+v", p)
 		}
 		if p.httpFP == nil || len(p.httpFP.Raw) == 0 || p.wsFP == nil || len(p.wsFP.Raw) == 0 {
@@ -102,42 +102,37 @@ func TestProfileUserAgent(t *testing.T) {
 	}
 }
 
-// TestCapturedUserAgents 锁住实抓的 UA：Windows CLI（codex exec）和 Windows VS Code 的生成请求 UA 必须逐字节等于
-// 2026-12-11 的实抓（见内部文档），后缀都是 (codex_exec; 版本)。改画像拼法时这里会第一时间拦下。
-func TestCapturedUserAgents(t *testing.T) {
-	cases := []struct{ id, want string }{
-		{"windows-cli", "codex_exec/0.177.1 (Windows 10.0.22631; x86_64) xterm-256color (codex_exec; 0.177.1)"},
-		{"windows-vscode", "codex_vscode/0.177.1 (Windows 10.0.22631; x86_64) xterm-256color (codex_exec; 0.177.1)"},
-	}
-	for _, c := range cases {
-		p := profilesByID[c.id]
-		if p == nil {
-			t.Fatalf("缺画像 %s", c.id)
-		}
-		if got := p.userAgent("0.177.1", true); got != c.want {
-			t.Errorf("%s 生成 UA = %q，应为 %q", c.id, got, c.want)
-		}
+// TestCapturedUserAgent 锁住实抓的 UA：Windows CLI（codex exec）的生成请求 UA 必须逐字节等于 2026-12-11 的实抓
+// （见内部文档）。改画像拼法时这里会第一时间拦下。
+func TestCapturedUserAgent(t *testing.T) {
+	want := "codex_exec/0.177.1 (Windows 10.0.22631; x86_64) xterm-256color (codex_exec; 0.177.1)"
+	if got := profilesByID["windows-cli"].userAgent("0.177.1", true); got != want {
+		t.Errorf("生成 UA = %q，应为 %q", got, want)
 	}
 }
 
-// TestProfileMatrix 核对画像全集：系统 × 身份共 9 个，默认是 linux-cli，captured 标记符合实抓情况。
-func TestProfileMatrix(t *testing.T) {
-	if len(clientProfiles) != 9 {
-		t.Fatalf("画像应有 9 个，实际 %d", len(clientProfiles))
+// TestLoginUserAgent 核对登录的 UA 用登录的客户端名，系统段仍跟画像。
+func TestLoginUserAgent(t *testing.T) {
+	want := "codex_cli_rs/0.177.1 (Debian 12.0.0; x86_64) xterm-256color"
+	if got := defaultProfile().userAgentAs(loginOriginator, "0.177.1", false); got != want {
+		t.Errorf("登录 UA = %q，应为 %q", got, want)
 	}
-	if clientProfiles[0].id != defaultProfileID || defaultProfileID != "linux-cli" {
-		t.Fatalf("默认画像应为 linux-cli，第一个是 %s", clientProfiles[0].id)
-	}
-	captured := map[string]bool{
-		"linux-cli": true, "windows-cli": true, "macos-cli": true, "windows-vscode": true,
-	}
-	for _, p := range clientProfiles {
-		if p.httpFP == nil || p.wsFP == nil || p.wsFP != fpWSRustls {
-			t.Errorf("%s 指纹不对：http=%v ws=%v", p.id, p.httpFP, p.wsFP)
+}
+
+// TestProfileList 核对画像列表：三系统的 CLI，第一个是默认 linux-cli，WebSocket 都用 rustls。
+func TestProfileList(t *testing.T) {
+	ids := make([]string, len(clientProfiles))
+	for i, p := range clientProfiles {
+		ids[i] = p.id
+		if p.wsFP != fpWSRustls {
+			t.Errorf("%s 的 WebSocket 指纹应为 rustls", p.id)
 		}
-		if p.captured != captured[p.id] {
-			t.Errorf("%s captured = %v，应为 %v", p.id, p.captured, captured[p.id])
-		}
+	}
+	if got, want := strings.Join(ids, ","), "linux-cli,windows-cli,macos-cli"; got != want {
+		t.Fatalf("画像 = %s，应为 %s", got, want)
+	}
+	if clientProfiles[0].id != defaultProfileID {
+		t.Fatalf("第一个画像应是默认 %s", defaultProfileID)
 	}
 }
 
@@ -147,7 +142,7 @@ func TestProfileResolution(t *testing.T) {
 	if got := a.profileFor(upstream.Account{}).id; got != "linux-cli" {
 		t.Errorf("无覆盖应用内置默认 linux-cli，得 %s", got)
 	}
-	if got := a.profileFor(upstream.Account{Settings: `{"profile":"windows-vscode"}`}).id; got != "windows-vscode" {
+	if got := a.profileFor(upstream.Account{Settings: `{"profile":"windows-cli"}`}).id; got != "windows-cli" {
 		t.Errorf("覆盖应生效，得 %s", got)
 	}
 	if got := a.profileFor(upstream.Account{Settings: `{"profile":"nope"}`}).id; got != "linux-cli" {

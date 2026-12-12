@@ -215,7 +215,7 @@ func TestSendWebSocket(t *testing.T) {
 	}
 	h := f.handshakes[0]
 	for k, want := range map[string]string{"Authorization": "Bearer at-live", "Openai-Beta": wsBeta, "Sec-Websocket-Extensions": wsExtensions,
-		"Originator": originatorCLI, "Version": baseClientVersion, "X-Codex-Installation-Id": "inst-1", "X-Codex-Routing-Hint": "model=gpt-5.5"} {
+		"Originator": clientOriginator, "Version": baseClientVersion, "X-Codex-Installation-Id": "inst-1", "X-Codex-Routing-Hint": "model=gpt-5.5"} {
 		if got := h.Get(k); got != want {
 			t.Errorf("握手头 %s = %q，应为 %q", k, got, want)
 		}

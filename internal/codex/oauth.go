@@ -27,6 +27,9 @@ const (
 	authScope      = "openid profile email offline_access api.connectors.read api.connectors.invoke"
 	// stableIDDomain 是从安装身份算授权页里稳定 ID 的域分隔串（末尾带 \0）。
 	stableIDDomain = "openai/codex-desktop/surface-stable-id/v1\x00"
+	// loginOriginator 是登录用的客户端名，不跟画像走：codex exec 不做登录，生成请求的 codex_exec 放这里对不上。
+	// 未实抓核对，沿用原来的值。
+	loginOriginator = "codex_cli_rs"
 )
 
 var _ upstream.Authorizer = (*Adapter)(nil)
@@ -49,7 +52,7 @@ func (a *Adapter) AuthURL(state, verifier string) (string, string, error) {
 		"scope":                      {authScope},
 		"id_token_add_organizations": {"true"},
 		"codex_cli_simplified_flow":  {"true"},
-		"originator":                 {a.globalDefaultProfile().originator},
+		"originator":                 {loginOriginator},
 		"source_surface_stable_id":   {stable},
 		"codex_origin_stable_id":     {stable},
 		"codex_streamlined_login":    {"true"},
@@ -88,8 +91,8 @@ func (a *Adapter) Exchange(ctx context.Context, hc *http.Client, code, verifier,
 	resp, err := outbound.Post(ctx, hc, a.tokenEndpoint(), []byte(form.Encode()), func(h http.Header) {
 		h.Set("Content-Type", "application/x-www-form-urlencoded")
 		h.Set("Accept", "application/json")
-		h.Set("Originator", a.globalDefaultProfile().originator)
-		h.Set("User-Agent", a.userAgent())
+		h.Set("Originator", loginOriginator)
+		h.Set("User-Agent", a.globalDefaultProfile().userAgentAs(loginOriginator, a.ClientVersion(), false))
 	})
 	if err != nil {
 		return "", err

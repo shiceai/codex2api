@@ -206,7 +206,7 @@ func (a *Adapter) snapshot(ctx context.Context, hc *http.Client, c *credential, 
 func (a *Adapter) modelHeaders(h http.Header, c *credential, p *clientProfile) {
 	h.Set("Authorization", "Bearer "+c.AccessToken)
 	h.Set("Chatgpt-Account-Id", c.AccountID)
-	h.Set("Originator", p.originator)
+	h.Set("Originator", clientOriginator)
 	h.Set("Version", a.ClientVersion())
 	h.Set("User-Agent", p.userAgent(a.ClientVersion(), false))
 }
@@ -397,7 +397,7 @@ func (a *Adapter) refresh(ctx context.Context, hc *http.Client, c *credential, p
 	resp, err := outbound.Post(ctx, hc, a.tokenEndpoint(), body, func(h http.Header) {
 		h.Set("Content-Type", "application/json")
 		h.Set("Accept", "application/json")
-		h.Set("Originator", p.originator)
+		h.Set("Originator", clientOriginator)
 		h.Set("User-Agent", p.userAgent(a.ClientVersion(), false))
 	})
 	if err != nil {
