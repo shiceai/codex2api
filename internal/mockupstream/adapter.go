@@ -84,7 +84,7 @@ func (a *Adapter) AuthURL(state, verifier string) (string, string, error) {
 }
 
 // Exchange 用授权码向假上游换令牌（/v1/oauth/token），令牌就是凭据。
-func (a *Adapter) Exchange(ctx context.Context, hc *http.Client, code, verifier, _ string) (string, error) {
+func (a *Adapter) Exchange(ctx context.Context, hc *http.Client, code, verifier, _, _ string) (string, error) {
 	body, _ := json.Marshal(map[string]string{"code": code, "code_verifier": verifier})
 	resp, err := outbound.Post(ctx, hc, a.Base+"/v1/oauth/token", body, func(h http.Header) {
 		h.Set("Content-Type", "application/json")
@@ -163,7 +163,7 @@ func (a *Adapter) QuotaFromHeader(h http.Header, _ []upstream.QuotaWindow, _ tim
 }
 
 // Import 认出令牌（整段，或 JSON 写法里的 token），取模型目录和额度作为第一份快照。
-func (a *Adapter) Import(ctx context.Context, hc *http.Client, raw string) (*upstream.Imported, error) {
+func (a *Adapter) Import(ctx context.Context, hc *http.Client, raw, _ string) (*upstream.Imported, error) {
 	token := strings.TrimSpace(raw)
 	if doc, isDoc, err := parseDocument(raw); err != nil {
 		return nil, err

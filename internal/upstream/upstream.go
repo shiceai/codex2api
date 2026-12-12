@@ -20,8 +20,9 @@ import (
 // 控制面请求（导入、刷新）用 Control，生成请求用 Data。
 type Upstream interface {
 	// Import 解析管理端粘贴的凭据并向上游核对：认出账号身份，取第一份快照（邮箱、套餐、模型目录、额度）。
-	// 凭据不对或上游拒绝时返回 error（上游的拒绝是 *Failure）。
-	Import(ctx context.Context, hc *http.Client, raw string) (*Imported, error)
+	// 凭据不对或上游拒绝时返回 error（上游的拒绝是 *Failure）。settings 是要重新授权的账号的上游私有设置（新账号为空），
+	// 适配据此选这次出网的客户端身份，和 hc 的 TLS 指纹出自同一个画像。
+	Import(ctx context.Context, hc *http.Client, raw, settings string) (*Imported, error)
 	// Token 返回调用上游用的访问令牌：凭据里的令牌还能用时直接给，快过期或 force（上游拒绝了这个令牌）时向上游刷新。
 	// 刷新后凭据变了（令牌轮换）时 Token.Credential 是新凭据，通用层落库，之后的调用传新凭据。
 	// 通用层保证同一个账号的 Token 不会并发调用。上游拒绝（凭据失效等）时返回 *Failure。
@@ -235,8 +236,9 @@ type KindLister interface {
 type Authorizer interface {
 	// AuthURL 返回授权链接。session 是适配要留到换凭据时用的数据（通用层只保存不解读），不需要时为空。
 	AuthURL(state, verifier string) (authURL, session string, err error)
-	// Exchange 用回调里的授权码换凭据，返回的凭据交给 Import 按导入流程核对、添加。上游拒绝时返回 *Failure。
-	Exchange(ctx context.Context, hc *http.Client, code, verifier, session string) (string, error)
+	// Exchange 用回调里的授权码换凭据，返回的凭据交给 Import 按导入流程核对、添加。settings 同 Import。
+	// 上游拒绝时返回 *Failure。
+	Exchange(ctx context.Context, hc *http.Client, code, verifier, session, settings string) (string, error)
 }
 
 // ProxySpecifier 是适配可以另外实现的接口：导入的凭据里给账号指定了出网代理时（如别的网关导出的账号文件），取出

@@ -207,7 +207,7 @@ func TestImportWithRefreshToken(t *testing.T) {
 	f := &fakeBackend{rt: "rt-old"}
 	f.newAccess = accessToken(t, now.Add(10*24*time.Hour), "plus")
 	a, hc := newTestAdapter(t, f, now)
-	imp, err := a.Import(context.Background(), hc, `{"refresh_token":"rt-old"}`)
+	imp, err := a.Import(context.Background(), hc, `{"refresh_token":"rt-old"}`, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +254,7 @@ func TestImportWithRefreshToken(t *testing.T) {
 func TestImportRejectsExpiredAccessOnly(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	a, hc := newTestAdapter(t, &fakeBackend{}, now)
-	_, err := a.Import(context.Background(), hc, accessToken(t, now.Add(-time.Hour), "plus"))
+	_, err := a.Import(context.Background(), hc, accessToken(t, now.Add(-time.Hour), "plus"), "")
 	if !errors.Is(err, upstream.ErrInvalidCredential) {
 		t.Fatalf("过期又不能续期的 access token 应拒绝：%v", err)
 	}
@@ -519,14 +519,14 @@ func TestOAuthLogin(t *testing.T) {
 		t.Fatalf("授权地址不对：%s", inner)
 	}
 
-	cred, err := a.Exchange(ctx, hc, "code-1", "verifier-1", session)
+	cred, err := a.Exchange(ctx, hc, "code-1", "verifier-1", session, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if f.lastForm.Get("grant_type") != "authorization_code" || f.lastForm.Get("redirect_uri") != redirectURI || f.lastForm.Get("client_id") != oauthClientID {
 		t.Fatalf("换令牌的表单不对：%v", f.lastForm)
 	}
-	imp, err := a.Import(ctx, hc, cred)
+	imp, err := a.Import(ctx, hc, cred, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -535,7 +535,7 @@ func TestOAuthLogin(t *testing.T) {
 		t.Fatalf("登录得到的凭据不对：%+v %v refreshes=%d", c, err, f.refreshes)
 	}
 
-	_, err = a.Exchange(ctx, hc, "code-x", "verifier-1", session)
+	_, err = a.Exchange(ctx, hc, "code-x", "verifier-1", session, "")
 	var fail *upstream.Failure
 	if !errors.As(err, &fail) || fail.Kind != upstream.KindClientError || !strings.Contains(fail.Message, "invalid_grant") {
 		t.Fatalf("授权码不对应是请求本身的问题：%v", err)
@@ -548,7 +548,7 @@ func TestImportPAT(t *testing.T) {
 	f := &fakeBackend{}
 	a, hc := newTestAdapter(t, f, now)
 	ctx := context.Background()
-	imp, err := a.Import(ctx, hc, "at-good")
+	imp, err := a.Import(ctx, hc, "at-good", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -568,7 +568,7 @@ func TestImportPAT(t *testing.T) {
 	if !errors.As(err, &fail) || fail.Kind != upstream.KindUnauthorized || !strings.Contains(fail.Message, "PAT") {
 		t.Fatalf("PAT 失效应是凭据失效：%v", err)
 	}
-	_, err = a.Import(ctx, hc, "at-bad")
+	_, err = a.Import(ctx, hc, "at-bad", "")
 	if !errors.As(err, &fail) || fail.Kind != upstream.KindUnauthorized {
 		t.Fatalf("被拒的 PAT 应不导入：%v", err)
 	}

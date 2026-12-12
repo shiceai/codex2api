@@ -15,6 +15,7 @@ import (
 	"github.com/shiceai/codex2api/internal/cryptox"
 	"github.com/shiceai/codex2api/internal/mockupstream"
 	"github.com/shiceai/codex2api/internal/store"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
 // newTestService 用模拟上游和临时数据库构造一个服务。
@@ -25,11 +26,16 @@ func newTestService(t *testing.T) (*Service, *store.Store) {
 
 // newTestServiceWith 用临时数据库构造一个服务，上游是接到 upstream（通常是模拟上游，或包着它改写部分请求的
 // handler）的模拟适配；opts 可以改配置。
-func newTestServiceWith(t *testing.T, upstream http.Handler, opts ...func(*config.Config)) (*Service, *store.Store) {
+func newTestServiceWith(t *testing.T, handler http.Handler, opts ...func(*config.Config)) (*Service, *store.Store) {
 	t.Helper()
-	mock := httptest.NewServer(upstream)
+	mock := httptest.NewServer(handler)
 	t.Cleanup(mock.Close)
+	return newTestServiceUp(t, &mockupstream.Adapter{Base: mock.URL}, opts...)
+}
 
+// newTestServiceUp 同 newTestServiceWith，但直接给上游适配（如包着模拟适配、另外实现某个接口的测试类型）。
+func newTestServiceUp(t *testing.T, up upstream.Upstream, opts ...func(*config.Config)) (*Service, *store.Store) {
+	t.Helper()
 	cfg := config.Config{
 		DataDir:          t.TempDir(),
 		AllowNoAdminAuth: true,
@@ -46,7 +52,7 @@ func newTestServiceWith(t *testing.T, upstream http.Handler, opts ...func(*confi
 		t.Fatalf("store: %v", err)
 	}
 	t.Cleanup(func() { st.Close() })
-	svc, err := NewService(context.Background(), cfg, st, enc, &mockupstream.Adapter{Base: mock.URL})
+	svc, err := NewService(context.Background(), cfg, st, enc, up)
 	if err != nil {
 		t.Fatalf("service: %v", err)
 	}

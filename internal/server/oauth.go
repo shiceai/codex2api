@@ -240,12 +240,17 @@ func (s *Service) adminOAuthComplete(w http.ResponseWriter, r *http.Request) {
 	if proxy != nil {
 		proxyURL = proxy.URL
 	}
-	rt, err := s.relay.Routes().Get(proxyURL)
+	// 出网身份同导入：重新授权时用目标账号的画像，新账号用默认的。
+	var acc upstream.Account
+	if target != nil {
+		acc.Settings = target.UpstreamSettings
+	}
+	rt, err := s.relay.Route(proxyURL, acc)
 	if err != nil {
 		adminError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	cred, err := auth.Exchange(ctx, rt.Control, code, sess.verifier, sess.data)
+	cred, err := auth.Exchange(ctx, rt.Control, code, sess.verifier, sess.data, acc.Settings)
 	if err != nil {
 		slog.WarnContext(ctx, "登录后换取凭据失败", "err", err)
 		exchangeError(w, err)

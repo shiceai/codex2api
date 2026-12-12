@@ -6,12 +6,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/shiceai/codex2api/internal/mockupstream"
+	"github.com/shiceai/codex2api/internal/outbound"
 	"github.com/shiceai/codex2api/internal/relay"
 	"github.com/shiceai/codex2api/internal/store"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
 // 登录添加账号：打开授权链接（假上游直接跳回回调地址），把跳转后的地址粘贴回来完成添加。state 对不上时会话保留，
@@ -123,21 +127,7 @@ func TestOAuthReauthorize(t *testing.T) {
 	}
 	reauth := func(login string) *http.Response {
 		t.Helper()
-		resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/oauth/start", nil, `{"account_id":`+jsonInt(acc.Account.ID)+`}`)
-		var s struct {
-			SessionID string `json:"session_id"`
-			AuthURL   string `json:"auth_url"`
-		}
-		decode(t, resp, &s)
-		up.NextLogin(login)
-		noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		page, err := noRedirect.Get(s.AuthURL)
-		if err != nil {
-			t.Fatal(err)
-		}
-		page.Body.Close()
-		body, _ := json.Marshal(map[string]string{"session_id": s.SessionID, "callback_url": page.Header.Get("Location")})
-		return doReq(t, srv, http.MethodPost, "/api/admin/accounts/oauth/complete", nil, string(body))
+		return reauthorize(t, srv, up, acc.Account.ID, login)
 	}
 
 	if resp := reauth("tok_other"); resp.StatusCode != http.StatusBadRequest || !strings.Contains(readBody(resp), "不是要重新授权的这个账号") {
@@ -158,6 +148,102 @@ func TestOAuthReauthorize(t *testing.T) {
 
 	if resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/oauth/start", nil, `{"account_id":999}`); resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("missing account: %d", resp.StatusCode)
+	}
+}
+
+// reauthorize 走一遍重新授权：开始（带 account_id）、模拟上游按 login 登录后跳回、把回调地址粘贴回来。
+func reauthorize(t *testing.T, srv *httptest.Server, up *mockupstream.Server, id int64, login string) *http.Response {
+	t.Helper()
+	resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/oauth/start", nil, `{"account_id":`+jsonInt(id)+`}`)
+	var s struct {
+		SessionID string `json:"session_id"`
+		AuthURL   string `json:"auth_url"`
+	}
+	decode(t, resp, &s)
+	up.NextLogin(login)
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	page, err := noRedirect.Get(s.AuthURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page.Body.Close()
+	body, _ := json.Marshal(map[string]string{"session_id": s.SessionID, "callback_url": page.Header.Get("Location")})
+	return doReq(t, srv, http.MethodPost, "/api/admin/accounts/oauth/complete", nil, string(body))
+}
+
+// routeRecorder 包着模拟适配，记下每次取出网指纹时的账号设置，以及 Exchange、Import 收到的设置和当时是否已按它取过指纹
+// （"设置|是否"），用来核对导入、登录添加、重新授权的出网身份（TLS 指纹和请求头）出自同一个画像。
+type routeRecorder struct {
+	*mockupstream.Adapter
+	mu        sync.Mutex
+	fps       []string
+	exchanged []string
+	imported  []string
+}
+
+func (f *routeRecorder) Fingerprints(acc upstream.Account) (http, ws *outbound.Fingerprint) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fps = append(f.fps, acc.Settings)
+	return nil, nil
+}
+
+func (f *routeRecorder) note(list *[]string, settings string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	routed := "false"
+	if slices.Contains(f.fps, settings) {
+		routed = "true"
+	}
+	*list = append(*list, settings+"|"+routed)
+}
+
+func (f *routeRecorder) last(list *[]string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(*list) == 0 {
+		return ""
+	}
+	return (*list)[len(*list)-1]
+}
+
+func (f *routeRecorder) Exchange(ctx context.Context, hc *http.Client, code, verifier, session, settings string) (string, error) {
+	f.note(&f.exchanged, settings)
+	return f.Adapter.Exchange(ctx, hc, code, verifier, session, settings)
+}
+
+func (f *routeRecorder) Import(ctx context.Context, hc *http.Client, raw, settings string) (*upstream.Imported, error) {
+	f.note(&f.imported, settings)
+	return f.Adapter.Import(ctx, hc, raw, settings)
+}
+
+// 导入新账号按默认画像（空设置）出网；重新授权时出网指纹和传给适配的设置都是目标账号自己的画像。
+func TestImportRouteFollowsProfile(t *testing.T) {
+	up := mockupstream.NewServer()
+	mock := httptest.NewServer(up)
+	defer mock.Close()
+	rec := &routeRecorder{Adapter: &mockupstream.Adapter{Base: mock.URL}}
+	svc, st := newTestServiceUp(t, rec)
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	ctx := context.Background()
+
+	acc := postImport(t, srv, "/api/admin/accounts/import", `{"credential":"tok_p"}`)
+	if got := rec.last(&rec.imported); got != "|true" {
+		t.Fatalf("新账号导入应按默认画像出网：%q", got)
+	}
+	// 号池快照里还是空设置，后台取指纹不会带上 windows-cli；这之后出现的 windows-cli 只能来自重新授权。
+	if err := st.SetAccountUpstreamSettings(ctx, acc.Account.ID, "windows-cli"); err != nil {
+		t.Fatal(err)
+	}
+	if resp := reauthorize(t, srv, up, acc.Account.ID, "tok_p"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("reauthorize: %d %s", resp.StatusCode, readBody(resp))
+	}
+	if got := rec.last(&rec.exchanged); got != "windows-cli|true" {
+		t.Fatalf("重新授权换凭据应按账号的画像出网：%q", got)
+	}
+	if got := rec.last(&rec.imported); got != "windows-cli|true" {
+		t.Fatalf("重新授权导入应按账号的画像出网：%q", got)
 	}
 }
 

@@ -47,11 +47,16 @@ func (s *Service) importCredential(ctx context.Context, raw string, proxy *store
 	if proxy != nil {
 		proxyURL = proxy.URL
 	}
-	rt, err := s.relay.Routes().Get(proxyURL)
+	// 出网身份（TLS 指纹和请求头）用这个账号的画像：重新授权时是目标账号的，新账号是默认的。
+	var acc upstream.Account
+	if target != nil {
+		acc.Settings = target.UpstreamSettings
+	}
+	rt, err := s.relay.Route(proxyURL, acc)
 	if err != nil {
 		return importResult{}, err
 	}
-	imp, err := s.relay.Upstream().Import(ctx, rt.Control, raw)
+	imp, err := s.relay.Upstream().Import(ctx, rt.Control, raw, acc.Settings)
 	if err != nil {
 		return importResult{}, err
 	}
