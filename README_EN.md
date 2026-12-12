@@ -42,7 +42,9 @@ ships with an admin console. It belongs to the same family as [AGY2API](https://
   refreshed before they expire
 - **Close to the official client**: requests are sent the way the official Codex CLI sends them (the client identity follows
   official releases), over a reused WebSocket connection that sends only the new part of the conversation by default; session
-  identifiers are replaced with per-account values, so accounts in the pool are not linked through a shared session
+  identifiers are replaced with per-account values, so accounts in the pool are not linked through a shared session; the client
+  profile (the CLI on Linux, Windows or macOS, which sets the TLS handshake and request headers) has a default and can be chosen
+  per account
 - **Scheduling**: round robin, smart scoring or reset-first selection, automatic failover, and same-account backoff retries when
   the upstream is overloaded; accounts close to the limit of a quota window (5-hour, weekly) are avoided, and each window can have
   a usage cap; a conversation stays on the same account (recognizes session headers and `prompt_cache_key`, otherwise the opening
