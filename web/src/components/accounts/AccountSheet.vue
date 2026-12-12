@@ -57,6 +57,11 @@ const capOf = (name: string) => shown.value?.quota_settings?.[name]?.limit ?? 0
 const openOf = (name: string) => shown.value?.quota_settings?.[name]?.open_model ?? ''
 // expiry 是订阅快到期、已过期的提示（同账号列表的标签）。
 const expiry = computed(() => (shown.value ? planExpiry(shown.value) : null))
+// profileUA 是账号实际用的画像（单独指定的，否则全局默认）发出的 User-Agent。
+const profileUA = computed(() => {
+  const id = shown.value?.profile || props.clientProfiles.default
+  return props.clientProfiles.profiles.find((p) => p.id === id)?.user_agent ?? ''
+})
 
 type RangeKey = '24h' | '7d'
 const ranges: { value: RangeKey; label: string; ms: number }[] = [
@@ -294,7 +299,7 @@ const concurrencyText = computed(() =>
                 <template v-if="clientProfiles.profiles.length">
                   <!-- 对上游呈现的客户端（跑在哪个系统上），点击修改，选了立即保存 -->
                   <dt class="text-muted-foreground">客户端画像</dt>
-                  <dd>
+                  <dd class="min-w-0">
                     <AccountProfilePicker
                       :account="shown"
                       :profiles="clientProfiles.profiles"
@@ -302,6 +307,7 @@ const concurrencyText = computed(() =>
                       class="-ml-1.5"
                       @changed="emit('changed')"
                     />
+                    <p v-if="profileUA" class="mt-0.5 text-xs wrap-anywhere text-muted-foreground">{{ profileUA }}</p>
                   </dd>
                 </template>
                 <template v-if="shown.status !== 'enabled' && shown.disabled_reason">

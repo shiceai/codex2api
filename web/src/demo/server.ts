@@ -1445,11 +1445,12 @@ on('PUT', '/settings/scheduling', (_m, _q, b): SchedulingResponse => {
   return { settings: scheduling, defaults: schedulingDefaults }
 })
 
-// 客户端画像：和服务端一样是三系统的 CLI，内置默认 Linux。
+// 客户端画像：和服务端一样是三系统的 CLI，内置默认 Linux；UA 的版本同运维页演示数据里的官方版本。
+const demoUA = (system: string) => `codex_exec/0.175.0 (${system}) xterm-256color (codex_exec; 0.175.0)`
 const clientProfileList: ClientProfile[] = [
-  { id: 'linux-cli', label: 'Linux · CLI' },
-  { id: 'windows-cli', label: 'Windows · CLI' },
-  { id: 'macos-cli', label: 'macOS · CLI' },
+  { id: 'linux-cli', label: 'Linux · CLI', user_agent: demoUA('Debian 12.0.0; x86_64') },
+  { id: 'windows-cli', label: 'Windows · CLI', user_agent: demoUA('Windows 10.0.22631; x86_64') },
+  { id: 'macos-cli', label: 'macOS · CLI', user_agent: demoUA('Mac OS 15.7.2; arm64') },
 ]
 let clientProfileDefault = 'linux-cli'
 const clientProfilesView = (): ClientProfiles => ({ profiles: clientProfileList, default: clientProfileDefault })

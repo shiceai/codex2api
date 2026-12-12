@@ -159,6 +159,8 @@ function applyProfiles(res: ClientProfiles) {
 
 const schedDirty = computed(() => !!form.value && JSON.stringify(toApi(form.value)) !== saved.value)
 const profileDirty = computed(() => profileChoice.value !== clientProfiles.value.default)
+// profileUA 是选择框里当前选的画像（含没保存的）发出的 User-Agent。
+const profileUA = computed(() => clientProfiles.value.profiles.find((p) => p.id === profileChoice.value)?.user_agent ?? '')
 const dirty = computed(() => schedDirty.value || profileDirty.value)
 const isDefault = computed(() => !!form.value && !!defaults.value && JSON.stringify(toApi(form.value)) === JSON.stringify(defaults.value))
 
@@ -381,6 +383,7 @@ function restoreDefaults() {
           <p>画像是对上游呈现的官方 Codex CLI 跑在哪个系统上：TLS 握手和 User-Agent 都按这个系统，和官方客户端逐字节一致。</p>
           <p>账号没单独指定时用这里的默认画像；单独指定在账号详情里改。内置默认是 Linux，和常见的部署主机一致。</p>
           <p>同一个账号前后换系统，在上游看来是异常的。已经在用的账号别频繁改，新号导入前定好。</p>
+          <p>下面显示的是生成请求的 User-Agent，版本跟着官方正式版走。模型目录、额度、令牌刷新的请求不带末尾括号那段，和官方 CLI 一样。</p>
         </template>
         <SettingRow label="默认画像" description="改了以后跟随默认的账号会一起换系统">
           <Select v-model="profileChoice">
@@ -389,6 +392,9 @@ function restoreDefaults() {
               <SelectItem v-for="p in clientProfiles.profiles" :key="p.id" :value="p.id">{{ p.label }}</SelectItem>
             </SelectContent>
           </Select>
+          <template v-if="profileUA" #below>
+            <p class="text-xs wrap-anywhere text-muted-foreground">User-Agent：{{ profileUA }}</p>
+          </template>
         </SettingRow>
       </SettingCard>
 

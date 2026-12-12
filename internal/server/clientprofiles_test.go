@@ -15,9 +15,9 @@ type fakeProfiler struct{ def string }
 
 func (f *fakeProfiler) ClientProfiles() []upstream.ClientProfile {
 	return []upstream.ClientProfile{
-		{ID: "linux-cli", Label: "Linux · CLI"},
-		{ID: "windows-cli", Label: "Windows · CLI"},
-		{ID: "macos-cli", Label: "macOS · CLI"},
+		{ID: "linux-cli", Label: "Linux · CLI", UserAgent: "ua-linux"},
+		{ID: "windows-cli", Label: "Windows · CLI", UserAgent: "ua-windows"},
+		{ID: "macos-cli", Label: "macOS · CLI", UserAgent: "ua-macos"},
 	}
 }
 
@@ -68,6 +68,9 @@ func TestClientProfiles(t *testing.T) {
 	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/settings/client-profiles", nil, ""), &got)
 	if len(got.Profiles) != 3 || got.Default != "linux-cli" {
 		t.Fatalf("画像列表不对：%+v", got)
+	}
+	if got.Profiles[1].UserAgent != "ua-windows" {
+		t.Fatalf("画像应带上 UA：%+v", got.Profiles[1])
 	}
 
 	// 改全局默认。

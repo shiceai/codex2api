@@ -205,10 +205,12 @@ type Fingerprinter interface {
 }
 
 // ClientProfile 是一个可选的客户端画像（对上游呈现的客户端身份），供管理端展示与选择。通用层只认 ID 和显示名，
-// 不解读画像的内容（指纹、UA 都在适配里）。
+// 不解读画像的内容（指纹、UA 都在适配里）；UserAgent 是这个画像发生成请求时的 User-Agent（按当前客户端版本），
+// 只供管理端显示。
 type ClientProfile struct {
-	ID    string
-	Label string
+	ID        string
+	Label     string
+	UserAgent string
 }
 
 // ClientProfiler 是适配可以另外实现的接口：对上游呈现的客户端身份有多个可选画像（全局默认 + 按账号覆盖）。通用层据此

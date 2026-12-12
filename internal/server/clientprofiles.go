@@ -11,16 +11,17 @@ import (
 // 客户端画像：上游适配对外呈现的客户端身份（见 upstream.ClientProfiler）。通用层只认画像的 ID 和显示名，不解读内容。全局默认存设置表，启动时恢复到适配的内存态；按账号的覆盖走账号设置（见 adminUpdateAccountSettings）。
 const settingClientProfileDefault = "client_profile_default"
 
-// clientProfileView 是管理端看到的一个画像。
+// clientProfileView 是管理端看到的一个画像。UserAgent 只供显示。
 type clientProfileView struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
+	ID        string `json:"id"`
+	Label     string `json:"label"`
+	UserAgent string `json:"user_agent"`
 }
 
 func clientProfileViews(ps []upstream.ClientProfile) []clientProfileView {
 	out := make([]clientProfileView, len(ps))
 	for i, p := range ps {
-		out[i] = clientProfileView{ID: p.ID, Label: p.Label}
+		out[i] = clientProfileView{ID: p.ID, Label: p.Label, UserAgent: p.UserAgent}
 	}
 	return out
 }

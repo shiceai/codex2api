@@ -250,6 +250,8 @@ export interface Account {
 export interface ClientProfile {
   id: string
   label: string
+  // user_agent 是这个画像发生成请求时的 User-Agent（按当前客户端版本），只供显示。
+  user_agent: string
 }
 // ClientProfiles 是可选画像和全局默认（GET/PUT /api/admin/settings/client-profiles）；上游没有画像时 profiles 为空。
 export interface ClientProfiles {
