@@ -49,7 +49,7 @@ func (a *Adapter) AuthURL(state, verifier string) (string, string, error) {
 		"scope":                      {authScope},
 		"id_token_add_organizations": {"true"},
 		"codex_cli_simplified_flow":  {"true"},
-		"originator":                 {clientOriginator},
+		"originator":                 {a.globalDefaultProfile().originator},
 		"source_surface_stable_id":   {stable},
 		"codex_origin_stable_id":     {stable},
 		"codex_streamlined_login":    {"true"},
@@ -88,7 +88,7 @@ func (a *Adapter) Exchange(ctx context.Context, hc *http.Client, code, verifier,
 	resp, err := outbound.Post(ctx, hc, a.tokenEndpoint(), []byte(form.Encode()), func(h http.Header) {
 		h.Set("Content-Type", "application/x-www-form-urlencoded")
 		h.Set("Accept", "application/json")
-		h.Set("Originator", clientOriginator)
+		h.Set("Originator", a.globalDefaultProfile().originator)
 		h.Set("User-Agent", a.userAgent())
 	})
 	if err != nil {

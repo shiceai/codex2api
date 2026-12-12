@@ -39,15 +39,15 @@ func (a *Adapter) whoamiURL() string {
 }
 
 // patIdentity 向认证服务查 PAT 的身份，填进凭据：用户 ID、账号 ID、套餐必须有，邮箱可以没有。
-func (a *Adapter) patIdentity(ctx context.Context, hc *http.Client, c *credential) error {
+func (a *Adapter) patIdentity(ctx context.Context, hc *http.Client, c *credential, p *clientProfile) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.whoamiURL(), nil)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.AccessToken)
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Originator", clientOriginator)
-	req.Header.Set("User-Agent", a.userAgent())
+	req.Header.Set("Originator", p.originator)
+	req.Header.Set("User-Agent", p.userAgent(a.ClientVersion(), false))
 	resp, err := hc.Do(req)
 	if err != nil {
 		return err

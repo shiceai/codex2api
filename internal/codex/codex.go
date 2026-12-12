@@ -33,12 +33,9 @@ const (
 	oauthClientID = "app_EMoamEEZ73f0CkXaXp7hrann" // 设备码登录的实抓里也是它（0.174.0，2026-12-06）
 )
 
-// 客户端身份：官方 Codex CLI core 的默认身份（不带入口后缀；实抓的 exec 模式是 codex_exec 加入口后缀）。版本跟着 npm 上的
-// 正式版走（见 version.go），baseClientVersion 是内置的最低版本（2026-12-09 实抓的版本）。
-const (
-	clientOriginator  = "codex_cli_rs"
-	baseClientVersion = "0.175.0"
-)
+// 客户端身份（originator、UA、TLS 指纹）按画像定，见 profile.go。客户端版本跟着 npm 上的正式版走（见 version.go），
+// baseClientVersion 是内置的最低版本（2026-12-09 实抓的版本）。
+const baseClientVersion = "0.175.0"
 
 const (
 	// refreshMargin 是 access token 离过期不到这么久时提前刷新（同执行层的令牌缓存）。
@@ -59,6 +56,9 @@ type Adapter struct {
 	turns turnStates
 	// version 是查到（或从库里恢复）的官方客户端版本，没有时为 nil（用 baseClientVersion），见 version.go。
 	version atomic.Pointer[string]
+	// defProfile 是全局默认客户端画像（见 profile.go），没有时为 nil（用内置的 defaultProfileID）。启动时从设置恢复、
+	// 管理端可改；账号没单独覆盖画像时用它。
+	defProfile atomic.Pointer[clientProfile]
 	// ws 是上游 WebSocket 的连接池（见 ws.go），cookies 是各账号生成请求带的 Cookie（见 cookies.go）。
 	ws      wsPool
 	cookies cookieJar
@@ -111,14 +111,16 @@ func (a *Adapter) Import(ctx context.Context, hc *http.Client, raw string) (*ups
 	if c.InstallationID == "" {
 		c.InstallationID = newInstallationID()
 	}
+	// 导入时账号还没入库（没有按账号的画像覆盖），用全局默认画像的身份。
+	p := a.globalDefaultProfile()
 	exp := expiry(c.AccessToken)
 	switch {
 	case isPAT(c.AccessToken):
-		if err := a.patIdentity(ctx, hc, c); err != nil {
+		if err := a.patIdentity(ctx, hc, c, p); err != nil {
 			return nil, err
 		}
 	case c.AccessToken == "", !exp.IsZero() && exp.Sub(a.clock()) <= refreshMargin && c.RefreshToken != "":
-		if err := a.refresh(ctx, hc, c); err != nil {
+		if err := a.refresh(ctx, hc, c, p); err != nil {
 			return nil, err
 		}
 	case !exp.IsZero() && !exp.After(a.clock()):
@@ -128,7 +130,7 @@ func (a *Adapter) Import(ctx context.Context, hc *http.Client, raw string) (*ups
 	if c.AccountID == "" {
 		return nil, fmt.Errorf("%w：令牌里没有 ChatGPT 账号 ID（account_id）", upstream.ErrInvalidCredential)
 	}
-	snap, err := a.snapshot(ctx, hc, c, upstream.PartModels|upstream.PartQuota)
+	snap, err := a.snapshot(ctx, hc, c, p, upstream.PartModels|upstream.PartQuota)
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +161,7 @@ func (a *Adapter) Token(ctx context.Context, hc *http.Client, acc upstream.Accou
 		f := upstream.NewFailure(http.StatusUnauthorized, upstream.KindUnauthorized, msg, nil)
 		return upstream.Token{}, &f
 	}
-	if err := a.refresh(ctx, hc, c); err != nil {
+	if err := a.refresh(ctx, hc, c, a.profileFor(acc)); err != nil {
 		return upstream.Token{}, err
 	}
 	return upstream.Token{Access: c.AccessToken, Expires: expiry(c.AccessToken), Credential: c.encode()}, nil
@@ -172,21 +174,21 @@ func (a *Adapter) Refresh(ctx context.Context, hc *http.Client, acc upstream.Acc
 		return upstream.Snapshot{}, err
 	}
 	c.AccessToken = token
-	return a.snapshot(ctx, hc, c, what)
+	return a.snapshot(ctx, hc, c, a.profileFor(acc), what)
 }
 
-func (a *Adapter) snapshot(ctx context.Context, hc *http.Client, c *credential, what upstream.Parts) (upstream.Snapshot, error) {
+func (a *Adapter) snapshot(ctx context.Context, hc *http.Client, c *credential, p *clientProfile, what upstream.Parts) (upstream.Snapshot, error) {
 	snap := upstream.Snapshot{Email: c.Email, PlanExpires: c.planExpires()}
 	plan := c.PlanType
 	if what&upstream.PartModels != 0 {
-		models, tag, err := a.fetchModels(ctx, hc, c)
+		models, tag, err := a.fetchModels(ctx, hc, c, p)
 		if err != nil {
 			return snap, err
 		}
 		snap.Models, snap.ModelsTag = models, tag
 	}
 	if what&upstream.PartQuota != 0 {
-		u, err := a.fetchUsage(ctx, hc, c)
+		u, err := a.fetchUsage(ctx, hc, c, p)
 		if err != nil {
 			return snap, err
 		}
@@ -201,19 +203,19 @@ func (a *Adapter) snapshot(ctx context.Context, hc *http.Client, c *credential, 
 
 // modelHeaders 是模型接口（生成、模型目录）的请求头：客户端身份、版本、令牌和账号（模型目录实抓核对过；生成请求的
 // WebSocket 握手带 Version，连自定义服务商的 HTTP 不带，内置服务商的 HTTP 没抓到）。
-func (a *Adapter) modelHeaders(h http.Header, c *credential) {
+func (a *Adapter) modelHeaders(h http.Header, c *credential, p *clientProfile) {
 	h.Set("Authorization", "Bearer "+c.AccessToken)
 	h.Set("Chatgpt-Account-Id", c.AccountID)
-	h.Set("Originator", clientOriginator)
+	h.Set("Originator", p.originator)
 	h.Set("Version", a.ClientVersion())
-	h.Set("User-Agent", a.userAgent())
+	h.Set("User-Agent", p.userAgent(a.ClientVersion(), false))
 }
 
 // accountHeaders 是账号接口（额度）的请求头：不带 originator 和版本。未实抓核对。
-func (a *Adapter) accountHeaders(h http.Header, c *credential) {
+func (a *Adapter) accountHeaders(h http.Header, c *credential, p *clientProfile) {
 	h.Set("Authorization", "Bearer "+c.AccessToken)
 	h.Set("Chatgpt-Account-Id", c.AccountID)
-	h.Set("User-Agent", a.userAgent())
+	h.Set("User-Agent", p.userAgent(a.ClientVersion(), false))
 }
 
 // getJSON 发一个控制面 GET，2xx 时把正文解到 out、返回响应头；非 2xx 返回分好类的 *upstream.Failure。
@@ -258,7 +260,7 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Accoun
 		return nil, err
 	}
 	h := http.Header{}
-	a.generationHeaders(h, c, req, sent, acc.ID)
+	a.generationHeaders(h, c, a.profileFor(acc), req, sent, acc.ID)
 	if req.WebSocket && req.Conversation != "" {
 		// WebSocket 的 TLS 指纹和 HTTP 不同，用出口的 WS 客户端；没给出口时回落到 HTTP 用的客户端。
 		wsClient := hc
@@ -305,10 +307,10 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Accoun
 
 // generationHeaders 是生成请求（HTTP 和 WebSocket 握手）共有的请求头：客户端身份、令牌和账号，客户端的 Codex 协议头
 // （按账号映射），请求 ID、安装身份、路由提示，账号的 Cookie。
-func (a *Adapter) generationHeaders(h http.Header, c *credential, req *upstream.Request, sent []byte, accountID int64) {
-	a.modelHeaders(h, c)
+func (a *Adapter) generationHeaders(h http.Header, c *credential, p *clientProfile, req *upstream.Request, sent []byte, accountID int64) {
+	a.modelHeaders(h, c, p)
 	// 生成请求和 WebSocket 握手的 UA 带应用后缀（实抓），models 不带，所以这里覆盖 modelHeaders 设的 UA。
-	h.Set("User-Agent", a.userAgentGen())
+	h.Set("User-Agent", p.userAgent(a.ClientVersion(), true))
 	a.forwardHeaders(h, req.Header, c.InstallationID, accountID)
 	// 官方 CLI 的请求 ID 就是会话 ID（实抓）；客户端没给时依次用线程 ID、会话 ID（都已映射），再没有就随机生成。
 	if h.Get("X-Client-Request-Id") == "" {
@@ -367,10 +369,10 @@ func compress(b []byte) ([]byte, error) {
 }
 
 // fetchModels 取账号的模型目录和它的版本标记（响应的 ETag，实抓）。
-func (a *Adapter) fetchModels(ctx context.Context, hc *http.Client, c *credential) ([]upstream.Model, string, error) {
+func (a *Adapter) fetchModels(ctx context.Context, hc *http.Client, c *credential, p *clientProfile) ([]upstream.Model, string, error) {
 	var out modelsResponse
 	u := a.backendURL(modelsPath) + "?" + url.Values{"client_version": {a.ClientVersion()}}.Encode()
-	h, err := a.getJSON(ctx, hc, u, func(h http.Header) { a.modelHeaders(h, c) }, &out)
+	h, err := a.getJSON(ctx, hc, u, func(h http.Header) { a.modelHeaders(h, c, p) }, &out)
 	if err != nil {
 		return nil, "", err
 	}
@@ -378,9 +380,9 @@ func (a *Adapter) fetchModels(ctx context.Context, hc *http.Client, c *credentia
 }
 
 // fetchUsage 取账号的额度。
-func (a *Adapter) fetchUsage(ctx context.Context, hc *http.Client, c *credential) (*usageResponse, error) {
+func (a *Adapter) fetchUsage(ctx context.Context, hc *http.Client, c *credential, p *clientProfile) (*usageResponse, error) {
 	var out usageResponse
-	if _, err := a.getJSON(ctx, hc, a.backendURL(usagePath), func(h http.Header) { a.accountHeaders(h, c) }, &out); err != nil {
+	if _, err := a.getJSON(ctx, hc, a.backendURL(usagePath), func(h http.Header) { a.accountHeaders(h, c, p) }, &out); err != nil {
 		return nil, err
 	}
 	out.now = a.clock()
@@ -389,14 +391,14 @@ func (a *Adapter) fetchUsage(ctx context.Context, hc *http.Client, c *credential
 
 // refresh 用 refresh token 换一份新令牌，写回 c：没给的 refresh token、id token 沿用旧的，再从新令牌里更新身份。
 // 未实抓核对：JSON 体，带客户端身份头。
-func (a *Adapter) refresh(ctx context.Context, hc *http.Client, c *credential) error {
+func (a *Adapter) refresh(ctx context.Context, hc *http.Client, c *credential, p *clientProfile) error {
 	body, _ := json.Marshal(map[string]string{"client_id": oauthClientID, "grant_type": "refresh_token",
 		"refresh_token": c.RefreshToken})
 	resp, err := outbound.Post(ctx, hc, a.tokenEndpoint(), body, func(h http.Header) {
 		h.Set("Content-Type", "application/json")
 		h.Set("Accept", "application/json")
-		h.Set("Originator", clientOriginator)
-		h.Set("User-Agent", a.userAgent())
+		h.Set("Originator", p.originator)
+		h.Set("User-Agent", p.userAgent(a.ClientVersion(), false))
 	})
 	if err != nil {
 		return err

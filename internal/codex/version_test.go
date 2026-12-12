@@ -101,8 +101,8 @@ func TestCheckVersion(t *testing.T) {
 		t.Fatalf("newer: %q %v", note, err)
 	}
 	h := http.Header{}
-	a.modelHeaders(h, &credential{AccessToken: "at", AccountID: "acct"})
-	if h.Get("Version") != "0.180.0" || h.Get("User-Agent") != "codex_cli_rs/0.180.0 (Debian 12.0.0; x86_64) xterm-256color" {
+	a.modelHeaders(h, &credential{AccessToken: "at", AccountID: "acct"}, a.globalDefaultProfile())
+	if h.Get("Version") != "0.180.0" || h.Get("User-Agent") != "codex_exec/0.180.0 (Debian 12.0.0; x86_64) xterm-256color" {
 		t.Fatalf("headers: %v", h)
 	}
 

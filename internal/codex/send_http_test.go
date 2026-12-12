@@ -14,7 +14,7 @@ import (
 func TestOrderedGenHeaders(t *testing.T) {
 	h := http.Header{}
 	for k, v := range map[string]string{
-		"Authorization": "Bearer x", "Chatgpt-Account-Id": "acct", "Originator": "codex_cli_rs",
+		"Authorization": "Bearer x", "Chatgpt-Account-Id": "acct", "Originator": "codex_exec",
 		"Version": "1.0.0", "User-Agent": "ua", "Accept": "text/event-stream", "Content-Type": "application/json",
 		"Content-Encoding": "zstd", "Accept-Encoding": "zstd,gzip", "X-Codex-Routing-Hint": "model=gpt",
 		"X-Codex-Installation-Id": "inst", "X-Client-Request-Id": "rid", "Session-Id": "sid", "Thread-Id": "tid",

@@ -94,11 +94,98 @@ func TestAdapterFingerprints(t *testing.T) {
 
 func TestProfileUserAgent(t *testing.T) {
 	p := profilesByID["macos-cli"]
-	if got, want := p.userAgent("0.177.1", false), "codex_cli_rs/0.177.1 (Mac OS 15.7.2; arm64) xterm-256color"; got != want {
+	if got, want := p.userAgent("0.177.1", false), "codex_exec/0.177.1 (Mac OS 15.7.2; arm64) xterm-256color"; got != want {
 		t.Errorf("非生成 UA = %q，应为 %q", got, want)
 	}
-	if got, want := p.userAgent("0.177.1", true), "codex_cli_rs/0.177.1 (Mac OS 15.7.2; arm64) xterm-256color (codex_cli_rs; 0.177.1)"; got != want {
+	if got, want := p.userAgent("0.177.1", true), "codex_exec/0.177.1 (Mac OS 15.7.2; arm64) xterm-256color (codex_exec; 0.177.1)"; got != want {
 		t.Errorf("生成 UA = %q，应为 %q", got, want)
+	}
+}
+
+// TestCapturedUserAgents 锁住实抓的 UA：Windows CLI（codex exec）和 Windows VS Code 的生成请求 UA 必须逐字节等于
+// 2026-12-11 的实抓（见内部文档），后缀都是 (codex_exec; 版本)。改画像拼法时这里会第一时间拦下。
+func TestCapturedUserAgents(t *testing.T) {
+	cases := []struct{ id, want string }{
+		{"windows-cli", "codex_exec/0.177.1 (Windows 10.0.22631; x86_64) xterm-256color (codex_exec; 0.177.1)"},
+		{"windows-vscode", "codex_vscode/0.177.1 (Windows 10.0.22631; x86_64) xterm-256color (codex_exec; 0.177.1)"},
+	}
+	for _, c := range cases {
+		p := profilesByID[c.id]
+		if p == nil {
+			t.Fatalf("缺画像 %s", c.id)
+		}
+		if got := p.userAgent("0.177.1", true); got != c.want {
+			t.Errorf("%s 生成 UA = %q，应为 %q", c.id, got, c.want)
+		}
+	}
+}
+
+// TestProfileMatrix 核对画像全集：系统 × 身份共 9 个，默认是 linux-cli，captured 标记符合实抓情况。
+func TestProfileMatrix(t *testing.T) {
+	if len(clientProfiles) != 9 {
+		t.Fatalf("画像应有 9 个，实际 %d", len(clientProfiles))
+	}
+	if clientProfiles[0].id != defaultProfileID || defaultProfileID != "linux-cli" {
+		t.Fatalf("默认画像应为 linux-cli，第一个是 %s", clientProfiles[0].id)
+	}
+	captured := map[string]bool{
+		"linux-cli": true, "windows-cli": true, "macos-cli": true, "windows-vscode": true,
+	}
+	for _, p := range clientProfiles {
+		if p.httpFP == nil || p.wsFP == nil || p.wsFP != fpWSRustls {
+			t.Errorf("%s 指纹不对：http=%v ws=%v", p.id, p.httpFP, p.wsFP)
+		}
+		if p.captured != captured[p.id] {
+			t.Errorf("%s captured = %v，应为 %v", p.id, p.captured, captured[p.id])
+		}
+	}
+}
+
+// TestProfileResolution 核对按账号覆盖和全局默认的解析。
+func TestProfileResolution(t *testing.T) {
+	a := &Adapter{}
+	if got := a.profileFor(upstream.Account{}).id; got != "linux-cli" {
+		t.Errorf("无覆盖应用内置默认 linux-cli，得 %s", got)
+	}
+	if got := a.profileFor(upstream.Account{Settings: `{"profile":"windows-vscode"}`}).id; got != "windows-vscode" {
+		t.Errorf("覆盖应生效，得 %s", got)
+	}
+	if got := a.profileFor(upstream.Account{Settings: `{"profile":"nope"}`}).id; got != "linux-cli" {
+		t.Errorf("认不出的覆盖应回落默认，得 %s", got)
+	}
+	if err := a.SetDefaultProfile("macos-cli"); err != nil {
+		t.Fatalf("SetDefaultProfile: %v", err)
+	}
+	if got := a.profileFor(upstream.Account{}).id; got != "macos-cli" {
+		t.Errorf("改全局默认后无覆盖应用 macos-cli，得 %s", got)
+	}
+	if got := a.profileFor(upstream.Account{Settings: `{"profile":"linux-cli"}`}).id; got != "linux-cli" {
+		t.Errorf("覆盖应盖过全局默认，得 %s", got)
+	}
+	if err := a.SetDefaultProfile("nope"); err == nil {
+		t.Errorf("未知画像应报错")
+	}
+}
+
+// TestAccountProfileRoundTrip 核对画像写进／读出账号上游私有设置。
+func TestAccountProfileRoundTrip(t *testing.T) {
+	a := &Adapter{}
+	s, err := a.SetAccountProfile("", "windows-cli")
+	if err != nil || s != `{"profile":"windows-cli"}` {
+		t.Fatalf("SetAccountProfile: %q %v", s, err)
+	}
+	if got := a.AccountProfile(s); got != "windows-cli" {
+		t.Errorf("AccountProfile = %q，应为 windows-cli", got)
+	}
+	cleared, err := a.SetAccountProfile(s, "")
+	if err != nil || cleared != "" {
+		t.Fatalf("清除应得空串：%q %v", cleared, err)
+	}
+	if a.AccountProfile("") != "" {
+		t.Errorf("空设置应读出空画像")
+	}
+	if _, err := a.SetAccountProfile("", "nope"); err == nil {
+		t.Errorf("未知画像应报错")
 	}
 }
 
