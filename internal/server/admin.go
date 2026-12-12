@@ -62,6 +62,8 @@ type accountView struct {
 	GroupID int64 `json:"group_id"`
 	// Tags 是账号的标签，按添加先后排。
 	Tags []string `json:"tags"`
+	// Profile 是账号单独覆盖的客户端画像 ID，空串表示跟随全局默认（见客户端画像设置）。适配没有画像时一直为空。
+	Profile string `json:"profile"`
 }
 
 // modelView 是账号模型目录里的一个模型：ID、显示名和上下文窗口（输入、输出 token 上限，上游没给时为 0）。
@@ -166,7 +168,16 @@ func (s *Service) toAccountViewWith(a *store.Account, snap accountSnapshot) acco
 		ProxyPausedUntil:  unixMilli(snap.paused[a.ID]),
 		GroupID:           a.GroupID,
 		Tags:              a.Tags,
+		Profile:           s.accountProfileID(a.UpstreamSettings),
 	}
+}
+
+// accountProfileID 读出账号覆盖的客户端画像 ID；适配没有画像时为空。
+func (s *Service) accountProfileID(settings string) string {
+	if s.profiles == nil {
+		return ""
+	}
+	return s.profiles.AccountProfile(settings)
 }
 
 // unixMilli 把时间换成 Unix 毫秒，零值为 0。
@@ -215,6 +226,8 @@ type accountSettingsRequest struct {
 	GroupID *int64 `json:"group_id"`
 	// Tags 是账号的全部标签（整体替换），空数组表示清空。
 	Tags *[]string `json:"tags"`
+	// Profile 是账号单独覆盖的客户端画像 ID，空串表示清除覆盖、跟随全局默认。
+	Profile *string `json:"profile"`
 }
 
 func (s *Service) adminUpdateAccountSettings(w http.ResponseWriter, r *http.Request) {
@@ -230,9 +243,30 @@ func (s *Service) adminUpdateAccountSettings(w http.ResponseWriter, r *http.Requ
 		adminError(w, http.StatusBadRequest, "max_concurrency must be between 0 and 64 (0 follows the global default)")
 		return
 	}
-	if req.MaxConcurrency == nil && req.GroupID == nil && req.Tags == nil {
+	if req.MaxConcurrency == nil && req.GroupID == nil && req.Tags == nil && req.Profile == nil {
 		adminError(w, http.StatusBadRequest, "nothing to change")
 		return
+	}
+	// 画像的覆盖由适配把 ID 合并进账号的上游私有设置（通用层不认格式）；适配没有画像时不接受这个字段。
+	var upstreamSettings string
+	if req.Profile != nil {
+		if s.profiles == nil {
+			adminError(w, http.StatusBadRequest, "this upstream has no client profiles")
+			return
+		}
+		cur, err := s.store.GetAccount(r.Context(), s.enc, id)
+		if errors.Is(err, store.ErrNotFound) {
+			adminError(w, http.StatusNotFound, "account not found")
+			return
+		}
+		if err != nil {
+			adminError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if upstreamSettings, err = s.profiles.SetAccountProfile(cur.UpstreamSettings, *req.Profile); err != nil {
+			adminError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	var tags []string
 	if req.Tags != nil {
@@ -265,6 +299,9 @@ func (s *Service) adminUpdateAccountSettings(w http.ResponseWriter, r *http.Requ
 	if err == nil && req.Tags != nil {
 		err = s.store.SetAccountTags(r.Context(), id, tags)
 	}
+	if err == nil && req.Profile != nil {
+		err = s.store.SetAccountUpstreamSettings(r.Context(), id, upstreamSettings)
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		adminError(w, http.StatusNotFound, "account not found")
 		return
@@ -282,6 +319,9 @@ func (s *Service) adminUpdateAccountSettings(w http.ResponseWriter, r *http.Requ
 	}
 	if req.Tags != nil {
 		attrs = append(attrs, "tags", tags)
+	}
+	if req.Profile != nil {
+		attrs = append(attrs, "profile", *req.Profile)
 	}
 	slog.InfoContext(r.Context(), "已修改账号设置", attrs...)
 	s.reloadAccounts(r.Context())

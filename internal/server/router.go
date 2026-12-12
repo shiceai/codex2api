@@ -99,6 +99,8 @@ func (s *Service) Router() http.Handler {
 		r.Post("/settings/model-aliases/test", s.adminTestModelAlias)
 		r.Get("/settings/model-list", s.adminGetModelList)
 		r.Put("/settings/model-list", s.adminUpdateModelList)
+		r.Get("/settings/client-profiles", s.adminGetClientProfiles)
+		r.Put("/settings/client-profiles", s.adminUpdateClientProfiles)
 		r.Get("/settings/warmup", s.adminGetWarmup)
 		r.Put("/settings/warmup", s.adminUpdateWarmup)
 		r.Get("/settings/metering", s.adminGetMetering)

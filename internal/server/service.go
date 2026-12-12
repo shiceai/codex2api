@@ -36,6 +36,8 @@ type Service struct {
 	pingURL string
 	// versions 查官方客户端的最新版本（见 upstream.VersionChecker），适配没实现时为 nil，也没有这个后台任务。
 	versions upstream.VersionChecker
+	// profiles 是上游适配可选的客户端画像（见 upstream.ClientProfiler），适配没实现时为 nil（管理端隐藏该设置）。
+	profiles upstream.ClientProfiler
 	// trusted 是可信反代，adminAllow 是管理端白名单（空为不限），启动时从配置解析（见 clientip.go）。
 	trusted    []netip.Prefix
 	adminAllow []netip.Prefix
@@ -128,6 +130,7 @@ func NewService(ctx context.Context, cfg config.Config, st *store.Store, enc *cr
 		svc.pingURL = p.PingURL()
 	}
 	svc.versions, _ = up.(upstream.VersionChecker)
+	svc.profiles, _ = up.(upstream.ClientProfiler)
 	for _, name := range taskOrder {
 		if name == taskHubVersion && svc.versions == nil {
 			continue
@@ -158,6 +161,7 @@ func NewService(ctx context.Context, cfg config.Config, st *store.Store, enc *cr
 	if err := svc.loadScheduling(ctx); err != nil {
 		return nil, err
 	}
+	svc.loadClientProfileDefault(ctx)
 	if err := svc.loadWarmup(ctx); err != nil {
 		return nil, err
 	}
