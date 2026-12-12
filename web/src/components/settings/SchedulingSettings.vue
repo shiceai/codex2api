@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, errorMessage, type Scheduling, type SchedulingResponse, type StickyMode, type Strategy } from '@/api/client'
+import { api, errorMessage, type ClientProfiles, type Scheduling, type SchedulingResponse, type StickyMode, type Strategy } from '@/api/client'
 import { Switch } from '@/components/ui/switch'
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import SettingGrid from './SettingGrid.vue'
@@ -149,7 +149,17 @@ const saved = ref('') // 库里当前生效的设置（序列化后），用来�
 const error = ref('')
 const saving = ref(false)
 
-const dirty = computed(() => !!form.value && JSON.stringify(toApi(form.value)) !== saved.value)
+// 默认客户端画像单独一个接口，和调度设置一起由底部的保存条保存。上游没有画像时 profiles 为空，不显示那张卡片。
+const clientProfiles = ref<ClientProfiles>({ profiles: [], default: '' })
+const profileChoice = ref('')
+function applyProfiles(res: ClientProfiles) {
+  clientProfiles.value = res
+  profileChoice.value = res.default
+}
+
+const schedDirty = computed(() => !!form.value && JSON.stringify(toApi(form.value)) !== saved.value)
+const profileDirty = computed(() => profileChoice.value !== clientProfiles.value.default)
+const dirty = computed(() => schedDirty.value || profileDirty.value)
 const isDefault = computed(() => !!form.value && !!defaults.value && JSON.stringify(toApi(form.value)) === JSON.stringify(defaults.value))
 
 function inRange(v: number, lo: number, hi: number) {
@@ -199,12 +209,20 @@ onMounted(async () => {
     handle(e)
   }
 })
+onMounted(async () => {
+  try {
+    applyProfiles(await api.get<ClientProfiles>('/api/admin/settings/client-profiles'))
+  } catch {
+    // 取不到画像就不显示那张卡片，不影响调度设置。
+  }
+})
 
 async function save() {
   if (!form.value || problem.value) return
   saving.value = true
   try {
-    apply(await api.put<SchedulingResponse>('/api/admin/settings/scheduling', toApi(form.value)))
+    if (schedDirty.value) apply(await api.put<SchedulingResponse>('/api/admin/settings/scheduling', toApi(form.value)))
+    if (profileDirty.value) applyProfiles(await api.put<ClientProfiles>('/api/admin/settings/client-profiles', { default: profileChoice.value }))
   } catch (e) {
     toastError('保存账号调度失败', e)
   } finally {
@@ -279,6 +297,7 @@ const openModelOptions = computed(() => {
 
 function discard() {
   form.value = toForm(JSON.parse(saved.value))
+  profileChoice.value = clientProfiles.value.default
 }
 
 function restoreDefaults() {
@@ -286,7 +305,7 @@ function restoreDefaults() {
 }
 </script>
 
-<!-- 设置页"账号调度"标签：选号（选号方式、会话粘性）、并发、密钥排队、代理、流式、额度、重试与冷却、封禁保护。 -->
+<!-- 设置页"账号调度"标签：选号（选号方式、会话粘性）、并发、密钥排队、代理、客户端画像、流式、额度、重试与冷却、封禁保护。 -->
 <template>
   <div v-if="form" class="space-y-6">
     <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
@@ -354,6 +373,22 @@ function restoreDefaults() {
         </template>
         <SettingRow label="只用绑定了代理的账号" description="没绑代理的账号不参与调度" input-id="sched-require-proxy">
           <Switch id="sched-require-proxy" v-model="form.requireProxy" />
+        </SettingRow>
+      </SettingCard>
+
+      <SettingCard v-if="clientProfiles.profiles.length" title="客户端画像">
+        <template #info>
+          <p>画像是对上游呈现的官方 Codex CLI 跑在哪个系统上：TLS 握手和 User-Agent 都按这个系统，和官方客户端逐字节一致。</p>
+          <p>账号没单独指定时用这里的默认画像；单独指定在账号详情里改。内置默认是 Linux，和常见的部署主机一致。</p>
+          <p>同一个账号前后换系统，在上游看来是异常的。已经在用的账号别频繁改，新号导入前定好。</p>
+        </template>
+        <SettingRow label="默认画像" description="改了以后跟随默认的账号会一起换系统">
+          <Select v-model="profileChoice">
+            <SelectTrigger class="w-48 max-w-full" aria-label="默认客户端画像"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem v-for="p in clientProfiles.profiles" :key="p.id" :value="p.id">{{ p.label }}</SelectItem>
+            </SelectContent>
+          </Select>
         </SettingRow>
       </SettingCard>
 

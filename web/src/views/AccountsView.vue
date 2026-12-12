@@ -12,6 +12,7 @@ import {
   type AccountGroup,
   type AccountList,
   type AccountState,
+  type ClientProfiles,
   type Proxy,
   type RecheckResult,
   type TierConcurrency,
@@ -255,9 +256,19 @@ async function loadGroups() {
     // 分组只在筛选、改分组时用，取不到不影响账号列表
   }
 }
+// clientProfiles 是可选的客户端画像和全局默认，账号详情里改画像时用。
+const clientProfiles = ref<ClientProfiles>({ profiles: [], default: '' })
+async function loadClientProfiles() {
+  try {
+    clientProfiles.value = await api.get<ClientProfiles>('/api/admin/settings/client-profiles')
+  } catch {
+    // 画像只在账号详情里改画像时用，取不到不影响账号列表
+  }
+}
 async function load() {
   loadProxies()
   loadGroups()
+  loadClientProfiles()
   try {
     const res = await api.get<AccountList>('/api/admin/accounts')
     accounts.value = res.accounts ?? []
@@ -776,6 +787,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
       :proxies="proxies"
       :groups="groups"
       :tag-suggestions="tags"
+      :client-profiles="clientProfiles"
       @sync="sync"
       @changed="load"
       @models="modelsOf = detail"

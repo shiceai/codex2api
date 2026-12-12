@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { KeyRound, RefreshCw, Stethoscope } from '@lucide/vue'
-import { api, type Account, type AccountGroup, type AccountStats, type Proxy, type WarmupState } from '@/api/client'
+import { api, type Account, type AccountGroup, type AccountStats, type ClientProfiles, type Proxy, type WarmupState } from '@/api/client'
 import AccountGroupPicker from './AccountGroupPicker.vue'
 import AccountTagsPicker from './AccountTagsPicker.vue'
 import { cn, fmtAgo, fmtDuration, fmtNum, fmtShortTime, fmtSpan, fmtTime } from '@/lib/utils'
@@ -23,6 +23,7 @@ import UsageDetailDialog from '@/components/usage/UsageDetailDialog.vue'
 import ProbeDialog from './ProbeDialog.vue'
 import AccountProxyPicker from './AccountProxyPicker.vue'
 import AccountConcurrencyPicker from './AccountConcurrencyPicker.vue'
+import AccountProfilePicker from './AccountProfilePicker.vue'
 
 // 账号详情：在账号列表点账号打开（右侧面板，手机上占满）。先是当前状态（额度窗口、冷却），再是所选时间范围内的
 // 调用情况（按每次上游尝试统计：次数、成功率、平均耗时、各模型明细、最近错误，错误可打开调用详情），最后是账号信息。
@@ -41,6 +42,8 @@ const props = defineProps<{
   proxies: Proxy[]
   groups: AccountGroup[]
   tagSuggestions: string[]
+  // clientProfiles 是可选的客户端画像和全局默认，上游没有画像时 profiles 为空（不显示这一行）。
+  clientProfiles: ClientProfiles
 }>()
 // changed：检测改变了账号状态（冷却、停用、启用），列表要刷新。
 const emit = defineEmits<{ sync: [id: number]; changed: []; models: []; quota: []; reauthorize: [] }>()
@@ -288,6 +291,19 @@ const concurrencyText = computed(() =>
                   <AccountProxyPicker :account="shown" :proxies="proxies" class="-ml-1.5" @changed="emit('changed')" />
                   <span v-if="shown.proxy" class="truncate text-muted-foreground">{{ shown.proxy.name }}</span>
                 </dd>
+                <template v-if="clientProfiles.profiles.length">
+                  <!-- 对上游呈现的客户端（跑在哪个系统上），点击修改，选了立即保存 -->
+                  <dt class="text-muted-foreground">客户端画像</dt>
+                  <dd>
+                    <AccountProfilePicker
+                      :account="shown"
+                      :profiles="clientProfiles.profiles"
+                      :default-profile="clientProfiles.default"
+                      class="-ml-1.5"
+                      @changed="emit('changed')"
+                    />
+                  </dd>
+                </template>
                 <template v-if="shown.status !== 'enabled' && shown.disabled_reason">
                   <dt class="text-muted-foreground">停用原因</dt>
                   <dd class="wrap-anywhere">{{ shown.disabled_reason }}</dd>

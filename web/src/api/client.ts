@@ -243,6 +243,18 @@ export interface Account {
   // group_id 是所在的分组（0 为未分组），名称从分组列表取；tags 是标签，按添加先后排，只用来筛选和备注。
   group_id: number
   tags: string[]
+  // profile 是账号单独覆盖的客户端画像 ID，空串表示跟随全局默认（见 ClientProfiles）。
+  profile: string
+}
+// ClientProfile 是一个客户端画像：对上游呈现的官方客户端身份（跑在哪个系统上，决定 TLS 握手和 UA）。
+export interface ClientProfile {
+  id: string
+  label: string
+}
+// ClientProfiles 是可选画像和全局默认（GET/PUT /api/admin/settings/client-profiles）；上游没有画像时 profiles 为空。
+export interface ClientProfiles {
+  profiles: ClientProfile[]
+  default: string
 }
 // AccountGroup 是账号分组：Key 选了可用分组时只用这些分组的账号。accounts、keys 是分到这个组的账号数、选了它的 Key 数。
 export interface AccountGroup {

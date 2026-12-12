@@ -12,6 +12,8 @@ import type {
   AccountUsage,
   AccountStats,
   ApiKey,
+  ClientProfile,
+  ClientProfiles,
   ApiKeySettings,
   Cooldown,
   HealthBucket,
@@ -157,7 +159,7 @@ function newAccount(id: number, email: string, name: string, proxyId: number, ex
     id, email, name, hint: `${hex(4)}…${hex(4)}`, plan: 'Plus', tier: 'pro', plan_expires_at: start + between(10, 28) * DAY, status: 'enabled',
     max_concurrency: 0, cooldowns: [], models: catalog.models, models_refreshed_at: start - between(2, 14) * MIN,
     proxy_id: proxyId, proxy_paused_until: 0, ...quota(between(40, 95) / 100, between(30, 90) / 100), synced_at: start - between(1, 5) * DAY,
-    created_at: start - between(5, 9) * DAY, group_id: 0, tags: [], quota_settings: {}, ...extra,
+    created_at: start - between(5, 9) * DAY, group_id: 0, tags: [], quota_settings: {}, profile: '', ...extra,
   }
 }
 let accounts: DemoAccount[] = [
@@ -165,6 +167,7 @@ let accounts: DemoAccount[] = [
   newAccount(2, 'bob@example.com', 'Bob', 2, {
     group_id: 1, tags: ['主力'], ...quota(0.55, 0.71),
     max_concurrency: 5,
+    profile: 'windows-cli',
     // 订阅 3 天后到期：账号页标出"订阅 N 天后到期"
     plan_expires_at: start + 3 * DAY + 5 * HOUR,
     // Opus 限流：这个模型冷却几分钟，其它模型照常可用
@@ -1042,6 +1045,7 @@ on('PUT', '/accounts/(\\d+)/settings', (m, _q, b) => {
   if (b.max_concurrency !== undefined) a.max_concurrency = Math.max(0, Number(b.max_concurrency) || 0)
   if (b.group_id !== undefined) a.group_id = groupIdOrFail(Number(b.group_id) || 0)
   if (b.tags !== undefined) a.tags = demoTags(b.tags as string[])
+  if (b.profile !== undefined) a.profile = profileOrFail(String(b.profile))
   return { account: accountView(a) }
 })
 on('PUT', '/accounts/(\\d+)/proxy', (m, _q, b) => {
@@ -1439,6 +1443,27 @@ on('PUT', '/settings/scheduling', (_m, _q, b): SchedulingResponse => {
   scheduling.concurrency = scheduling.concurrency_pro
   scheduling.sticky = scheduling.sticky_mode !== 'off'
   return { settings: scheduling, defaults: schedulingDefaults }
+})
+
+// 客户端画像：和服务端一样是三系统的 CLI，内置默认 Linux。
+const clientProfileList: ClientProfile[] = [
+  { id: 'linux-cli', label: 'Linux · CLI' },
+  { id: 'windows-cli', label: 'Windows · CLI' },
+  { id: 'macos-cli', label: 'macOS · CLI' },
+]
+let clientProfileDefault = 'linux-cli'
+const clientProfilesView = (): ClientProfiles => ({ profiles: clientProfileList, default: clientProfileDefault })
+// profileOrFail 校验画像 ID：空串表示跟随默认，认不出的报错（同服务端）。
+function profileOrFail(id: string): string {
+  if (id && !clientProfileList.some((p) => p.id === id)) fail(400, `codex: 未知客户端画像 "${id}"`)
+  return id
+}
+on('GET', '/settings/client-profiles', clientProfilesView)
+on('PUT', '/settings/client-profiles', (_m, _q, b) => {
+  const id = String(b.default ?? '')
+  if (!id) fail(400, 'codex: 未知客户端画像 ""')
+  clientProfileDefault = profileOrFail(id)
+  return clientProfilesView()
 })
 
 on('GET', '/settings/warmup', (): WarmupResponse => ({ settings: warmup }))
