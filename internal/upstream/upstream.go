@@ -130,9 +130,9 @@ type Request struct {
 	// ClientWebSocket 为 true 时客户端经 WebSocket 连进来（见入站的 Responses WebSocket），响应头回不给客户端：
 	// 要回给客户端的东西（如会话状态）由适配写成事件流里的事件，ClientHeader 通用层不转。
 	ClientWebSocket bool
-	// WSClient 是适配走 WebSocket 时该用的 HTTP 客户端：WebSocket 的 TLS 指纹和 HTTP 的不同（rustls 对系统 TLS），
-	// 所以和发 HTTP 用的客户端分开。适配不用 WebSocket、或通用层没设时为 nil，适配回落到 HTTP 用的客户端。
-	WSClient *http.Client
+	// Route 是这次出网的出口（含代理和 TLS 指纹）。适配用它走 WebSocket（Route.WS，指纹和 HTTP 不同）、或自己写
+	// HTTP/1.1 请求（Route.PostOrdered，复刻官方的请求头顺序）。通用层没设时为 nil，适配回落到 hc 和 net/http。
+	Route *outbound.Route
 }
 
 // Call 是一次 Send 的结果。

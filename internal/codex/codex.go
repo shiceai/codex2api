@@ -260,10 +260,10 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Accoun
 	h := http.Header{}
 	a.generationHeaders(h, c, req, sent, acc.ID)
 	if req.WebSocket && req.Conversation != "" {
-		// WebSocket 的 TLS 指纹和 HTTP 不同，用通用层给的 WS 客户端；没给时回落到 HTTP 用的客户端。
+		// WebSocket 的 TLS 指纹和 HTTP 不同，用出口的 WS 客户端；没给出口时回落到 HTTP 用的客户端。
 		wsClient := hc
-		if req.WSClient != nil {
-			wsClient = req.WSClient
+		if req.Route != nil {
+			wsClient = req.Route.WS
 		}
 		if call, ok, err := a.sendWS(ctx, wsClient, acc, req, sent, h); ok {
 			return call, err
@@ -277,14 +277,10 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Accoun
 	if err != nil {
 		return nil, err
 	}
-	resp, conn, err := outbound.PostConn(ctx, hc, a.backendURL(responsesPath), compressed, func(rh http.Header) {
-		for k, v := range h {
-			rh[k] = v
-		}
-		rh.Set("Accept", "text/event-stream")
-		rh.Set("Content-Type", "application/json")
-		rh.Set("Content-Encoding", "zstd")
-	})
+	h.Set("Accept", "text/event-stream")
+	h.Set("Content-Type", "application/json")
+	h.Set("Content-Encoding", "zstd")
+	resp, conn, err := a.postGeneration(ctx, hc, req, compressed, h)
 	if err != nil {
 		return nil, err
 	}

@@ -942,7 +942,7 @@ func (r *Relay) callAccount(ctx context.Context, cfg *runtimeConfig, lease *pool
 	}
 	up, err := r.up.Send(callCtx, rt.Data, acc, tok, &upstream.Request{Model: lease.Model, Body: req.Body, Native: native, Header: req.Header,
 		Conversation: conversationID(req.APIKeyID, req.Session), WebSocket: cfg.policy.UpstreamWebSocket,
-		WebSocketWait: cfg.policy.UpstreamWebSocketWait, ClientWebSocket: req.ClientWebSocket, WSClient: rt.WS})
+		WebSocketWait: cfg.policy.UpstreamWebSocketWait, ClientWebSocket: req.ClientWebSocket, Route: rt})
 	headerArrived()
 	if err != nil {
 		cancel()

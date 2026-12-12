@@ -1,0 +1,128 @@
+package codex
+
+// 生成请求的 HTTP 发送：有出口（带代理和 TLS 指纹）时自己写 HTTP/1.1，请求头顺序和大小写照官方 CLI 实抓；没出口时
+// （测试、没接指纹）回落到 net/http。实抓见内部文档：HTTP 生成请求的头全小写、顺序固定、不带 version、Host 和
+// Content-Length 在最后，accept-encoding 是 zstd,gzip。
+
+import (
+	"compress/gzip"
+	"context"
+	"io"
+	"net/http"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/klauspost/compress/zstd"
+
+	"github.com/shiceai/codex2api/internal/outbound"
+	"github.com/shiceai/codex2api/internal/upstream"
+)
+
+// httpGenHeaderOrder 是 HTTP 生成请求的请求头顺序（全小写，实抓）；host、content-length 最后由 orderedGenHeaders 补，
+// 不在这里。version 官方在 HTTP 生成请求里不带（WebSocket 握手才带），所以不列。
+var httpGenHeaderOrder = []string{
+	"x-codex-exclude-stream-fields", "x-codex-exclude", "x-codex-beta-features", "x-codex-window-id",
+	"x-codex-turn-metadata", "x-openai-internal-codex-responses-lite", "x-codex-routing-hint",
+	"x-codex-installation-id", "x-client-request-id", "session-id", "thread-id",
+	"accept", "content-encoding", "content-type", "authorization", "chatgpt-account-id",
+	"originator", "user-agent", "accept-encoding", "cookie",
+}
+
+// postGeneration 发生成请求的 HTTP 部分。有出口时自己写 HTTP/1.1（照实抓的请求头顺序），响应按 Content-Encoding 解压；
+// 没出口时回落到 net/http（它自己处理 gzip）。返回的响应体已解压。
+func (a *Adapter) postGeneration(ctx context.Context, hc *http.Client, req *upstream.Request, body []byte, h http.Header) (*http.Response, outbound.ConnInfo, error) {
+	u := a.backendURL(responsesPath)
+	if req.Route == nil {
+		return outbound.PostConn(ctx, hc, u, body, func(rh http.Header) {
+			for k, v := range h {
+				rh[k] = v
+			}
+		})
+	}
+	h.Set("Accept-Encoding", "zstd,gzip") // 实抓；自己读响应，按 Content-Encoding 解压
+	host := ""
+	if pu, err := url.Parse(u); err == nil {
+		host = pu.Host
+	}
+	resp, conn, err := req.Route.PostOrdered(ctx, http.MethodPost, u, body, orderedGenHeaders(h, host, len(body)))
+	if err != nil {
+		return nil, conn, err
+	}
+	dec, err := decodeBody(resp.Header.Get("Content-Encoding"), resp.Body)
+	if err != nil {
+		resp.Body.Close()
+		return nil, conn, err
+	}
+	resp.Body = dec
+	return resp, conn, nil
+}
+
+// orderedGenHeaders 把 h 整理成 HTTP 生成请求的有序请求头：先按 httpGenHeaderOrder 的顺序取存在的头，再把其余转发的头
+// （如 x-openai-subagent）按名字排在 host 前，最后补 host、content-length。名字一律小写。version 不带。
+func orderedGenHeaders(h http.Header, host string, bodyLen int) []outbound.Header {
+	placed := map[string]bool{"version": true, "host": true, "content-length": true}
+	out := make([]outbound.Header, 0, len(h)+2)
+	for _, name := range httpGenHeaderOrder {
+		placed[name] = true
+		if v := h.Get(name); v != "" {
+			out = append(out, outbound.Header{Name: name, Value: v})
+		}
+	}
+	var extra []string
+	for name := range h {
+		if lc := strings.ToLower(name); !placed[lc] {
+			extra = append(extra, lc)
+		}
+	}
+	sort.Strings(extra)
+	for _, lc := range extra {
+		out = append(out, outbound.Header{Name: lc, Value: h.Get(lc)})
+	}
+	out = append(out, outbound.Header{Name: "host", Value: host})
+	out = append(out, outbound.Header{Name: "content-length", Value: strconv.Itoa(bodyLen)})
+	return out
+}
+
+// decodeBody 按响应的 Content-Encoding 包一层解压（我们 accept 了 zstd、gzip）；没有或认不出时原样返回。关闭时连同
+// 底层响应体一起关（底层关闭会关连接）。
+func decodeBody(encoding string, body io.ReadCloser) (io.ReadCloser, error) {
+	switch strings.ToLower(strings.TrimSpace(encoding)) {
+	case "", "identity":
+		return body, nil
+	case "gzip":
+		gz, err := gzip.NewReader(body)
+		if err != nil {
+			return nil, err
+		}
+		return &wrapBody{r: gz, closers: []io.Closer{gz, body}}, nil
+	case "zstd":
+		d, err := zstd.NewReader(body)
+		if err != nil {
+			return nil, err
+		}
+		rc := d.IOReadCloser()
+		return &wrapBody{r: rc, closers: []io.Closer{rc, body}}, nil
+	default:
+		return body, nil
+	}
+}
+
+// wrapBody 是解压后的响应体：读解压流，关闭时按顺序关解压器和底层响应体。
+type wrapBody struct {
+	r       io.Reader
+	closers []io.Closer
+}
+
+func (b *wrapBody) Read(p []byte) (int, error) { return b.r.Read(p) }
+
+func (b *wrapBody) Close() error {
+	var err error
+	for _, c := range b.closers {
+		if e := c.Close(); err == nil {
+			err = e
+		}
+	}
+	return err
+}
