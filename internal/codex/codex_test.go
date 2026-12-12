@@ -57,6 +57,7 @@ type fakeBackend struct {
 	authCode     string
 	authVerifier string
 	lastForm     url.Values
+	tokenUA      string // 最近一次 /oauth/token 请求的 User-Agent
 }
 
 func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -64,6 +65,7 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	switch r.URL.Path {
 	case "/oauth/token":
+		f.tokenUA = r.Header.Get("User-Agent")
 		if strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
 			_ = r.ParseForm()
 			f.lastForm = r.PostForm
@@ -539,6 +541,42 @@ func TestOAuthLogin(t *testing.T) {
 	var fail *upstream.Failure
 	if !errors.As(err, &fail) || fail.Kind != upstream.KindClientError || !strings.Contains(fail.Message, "invalid_grant") {
 		t.Fatalf("授权码不对应是请求本身的问题：%v", err)
+	}
+}
+
+// 重新授权：换令牌和导入的请求用目标账号自己的画像（和出口的 TLS 指纹一致），不用全局默认。
+func TestReauthorizeUsesAccountProfile(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	f := &fakeBackend{authCode: "code-1", authVerifier: "verifier-1"}
+	f.newAccess = accessToken(t, now.Add(10*24*time.Hour), "plus")
+	a, hc := newTestAdapter(t, f, now)
+	ctx := context.Background()
+	_, session, err := a.AuthURL("st-1", "verifier-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := a.SetAccountProfile("", "windows-cli")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cred, err := a.Exchange(ctx, hc, "code-1", "verifier-1", session, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.tokenUA, "(Windows 10.0.22631; x86_64)") || !strings.HasPrefix(f.tokenUA, loginOriginator+"/") {
+		t.Fatalf("换令牌的 UA 应是目标账号的 Windows 画像：%q", f.tokenUA)
+	}
+	if _, err := a.Import(ctx, hc, cred, settings); err != nil {
+		t.Fatal(err)
+	}
+	if ua := f.lastHeader.Get("User-Agent"); !strings.Contains(ua, "(Windows 10.0.22631; x86_64)") {
+		t.Fatalf("导入时的 UA 应是目标账号的 Windows 画像：%q", ua)
+	}
+	if _, err := a.Exchange(ctx, hc, "code-1", "verifier-1", session, ""); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.tokenUA, "(Debian 12.0.0; x86_64)") {
+		t.Fatalf("新账号换令牌应用默认画像：%q", f.tokenUA)
 	}
 }
 

@@ -80,7 +80,7 @@ func surfaceStableID(installation string) (string, error) {
 }
 
 // Exchange 用授权码换令牌，返回能交给 Import 的凭据（三个令牌加安装身份）。
-func (a *Adapter) Exchange(ctx context.Context, hc *http.Client, code, verifier, session, _ string) (string, error) {
+func (a *Adapter) Exchange(ctx context.Context, hc *http.Client, code, verifier, session, settings string) (string, error) {
 	form := url.Values{
 		"grant_type":    {"authorization_code"},
 		"client_id":     {oauthClientID},
@@ -92,7 +92,7 @@ func (a *Adapter) Exchange(ctx context.Context, hc *http.Client, code, verifier,
 		h.Set("Content-Type", "application/x-www-form-urlencoded")
 		h.Set("Accept", "application/json")
 		h.Set("Originator", loginOriginator)
-		h.Set("User-Agent", a.globalDefaultProfile().userAgentAs(loginOriginator, a.ClientVersion(), false))
+		h.Set("User-Agent", a.profileFor(upstream.Account{Settings: settings}).userAgentAs(loginOriginator, a.ClientVersion(), false))
 	})
 	if err != nil {
 		return "", err

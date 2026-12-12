@@ -101,7 +101,7 @@ func (a *Adapter) clock() time.Time {
 
 // Import 认出粘贴的凭据（见 parseImport）：没有 access token 或它已过期时用 refresh token 换一份，从令牌里认出账号，
 // 生成安装身份（凭据里带了的沿用），再取模型目录和额度作为第一份快照。
-func (a *Adapter) Import(ctx context.Context, hc *http.Client, raw, _ string) (*upstream.Imported, error) {
+func (a *Adapter) Import(ctx context.Context, hc *http.Client, raw, settings string) (*upstream.Imported, error) {
 	t, err := parseImport(raw)
 	if err != nil {
 		return nil, err
@@ -111,8 +111,8 @@ func (a *Adapter) Import(ctx context.Context, hc *http.Client, raw, _ string) (*
 	if c.InstallationID == "" {
 		c.InstallationID = newInstallationID()
 	}
-	// 导入时账号还没入库（没有按账号的画像覆盖），用全局默认画像的身份。
-	p := a.globalDefaultProfile()
+	// 新账号还没有按账号的画像覆盖，用全局默认画像；重新授权时用这个账号自己的画像。
+	p := a.profileFor(upstream.Account{Settings: settings})
 	exp := expiry(c.AccessToken)
 	switch {
 	case isPAT(c.AccessToken):
