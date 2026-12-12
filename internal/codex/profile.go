@@ -29,7 +29,7 @@ var (
 	fpHTTPOpenSSL         = mustFingerprint("codex-http-openssl", helloHTTPOpenSSL)                 // Linux：OpenSSL，TLS 1.3，t13d301100
 	fpHTTPSChannel        = mustFingerprint("codex-http-schannel", helloHTTPSChannel)               // Windows：SChannel，TLS 1.2，t12d180700
 	fpHTTPSecureTransport = mustFingerprint("codex-http-securetransport", helloHTTPSecureTransport) // macOS：SecureTransport，TLS 1.2，t12d220700
-	fpWSRustls            = mustFingerprint("codex-ws-rustls", helloWSRustls)                       // 所有系统：rustls，TLS 1.3，t13d101000
+	fpWSRustls            = rustlsFingerprint("codex-ws-rustls", helloWSRustls)                     // 所有系统：rustls，TLS 1.3，t13d101000
 )
 
 // clientProfile 是一份画像：UA 的系统段加该系统的 TLS 指纹（HTTP 按系统、WebSocket 共用 rustls）。版本号不在画像里，
@@ -174,4 +174,12 @@ func mustFingerprint(id, raw string) *outbound.Fingerprint {
 		panic("codex: 内置 ClientHello " + id + " 无法解码：" + err.Error())
 	}
 	return &outbound.Fingerprint{ID: id, Raw: b}
+}
+
+// rustlsFingerprint 同 mustFingerprint，但每次握手按 rustls 的规则重排扩展：官方客户端的 rustls 每个连接换一个顺序
+// （实抓的几条 WebSocket 握手顺序各不相同）。
+func rustlsFingerprint(id, raw string) *outbound.Fingerprint {
+	fp := mustFingerprint(id, raw)
+	fp.RustlsOrder = true
+	return fp
 }

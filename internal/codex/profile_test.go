@@ -5,17 +5,23 @@ package codex
 // JA4 的算法按 FoxIO 的定义就地实现（TCP 上的 TLS），只取算 JA4 要用的字段。
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	utls "github.com/refraction-networking/utls"
 
+	"github.com/shiceai/codex2api/internal/outbound"
 	"github.com/shiceai/codex2api/internal/upstream"
 )
 
@@ -351,4 +357,88 @@ func ja4(msg []byte) string {
 		return hex.EncodeToString(sum[:])[:12]
 	}
 	return a + "_" + hash(cb) + "_" + hash(ec)
+}
+
+// WebSocket 的 rustls 指纹经出口真正拨号时，每条连接都换一个扩展顺序（和官方 rustls 一样），JA4 不变；HTTP 的 OpenSSL
+// 指纹顺序固定（OpenSSL 不打乱）。本地监听只收 ClientHello 就断开，握手失败是预期的。
+func TestFingerprintOrderPerConnection(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	hellos := make(chan []byte, 32)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			msg, err := readHello(c)
+			c.Close()
+			if err == nil {
+				hellos <- msg
+			}
+		}
+	}()
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	target := "https://localhost:" + port + "/"
+	rt, err := outbound.NewRoutes().GetFP("", fpHTTPOpenSSL, fpWSRustls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orders := func(hc *http.Client, want string) int {
+		seen := map[string]bool{}
+		for range 8 {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+			if resp, err := hc.Do(req); err == nil {
+				resp.Body.Close()
+			}
+			cancel()
+			var msg []byte
+			select {
+			case msg = <-hellos:
+			case <-time.After(3 * time.Second):
+				t.Fatal("没收到 ClientHello")
+			}
+			if got := ja4(msg); got != want {
+				t.Fatalf("JA4 = %s，应为 %s", got, want)
+			}
+			h, err := parseClientHello(msg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			seen[fmt.Sprint(h.extTypes())] = true
+		}
+		return len(seen)
+	}
+	if n := orders(rt.WS, "t13d101000_61a7ad8aa9b6_0d308c48d2a3"); n < 2 {
+		t.Fatalf("WebSocket 的 rustls 握手 8 次应出现不同的扩展顺序，只有 %d 种", n)
+	}
+	if n := orders(rt.Data, "t13d301100_1d37bd780c83_8e6e362c5eac"); n != 1 {
+		t.Fatalf("HTTP 的 OpenSSL 握手扩展顺序应固定，出现了 %d 种", n)
+	}
+}
+
+// readHello 从连接上读出一条 ClientHello 握手消息（不含记录头，可能跨多条记录）。
+func readHello(c net.Conn) ([]byte, error) {
+	_ = c.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var msg []byte
+	for {
+		hdr := make([]byte, 5)
+		if _, err := io.ReadFull(c, hdr); err != nil {
+			return nil, err
+		}
+		rec := make([]byte, binary.BigEndian.Uint16(hdr[3:5]))
+		if _, err := io.ReadFull(c, rec); err != nil {
+			return nil, err
+		}
+		msg = append(msg, rec...)
+		if len(msg) >= 4 {
+			if want := 4 + (int(msg[1])<<16 | int(msg[2])<<8 | int(msg[3])); len(msg) >= want {
+				return msg[:want], nil
+			}
+		}
+	}
 }
