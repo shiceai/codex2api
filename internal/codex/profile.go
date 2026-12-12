@@ -94,11 +94,12 @@ func (a *Adapter) Fingerprints(acc upstream.Account) (http, ws *outbound.Fingerp
 
 var _ upstream.ClientProfiler = (*Adapter)(nil)
 
-// ClientProfiles 列出全部可选画像（实现 upstream.ClientProfiler）。
+// ClientProfiles 列出全部可选画像（实现 upstream.ClientProfiler），UA 是生成请求的（按当前客户端版本）。
 func (a *Adapter) ClientProfiles() []upstream.ClientProfile {
+	v := a.ClientVersion()
 	out := make([]upstream.ClientProfile, len(clientProfiles))
 	for i, p := range clientProfiles {
-		out[i] = upstream.ClientProfile{ID: p.id, Label: p.label}
+		out[i] = upstream.ClientProfile{ID: p.id, Label: p.label, UserAgent: p.userAgent(v, true)}
 	}
 	return out
 }

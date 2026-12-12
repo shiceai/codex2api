@@ -117,7 +117,25 @@ func TestCapturedUserAgent(t *testing.T) {
 	}
 }
 
-// TestLoginUserAgent 核对登录的 UA 用登录的客户端名，系统段仍跟画像。
+// TestClientProfilesUserAgent 核对给管理端的画像列表带生成请求的 UA，版本跟着现在声明的客户端版本。
+func TestClientProfilesUserAgent(t *testing.T) {
+	a := &Adapter{}
+	a.UseVersion("0.177.1")
+	ps := a.ClientProfiles()
+	if len(ps) != len(clientProfiles) {
+		t.Fatalf("画像数 = %d，应为 %d", len(ps), len(clientProfiles))
+	}
+	want := "codex_exec/0.177.1 (Windows 10.0.22631; x86_64) xterm-256color (codex_exec; 0.177.1)"
+	for _, p := range ps {
+		if p.ID == "windows-cli" && p.UserAgent != want {
+			t.Errorf("windows-cli 的 UA = %q，应为 %q", p.UserAgent, want)
+		}
+		if p.UserAgent == "" {
+			t.Errorf("%s 没带 UA", p.ID)
+		}
+	}
+}
+
 // TestProfileList 核对画像列表：三系统的 CLI，第一个是默认 linux-cli，WebSocket 都用 rustls。
 func TestProfileList(t *testing.T) {
 	ids := make([]string, len(clientProfiles))
