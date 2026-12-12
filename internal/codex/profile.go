@@ -49,9 +49,9 @@ var clientProfiles = []*clientProfile{
 	{id: "windows-cli", label: "Windows · CLI", originator: clientOriginator, osType: "Windows", osVersion: "10.0.22631", arch: "x86_64", terminal: "xterm-256color", httpFP: fpHTTPSChannel, wsFP: fpWSRustls},
 }
 
-// defaultProfileID 是全局默认画像：macOS CLI（参考官方默认"看起来像 Mac"的取向；画像不改 TLS，部署在哪都一致）。
-// 全局默认将来做成设置，补上 Desktop 画像后默认改成 macOS Desktop。
-const defaultProfileID = "macos-cli"
+// defaultProfileID 是全局默认画像：Linux CLI，和部署主机的实际系统一致（握手是 Linux OpenSSL、UA 是 Debian）。
+// 全局默认将来做成设置，用户可改成别的画像。
+const defaultProfileID = "linux-cli"
 
 var profilesByID = func() map[string]*clientProfile {
 	m := make(map[string]*clientProfile, len(clientProfiles))
