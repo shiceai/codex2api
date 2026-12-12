@@ -9,12 +9,12 @@ import (
 	"bufio"
 	"compress/gzip"
 	"context"
-	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,10 +23,11 @@ import (
 
 type headerOrderKey struct{}
 
-// WithHeaderOrder 让带着这个 ctx 的请求（https、没有请求体）经出口的客户端发出时按 names 的顺序、原样大小写写请求头：
-// 每个名字取 req.Header 里同名（不分大小写）的值，没有就跳过；名字是 host（任意大小写）的位置写 Host。req.Header 里
-// 没列到的头按小写名字排在最后，names 里没有 host 时 Host 也放最后。不再自动加任何头（net/http 会补 User-Agent、
-// Accept-Encoding）。每次新拨一条连接，不复用；响应按 Content-Encoding（gzip、zstd）解压。
+// WithHeaderOrder 让带着这个 ctx 的 https 请求经出口的客户端发出时按 names 的顺序、原样大小写写请求头：每个名字取
+// req.Header 里同名（不分大小写）的值，没有就跳过；名字是 host、content-length（任意大小写）的位置写 Host 和请求体
+// 长度（没有请求体时不写）。req.Header 里没列到的头按小写名字排在后面，没列 host、content-length 时它们放最后。
+// 不再自动加任何头（net/http 会补 User-Agent、Accept-Encoding）。每次新拨一条连接，不复用；响应按 Content-Encoding
+// （gzip、zstd）解压。
 func WithHeaderOrder(ctx context.Context, names []string) context.Context {
 	return context.WithValue(ctx, headerOrderKey{}, names)
 }
@@ -47,28 +48,35 @@ func (t *orderedTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	if !ok || req.URL.Scheme != "https" {
 		return t.base.RoundTrip(req)
 	}
+	var body []byte
+	bodyLen := -1
 	if req.Body != nil && req.Body != http.NoBody {
+		b, err := io.ReadAll(req.Body)
 		req.Body.Close()
-		return nil, errors.New("按顺序写请求头的请求不能带请求体")
+		if err != nil {
+			return nil, &NotSentError{Err: err}
+		}
+		body, bodyLen = b, len(b)
 	}
 	ctx := req.Context()
 	conn, err := t.dial(ctx, "tcp", canonicalAddr(req.URL))
 	if err != nil {
 		return nil, &NotSentError{Err: err}
 	}
-	return roundTripOrdered(ctx, conn, req, orderHeaders(req, names))
+	return roundTripOrdered(ctx, conn, req, orderHeaders(req, names, bodyLen), body)
 }
 
 // CloseIdleConnections 关掉 base 的空闲连接（自己发的请求不留连接）。
 func (t *orderedTransport) CloseIdleConnections() { t.base.CloseIdleConnections() }
 
-// orderHeaders 按 names 排好 req 的请求头（规则见 WithHeaderOrder）。
-func orderHeaders(req *http.Request, names []string) []Header {
+// orderHeaders 按 names 排好 req 的请求头（规则见 WithHeaderOrder）。bodyLen 是请求体长度，-1 表示没有请求体。
+func orderHeaders(req *http.Request, names []string, bodyLen int) []Header {
 	host := req.Host
 	if host == "" {
 		host = req.URL.Host
 	}
 	used := map[string]bool{}
+	wroteLen := false
 	var out []Header
 	for _, name := range names {
 		lc := strings.ToLower(name)
@@ -76,14 +84,22 @@ func orderHeaders(req *http.Request, names []string) []Header {
 			continue
 		}
 		used[lc] = true
-		if lc == "host" {
+		switch lc {
+		case "host":
 			out = append(out, Header{Name: name, Value: host})
+			continue
+		case "content-length":
+			if bodyLen >= 0 {
+				out = append(out, Header{Name: name, Value: strconv.Itoa(bodyLen)})
+				wroteLen = true
+			}
 			continue
 		}
 		for _, v := range req.Header.Values(name) {
 			out = append(out, Header{Name: name, Value: v})
 		}
 	}
+	used["content-length"] = true // 长度按请求体算，不取 req.Header 里的
 	var extra []string
 	for k := range req.Header {
 		if lc := strings.ToLower(k); !used[lc] {
@@ -100,14 +116,17 @@ func orderHeaders(req *http.Request, names []string) []Header {
 	if !used["host"] {
 		out = append(out, Header{Name: "host", Value: host})
 	}
+	if bodyLen >= 0 && !wroteLen {
+		out = append(out, Header{Name: "content-length", Value: strconv.Itoa(bodyLen)})
+	}
 	return out
 }
 
 // roundTripOrdered 在已连上的 conn 上写请求、读响应头。101 时响应体是这条连接（先读完已缓冲的字节），ctx 只管到这里；
 // 其他状态的响应体按 Content-Encoding 解压，关闭时关连接。和拨号分开，便于不经 TLS 测试。
-func roundTripOrdered(ctx context.Context, conn net.Conn, req *http.Request, headers []Header) (*http.Response, error) {
+func roundTripOrdered(ctx context.Context, conn net.Conn, req *http.Request, headers []Header, body []byte) (*http.Response, error) {
 	stop := watchContext(ctx, conn)
-	if err := writeRequest(conn, req.Method, req.URL, headers, nil); err != nil {
+	if err := writeRequest(conn, req.Method, req.URL, headers, body); err != nil {
 		stop()
 		conn.Close()
 		return nil, &NotSentError{Err: err}

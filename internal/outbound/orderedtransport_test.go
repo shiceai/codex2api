@@ -24,16 +24,29 @@ func TestOrderHeaders(t *testing.T) {
 	req.Header.Set("X-Extra-B", "b")
 	req.Header.Set("X-Extra-A", "a")
 	req.Header.Set("Accept", "*/*")
-	got := orderHeaders(req, []string{"version", "authorization", "missing", "accept", "host"})
+	got := orderHeaders(req, []string{"version", "authorization", "missing", "accept", "host"}, -1)
 	want := []Header{{"version", "1"}, {"authorization", "Bearer x"}, {"accept", "*/*"}, {"host", "chatgpt.com"},
 		{"x-extra-a", "a"}, {"x-extra-b", "b"}}
 	if !equalHeaders(got, want) {
 		t.Fatalf("顺序不对：%v", got)
 	}
 	// 名字原样大小写；没列 host 时放最后。
-	got = orderHeaders(req, []string{"Accept", "Version"})
+	got = orderHeaders(req, []string{"Accept", "Version"}, -1)
 	if got[0].Name != "Accept" || got[1].Name != "Version" || got[len(got)-1] != (Header{"host", "chatgpt.com"}) {
 		t.Fatalf("大小写或 host 位置不对：%v", got)
+	}
+	// 有请求体时 content-length 按列的位置写请求体长度；没列时放最后；没有请求体时列了也不写。
+	got = orderHeaders(req, []string{"accept", "host", "content-length", "version"}, 12)
+	if got[1] != (Header{"host", "chatgpt.com"}) || got[2] != (Header{"content-length", "12"}) {
+		t.Fatalf("content-length 位置不对：%v", got)
+	}
+	if got = orderHeaders(req, []string{"host"}, 3); got[len(got)-1] != (Header{"content-length", "3"}) {
+		t.Fatalf("没列 content-length 时应放最后：%v", got)
+	}
+	for _, h := range orderHeaders(req, []string{"content-length", "host"}, -1) {
+		if h.Name == "content-length" {
+			t.Fatalf("没有请求体不应写 content-length")
+		}
 	}
 }
 
@@ -91,7 +104,7 @@ func TestRoundTripOrderedRaw(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := roundTripOrdered(context.Background(), conn, req, orderHeaders(req, []string{"authorization", "accept-encoding", "host"}))
+	resp, err := roundTripOrdered(context.Background(), conn, req, orderHeaders(req, []string{"authorization", "accept-encoding", "host"}, -1), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,4 +196,73 @@ func TestOrderedTransportFallback(t *testing.T) {
 			t.Fatalf("应走 net/http：UA %q", got)
 		}
 	}
+}
+
+// 带请求体的 POST 经 http.Client 发出：请求头照顺序，content-length 在列出的位置，请求体原样跟在后面。
+func TestOrderedTransportPostBody(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	got := make(chan string, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		req, err := http.ReadRequest(bufio.NewReader(c))
+		if err != nil {
+			got <- "bad request: " + err.Error()
+			return
+		}
+		body, _ := io.ReadAll(req.Body)
+		got <- req.Header.Get("Content-Type") + "|" + req.Header.Get("Content-Length") + "|" + string(body)
+		_, _ = io.WriteString(c, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+	}()
+	raw := make(chan []byte, 1)
+	tr := &orderedTransport{base: http.DefaultTransport.(*http.Transport).Clone(),
+		dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			c, err := (&net.Dialer{}).DialContext(ctx, network, ln.Addr().String())
+			if err != nil {
+				return nil, err
+			}
+			return &recordConn{Conn: c, wrote: raw}, nil
+		}}
+	ctx := WithHeaderOrder(context.Background(), []string{"content-type", "host", "content-length"})
+	resp, err := Post(ctx, &http.Client{Transport: tr}, "https://auth.example/oauth/token", []byte(`{"a":1}`), func(h http.Header) {
+		h.Set("Content-Type", "application/json")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if string(b) != "ok" {
+		t.Fatalf("响应：%q", b)
+	}
+	if g := <-got; g != `application/json|7|{"a":1}` {
+		t.Fatalf("服务器收到：%s", g)
+	}
+	want := "POST /oauth/token HTTP/1.1\r\ncontent-type: application/json\r\nhost: auth.example\r\ncontent-length: 7\r\n\r\n{\"a\":1}"
+	if w := string(<-raw); w != want {
+		t.Fatalf("写出的请求：\n%q\n应为\n%q", w, want)
+	}
+}
+
+// recordConn 记下第一次写出的字节（writeRequest 一次写完请求头，请求体另写一次，这里合起来记前两次）。
+type recordConn struct {
+	net.Conn
+	buf   []byte
+	n     int
+	wrote chan []byte
+}
+
+func (c *recordConn) Write(p []byte) (int, error) {
+	c.buf = append(c.buf, p...)
+	if c.n++; c.n == 2 {
+		c.wrote <- c.buf
+	}
+	return c.Conn.Write(p)
 }
