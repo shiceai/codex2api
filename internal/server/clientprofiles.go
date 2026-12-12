@@ -8,21 +8,19 @@ import (
 	"github.com/shiceai/codex2api/internal/upstream"
 )
 
-// 客户端画像：上游适配对外呈现的客户端身份（见 upstream.ClientProfiler）。通用层只认画像的 ID、显示名和是否已实抓，
-// 不解读内容。全局默认存设置表，启动时恢复到适配的内存态；按账号的覆盖走账号设置（见 adminUpdateAccountSettings）。
+// 客户端画像：上游适配对外呈现的客户端身份（见 upstream.ClientProfiler）。通用层只认画像的 ID 和显示名，不解读内容。全局默认存设置表，启动时恢复到适配的内存态；按账号的覆盖走账号设置（见 adminUpdateAccountSettings）。
 const settingClientProfileDefault = "client_profile_default"
 
 // clientProfileView 是管理端看到的一个画像。
 type clientProfileView struct {
-	ID       string `json:"id"`
-	Label    string `json:"label"`
-	Captured bool   `json:"captured"`
+	ID    string `json:"id"`
+	Label string `json:"label"`
 }
 
 func clientProfileViews(ps []upstream.ClientProfile) []clientProfileView {
 	out := make([]clientProfileView, len(ps))
 	for i, p := range ps {
-		out[i] = clientProfileView{ID: p.ID, Label: p.Label, Captured: p.Captured}
+		out[i] = clientProfileView{ID: p.ID, Label: p.Label}
 	}
 	return out
 }

@@ -10,14 +10,14 @@ import (
 	"github.com/shiceai/codex2api/internal/upstream"
 )
 
-// fakeProfiler 是测试用的 upstream.ClientProfiler：两个画像，账号设置里直接存画像 ID（省掉 JSON 包装）。
+// fakeProfiler 是测试用的 upstream.ClientProfiler：三个画像，账号设置里直接存画像 ID（省掉 JSON 包装）。
 type fakeProfiler struct{ def string }
 
 func (f *fakeProfiler) ClientProfiles() []upstream.ClientProfile {
 	return []upstream.ClientProfile{
-		{ID: "linux-cli", Label: "Linux · CLI", Captured: true},
-		{ID: "windows-vscode", Label: "Windows · VS Code", Captured: true},
-		{ID: "macos-desktop", Label: "macOS · Desktop", Captured: false},
+		{ID: "linux-cli", Label: "Linux · CLI"},
+		{ID: "windows-cli", Label: "Windows · CLI"},
+		{ID: "macos-cli", Label: "macOS · CLI"},
 	}
 }
 
@@ -66,16 +66,16 @@ func TestClientProfiles(t *testing.T) {
 		Default  string              `json:"default"`
 	}
 	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/settings/client-profiles", nil, ""), &got)
-	if len(got.Profiles) != 3 || got.Default != "linux-cli" || got.Profiles[2].Captured {
+	if len(got.Profiles) != 3 || got.Default != "linux-cli" {
 		t.Fatalf("画像列表不对：%+v", got)
 	}
 
 	// 改全局默认。
-	decode(t, doReq(t, srv, http.MethodPut, "/api/admin/settings/client-profiles", nil, `{"default":"windows-vscode"}`), &got)
-	if got.Default != "windows-vscode" {
-		t.Fatalf("默认应改为 windows-vscode：%+v", got)
+	decode(t, doReq(t, srv, http.MethodPut, "/api/admin/settings/client-profiles", nil, `{"default":"windows-cli"}`), &got)
+	if got.Default != "windows-cli" {
+		t.Fatalf("默认应改为 windows-cli：%+v", got)
 	}
-	if v, _, _ := svc.store.GetSetting(t.Context(), settingClientProfileDefault); v != "windows-vscode" {
+	if v, _, _ := svc.store.GetSetting(t.Context(), settingClientProfileDefault); v != "windows-cli" {
 		t.Fatalf("默认应落库，实际 %q", v)
 	}
 	// 认不出的画像应拒绝。
@@ -95,9 +95,9 @@ func TestClientProfiles(t *testing.T) {
 	var updated struct {
 		Account accountView `json:"account"`
 	}
-	decode(t, doReq(t, srv, http.MethodPut, "/api/admin/accounts/"+id+"/settings", nil, `{"profile":"macos-desktop"}`), &updated)
-	if updated.Account.Profile != "macos-desktop" {
-		t.Fatalf("应覆盖为 macos-desktop：%+v", updated.Account)
+	decode(t, doReq(t, srv, http.MethodPut, "/api/admin/accounts/"+id+"/settings", nil, `{"profile":"macos-cli"}`), &updated)
+	if updated.Account.Profile != "macos-cli" {
+		t.Fatalf("应覆盖为 macos-cli：%+v", updated.Account)
 	}
 	// 认不出的画像应拒绝。
 	if resp := doReq(t, srv, http.MethodPut, "/api/admin/accounts/"+id+"/settings", nil, `{"profile":"nope"}`); resp.StatusCode != http.StatusBadRequest {
