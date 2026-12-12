@@ -106,12 +106,15 @@ func canonicalAddr(u *url.URL) string {
 }
 
 // watchContext 在 ctx 结束时给连接设已过去的截止时间，解除阻塞的读写；返回的 stop 停掉监视（读完或出错时调用，调用多次无妨）。
+// stop 返回时监视已经退出：之后 ctx 再结束也不会动这条连接。
 func watchContext(ctx context.Context, conn net.Conn) (stop func()) {
 	if ctx.Done() == nil {
 		return func() {}
 	}
 	done := make(chan struct{})
+	exited := make(chan struct{})
 	go func() {
+		defer close(exited)
 		select {
 		case <-ctx.Done():
 			conn.SetDeadline(time.Now().Add(-time.Second))
@@ -119,7 +122,10 @@ func watchContext(ctx context.Context, conn net.Conn) (stop func()) {
 		}
 	}()
 	var once sync.Once
-	return func() { once.Do(func() { close(done) }) }
+	return func() {
+		once.Do(func() { close(done) })
+		<-exited
+	}
 }
 
 // connBody 是 PostOrdered 响应的 body：读底层响应体，关闭时停掉 ctx 监视并关连接（不复用）。

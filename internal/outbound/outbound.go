@@ -189,16 +189,18 @@ func (rs *Routes) GetFP(proxy string, httpFP, wsFP *Fingerprint) (*Route, error)
 		pu = u
 		fixed = http.ProxyURL(u)
 	}
+	// 各客户端都包一层 orderedTransport：请求带了 WithHeaderOrder 时按同样的出口和指纹自己写请求。
 	r := &Route{
-		Control: &http.Client{Timeout: 30 * time.Second, Transport: controlTransport(fixed, pu, httpFP)},
-		Data:    &http.Client{Transport: dataTransport(fixed, pu, httpFP)},
-		proxy:   pu,
-		httpFP:  httpFP,
+		Control: &http.Client{Timeout: 30 * time.Second,
+			Transport: newOrderedTransport(controlTransport(fixed, pu, httpFP), pu, httpFP, 30*time.Second)},
+		Data:   &http.Client{Transport: newOrderedTransport(dataTransport(fixed, pu, httpFP), pu, httpFP, 10*time.Second)},
+		proxy:  pu,
+		httpFP: httpFP,
 	}
 	if wsFP == nil && httpFP == nil {
 		r.WS = r.Data
 	} else {
-		r.WS = &http.Client{Transport: dataTransport(fixed, pu, wsFP)}
+		r.WS = &http.Client{Transport: newOrderedTransport(dataTransport(fixed, pu, wsFP), pu, wsFP, 10*time.Second)}
 	}
 	v, _ := rs.m.LoadOrStore(key, r)
 	return v.(*Route), nil
