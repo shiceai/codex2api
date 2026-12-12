@@ -116,9 +116,9 @@ func (a *Account) Upstream() upstream.Account {
 	return UpstreamAccount(a.Account)
 }
 
-// UpstreamAccount 返回库里账号在适配那边的样子（身份和凭据）。
+// UpstreamAccount 返回库里账号在适配那边的样子（身份、凭据、上游私有设置）。
 func UpstreamAccount(a *store.Account) upstream.Account {
-	return upstream.Account{ID: a.ID, Identity: a.Identity, Credential: a.Credential}
+	return upstream.Account{ID: a.ID, Identity: a.Identity, Credential: a.Credential, Settings: a.UpstreamSettings}
 }
 
 // Model 返回账号目录里某模型的信息。

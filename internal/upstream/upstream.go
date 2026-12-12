@@ -40,6 +40,9 @@ type Account struct {
 	ID         int64
 	Identity   string
 	Credential string
+	// Settings 是账号的上游私有设置（JSON，格式由适配自己定，比如客户端画像选择），空串表示跟随适配的全局默认。
+	// 通用层只透传、不解析（见 ClientProfiler）。
+	Settings string
 }
 
 // Token 是 Upstream.Token 的结果。
@@ -198,6 +201,27 @@ type Fingerprinter interface {
 	// Fingerprints 返回账号这次出网的指纹：http 用于 HTTP 请求（控制面和数据面），ws 用于 WebSocket 握手。任一为 nil
 	// 表示该路径用 Go 默认 TLS。
 	Fingerprints(acc Account) (http, ws *outbound.Fingerprint)
+}
+
+// ClientProfile 是一个可选的客户端画像（对上游呈现的客户端身份），供管理端展示与选择。通用层只认 ID、显示名和是否
+// 已实抓核对，不解读画像的内容（指纹、UA 都在适配里）。
+type ClientProfile struct {
+	ID       string
+	Label    string
+	Captured bool // 是否已实抓核对；未实抓的在管理端标注
+}
+
+// ClientProfiler 是适配可以另外实现的接口：对上游呈现的客户端身份有多个可选画像（全局默认 + 按账号覆盖）。通用层据此
+// 在管理端列画像、读写全局默认和按账号的选择，但不解读账号上游私有设置（Account.Settings）的格式——解析、合并都在适配里。
+type ClientProfiler interface {
+	// ClientProfiles 列出可选画像。DefaultProfile 是当前全局默认画像 ID；SetDefaultProfile 改全局默认（启动时从设置恢复，
+	// 未知 ID 返回 error）。AccountProfile 从账号的上游私有设置读出画像 ID（空串表示跟随全局默认）；SetAccountProfile 把
+	// 画像写进账号的上游私有设置（id 为空表示清除、跟随全局默认），返回新的设置串（未知 ID 返回 error）。
+	ClientProfiles() []ClientProfile
+	DefaultProfile() string
+	SetDefaultProfile(id string) error
+	AccountProfile(settings string) string
+	SetAccountProfile(settings, id string) (string, error)
 }
 
 // KindLister 是适配可以另外实现的接口：列出 Classify 会给出的、本包 Kind 常量以外的失败分类（适配特有的）。

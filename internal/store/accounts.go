@@ -40,7 +40,10 @@ type Account struct {
 	QuotaRefreshedAt int64
 	// QuotaSettings 是按额度窗口名的设置（见 QuotaSetting），没设时为空表。
 	QuotaSettings map[string]QuotaSetting
-	SyncedAt      int64 // 上次导入或手动同步的 Unix 毫秒
+	// UpstreamSettings 是上游私有设置（JSON，由上游适配解释，比如客户端画像选择），空串表示跟随全局默认。
+	// 通用层只透传、不解析；令牌刷新、快照刷新都不动它。
+	UpstreamSettings string
+	SyncedAt         int64 // 上次导入或手动同步的 Unix 毫秒
 	// ProxyID 是绑定的代理，0 表示直连；ProxyURL 是它的地址（明文，已解密），ProxyDisabled 是它是否停用，
 	// 读账号时一起带出。
 	ProxyID       int64
@@ -107,7 +110,7 @@ func scanAccount(enc Encryptor, row interface{ Scan(...any) error }) (*Account, 
 	var credEnc, proxyEnc, tags, quotaSettings string
 	if err := row.Scan(&a.ID, &a.Identity, &credEnc, &a.CredentialHint, &a.Email, &a.Name, &a.Plan, &a.Tier, &a.PlanExpiresAt, &a.Status,
 		&a.DisabledReason, &a.MaxConcurrency, &a.ModelsJSON, &a.ModelsRefreshedAt, &a.ModelsTag, &a.QuotaJSON, &a.QuotaRefreshedAt,
-		&quotaSettings, &a.SyncedAt, &a.CreatedAt, &a.UpdatedAt, &a.ProxyID, &proxyEnc, &a.ProxyDisabled, &a.GroupID, &tags); err != nil {
+		&quotaSettings, &a.UpstreamSettings, &a.SyncedAt, &a.CreatedAt, &a.UpdatedAt, &a.ProxyID, &proxyEnc, &a.ProxyDisabled, &a.GroupID, &tags); err != nil {
 		return nil, err
 	}
 	a.Tags = []string{}
@@ -130,7 +133,7 @@ func scanAccount(enc Encryptor, row interface{ Scan(...any) error }) (*Account, 
 }
 
 const accountCols = `id,identity,credential_enc,credential_hint,email,name,plan,tier,plan_expires_at,status,disabled_reason,max_concurrency,
-	models_json,models_refreshed_at,models_tag,quota_json,quota_refreshed_at,quota_settings,synced_at,created_at,updated_at,COALESCE(proxy_id,0),
+	models_json,models_refreshed_at,models_tag,quota_json,quota_refreshed_at,quota_settings,upstream_settings,synced_at,created_at,updated_at,COALESCE(proxy_id,0),
 	COALESCE((SELECT p.url_enc FROM proxies p WHERE p.id = accounts.proxy_id),''),
 	COALESCE((SELECT p.status = 'disabled' FROM proxies p WHERE p.id = accounts.proxy_id),0),COALESCE(group_id,0),
 	(SELECT json_group_array(tag) FROM (SELECT tag FROM account_tags t WHERE t.account_id = accounts.id ORDER BY t.rowid))`
@@ -257,6 +260,18 @@ func (s *Store) UpdateAccountSnapshot(ctx context.Context, id int64, snap Accoun
 // SetAccountMaxConcurrency 设置账号单独的并发上限，0 表示跟随全局默认值。
 func (s *Store) SetAccountMaxConcurrency(ctx context.Context, id int64, n int) error {
 	res, err := s.execCtx(ctx, `UPDATE accounts SET max_concurrency=?,updated_at=? WHERE id=?`, n, nowMs(), id)
+	if err != nil {
+		return err
+	}
+	if rows, _ := res.RowsAffected(); rows == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetAccountUpstreamSettings 设置账号的上游私有设置（JSON，由上游适配解释），空串表示跟随全局默认。
+func (s *Store) SetAccountUpstreamSettings(ctx context.Context, id int64, settings string) error {
+	res, err := s.execCtx(ctx, `UPDATE accounts SET upstream_settings=?,updated_at=? WHERE id=?`, settings, nowMs(), id)
 	if err != nil {
 		return err
 	}
