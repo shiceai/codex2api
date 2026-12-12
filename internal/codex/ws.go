@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/shiceai/codex2api/internal/outbound"
 )
 
 // 上游 WebSocket 的连接池。官方 CLI 默认经 WebSocket 发生成请求（实抓，2026-12-09）：GET 生成地址升级成 WebSocket，
@@ -369,7 +371,7 @@ func (a *Adapter) dialWS(ctx context.Context, hc *http.Client, h http.Header, ac
 	start := time.Now()
 	dc := *hc
 	dc.Transport = offerTransport{base: hc.Transport}
-	ws, resp, err := websocket.Dial(ctx, a.backendURL(responsesPath), &websocket.DialOptions{HTTPClient: &dc, HTTPHeader: h,
+	ws, resp, err := websocket.Dial(outbound.WithHeaderOrder(ctx, wsHeaderNames(h)), a.backendURL(responsesPath), &websocket.DialOptions{HTTPClient: &dc, HTTPHeader: h,
 		CompressionMode: websocket.CompressionContextTakeover, CompressionThreshold: math.MaxInt32})
 	status := 0
 	if resp != nil {
@@ -395,6 +397,33 @@ func (a *Adapter) dialWS(ctx context.Context, hc *http.Client, h http.Header, ac
 	ws.SetReadLimit(limit)
 	return &wsConn{ws: ws, created: time.Now(), maxMsg: maxMsg, requestID: requestID(resp.Header),
 		modelsTag: modelsTag(resp.Header.Get(headerModelsTag)), msgs: make(chan []byte, wsQueue), done: make(chan struct{}), stop: make(chan struct{})}, false, nil
+}
+
+// wsHeaderOrder 是 WebSocket 握手请求的请求头顺序和写法（实抓）：前五个由 WebSocket 库写、首字母大写，其余全小写。
+var wsHeaderOrder = []string{"Host", "Connection", "Upgrade", "Sec-WebSocket-Version", "Sec-WebSocket-Key",
+	"cookie", "chatgpt-account-id", "authorization", "user-agent", "originator", "version",
+	"x-codex-exclude-stream-fields", "x-codex-exclude", "x-codex-beta-features", "x-client-request-id",
+	"session-id", "thread-id", "x-codex-window-id", "x-codex-turn-metadata", "x-codex-routing-hint",
+	"openai-beta", "x-codex-installation-id"}
+
+// wsHeaderNames 返回握手请求的完整写出顺序：wsHeaderOrder，再是 h 里其余转发的头（小写、按名字排；未实抓核对），
+// 最后是库写的 sec-websocket-extensions（实抓在最后）。经出口时按它写（见 outbound.WithHeaderOrder）。
+func wsHeaderNames(h http.Header) []string {
+	placed := map[string]bool{"sec-websocket-extensions": true}
+	names := make([]string, 0, len(wsHeaderOrder)+len(h)+1)
+	for _, name := range wsHeaderOrder {
+		placed[strings.ToLower(name)] = true
+		names = append(names, name)
+	}
+	var extra []string
+	for k := range h {
+		if lc := strings.ToLower(k); !placed[lc] {
+			placed[lc] = true
+			extra = append(extra, lc)
+		}
+	}
+	sort.Strings(extra)
+	return append(append(names, extra...), "sec-websocket-extensions")
 }
 
 // offerTransport 把握手请求的压缩扩展换回官方 CLI 的写法（库只会写 permessage-deflate）。

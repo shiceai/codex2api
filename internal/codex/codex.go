@@ -218,20 +218,26 @@ func (a *Adapter) accountHeaders(h http.Header, c *credential, p *clientProfile)
 	h.Set("User-Agent", p.userAgent(a.ClientVersion(), false))
 }
 
-// getJSON 发一个控制面 GET，2xx 时把正文解到 out、返回响应头；非 2xx 返回分好类的 *upstream.Failure。
+// getJSON 发一个控制面 GET，2xx 时把正文解到 out、返回响应头；非 2xx 返回分好类的 *upstream.Failure。Accept 默认
+// application/json，headers 可以改。响应还压缩着时（自己设了 Accept-Encoding、又没经出口按顺序发）在这里解压。
 func (a *Adapter) getJSON(ctx context.Context, hc *http.Client, u string, headers func(http.Header), out any) (http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
 	}
-	headers(req.Header)
 	req.Header.Set("Accept", "application/json")
+	headers(req.Header)
 	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, controlBodyLimit))
+	body, _, err := outbound.DecodeBody(resp.Header.Get("Content-Encoding"), resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	defer body.Close()
+	raw, err := io.ReadAll(io.LimitReader(body, controlBodyLimit))
 	if err != nil {
 		return nil, err
 	}
@@ -372,12 +378,20 @@ func compress(b []byte) ([]byte, error) {
 func (a *Adapter) fetchModels(ctx context.Context, hc *http.Client, c *credential, p *clientProfile) ([]upstream.Model, string, error) {
 	var out modelsResponse
 	u := a.backendURL(modelsPath) + "?" + url.Values{"client_version": {a.ClientVersion()}}.Encode()
-	h, err := a.getJSON(ctx, hc, u, func(h http.Header) { a.modelHeaders(h, c, p) }, &out)
+	h, err := a.getJSON(outbound.WithHeaderOrder(ctx, modelsHeaderOrder), hc, u, func(h http.Header) {
+		a.modelHeaders(h, c, p)
+		h.Set("Accept", "*/*")                // 实抓
+		h.Set("Accept-Encoding", "zstd,gzip") // 实抓
+	}, &out)
 	if err != nil {
 		return nil, "", err
 	}
 	return out.catalog(), modelsTag(h.Get("Etag")), nil
 }
+
+// modelsHeaderOrder 是模型目录请求的请求头顺序（全小写，实抓），经出口时按它写（见 outbound.WithHeaderOrder）。
+var modelsHeaderOrder = []string{"version", "authorization", "chatgpt-account-id", "originator", "user-agent", "accept",
+	"accept-encoding", "host"}
 
 // fetchUsage 取账号的额度。
 func (a *Adapter) fetchUsage(ctx context.Context, hc *http.Client, c *credential, p *clientProfile) (*usageResponse, error) {

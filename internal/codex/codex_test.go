@@ -106,10 +106,18 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.t.Errorf("模型目录没带 client_version：%s", r.URL.RawQuery)
 		}
 		w.Header().Set("Etag", `W/"m1"`)
-		_, _ = io.WriteString(w, `{"models":[{"slug":"gpt-5.5","display_name":"GPT-5.5","priority":1,"context_window":272000,
+		body := `{"models":[{"slug":"gpt-5.5","display_name":"GPT-5.5","priority":1,"context_window":272000,
 			"supported_reasoning_levels":[{"effort":"low","description":"x"},{"effort":"medium"},{"effort":"high"},{"effort":"xhigh"}]},
 			{"slug":"gpt-5.5-codex-mini","display_name":"GPT-5.5-Codex-Mini","priority":5},
-			{"slug":"gpt-5.3-codex-spark","display_name":"GPT-5.3-Codex-Spark","priority":3}]}`)
+			{"slug":"gpt-5.3-codex-spark","display_name":"GPT-5.3-Codex-Spark","priority":3}]}`
+		// 客户端接受 zstd 时按 zstd 压缩回（和上游一样），核对能解开。
+		if strings.Contains(r.Header.Get("Accept-Encoding"), "zstd") {
+			zw, _ := zstd.NewWriter(nil)
+			w.Header().Set("Content-Encoding", "zstd")
+			_, _ = w.Write(zw.EncodeAll([]byte(body), nil))
+			return
+		}
+		_, _ = io.WriteString(w, body)
 	case "/backend-api/wham/usage":
 		if f.usageStatus != 0 {
 			w.WriteHeader(f.usageStatus)

@@ -442,3 +442,46 @@ func readHello(c net.Conn) ([]byte, error) {
 		}
 	}
 }
+
+// 模型目录请求带实抓的 accept、accept-encoding（顺序经出口时按 modelsHeaderOrder 写）；上游回 zstd 压缩的目录也能解。
+func TestModelsRequestShape(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	f := &fakeBackend{}
+	a, hc := newTestAdapter(t, f, now)
+	models, tag, err := a.fetchModels(context.Background(), hc, &credential{AccessToken: "at", AccountID: "acct"}, defaultProfile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) == 0 || tag == "" {
+		t.Fatalf("目录没解出来：%v %q", models, tag)
+	}
+	h := f.lastHeader
+	for k, want := range map[string]string{"Accept": "*/*", "Accept-Encoding": "zstd,gzip", "Originator": clientOriginator,
+		"Version": baseClientVersion, "Chatgpt-Account-Id": "acct"} {
+		if got := h.Get(k); got != want {
+			t.Errorf("%s = %q，应为 %q", k, got, want)
+		}
+	}
+	want := "version,authorization,chatgpt-account-id,originator,user-agent,accept,accept-encoding,host"
+	if got := strings.Join(modelsHeaderOrder, ","); got != want {
+		t.Fatalf("模型目录请求头顺序 = %s，应为实抓的 %s", got, want)
+	}
+}
+
+// WebSocket 握手请求头的写出顺序和写法照实抓；实抓里没有的转发头按名字排在 sec-websocket-extensions 前。
+func TestWSHeaderNames(t *testing.T) {
+	h := http.Header{}
+	for _, k := range []string{"Sec-WebSocket-Extensions", "X-Openai-Subagent", "Cookie", "Chatgpt-Account-Id", "Authorization",
+		"User-Agent", "Originator", "Version", "X-Codex-Exclude-Stream-Fields", "X-Codex-Exclude", "X-Codex-Beta-Features",
+		"X-Client-Request-Id", "Session-Id", "Thread-Id", "X-Codex-Window-Id", "X-Codex-Turn-Metadata", "X-Codex-Routing-Hint",
+		"OpenAI-Beta", "X-Codex-Installation-Id", "X-Openai-Memgen-Request"} {
+		h.Set(k, "v")
+	}
+	want := "Host,Connection,Upgrade,Sec-WebSocket-Version,Sec-WebSocket-Key,cookie,chatgpt-account-id,authorization," +
+		"user-agent,originator,version,x-codex-exclude-stream-fields,x-codex-exclude,x-codex-beta-features,x-client-request-id," +
+		"session-id,thread-id,x-codex-window-id,x-codex-turn-metadata,x-codex-routing-hint,openai-beta,x-codex-installation-id," +
+		"x-openai-memgen-request,x-openai-subagent,sec-websocket-extensions"
+	if got := strings.Join(wsHeaderNames(h), ","); got != want {
+		t.Fatalf("握手头顺序 =\n%s\n应为\n%s", got, want)
+	}
+}
