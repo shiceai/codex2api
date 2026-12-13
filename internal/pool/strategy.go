@@ -4,6 +4,8 @@ import (
 	"math"
 	"sort"
 	"time"
+
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
 // 选号方式：会话粘性的优先账号接不了或没有时，从能用的账号（已排除冷却、并发已满、额度避让的）里怎么选。
@@ -12,6 +14,22 @@ const (
 	StrategySmart      = "smart"       // 智能：按负载、剩余额度、近期失败率、首字延迟打分，分数接近的轮流
 	StrategyResetFirst = "reset_first" // 重置优先：先用额度最快重置的账号
 )
+
+// 重置优先比较哪个额度窗口（按窗口长度分，不认名字）：账号这个模型适用的窗口里周期最长或最短的，同样长的取剩余最少的。
+const (
+	// ResetWindowLong 是长周期（如每周、每月）：重置时没用完的额度会浪费掉，默认按它。
+	ResetWindowLong = "long"
+	// ResetWindowShort 是短周期（如 5 小时）。
+	ResetWindowShort = "short"
+)
+
+// ResetFirst 是重置优先的设置：Window 是比较的窗口（ResetWindow*，不认识的按长周期）；Tolerance 是容差，
+// 0 时重置时间相差 resetTie 以内的算同时、选负载最低的，大于 0 时最早重置之后 Tolerance 以内的账号一起分流
+// （见 resetFirstLocked）。
+type ResetFirst struct {
+	Window    string
+	Tolerance time.Duration
+}
 
 // 智能选号的系数和容差（固定不开放）：分数 = 负载×1 + 剩余额度×0.8 + 健康×1 + 延迟×0.5，
 // 和最高分差在 smartTolerance 以内的账号轮流选，免得分数稍高的一个账号接下所有请求。
@@ -39,6 +57,11 @@ const resetTie = time.Minute
 // SetStrategy 设置选号方式（Strategy*），不认识的按轮询。
 func (p *Pool) SetStrategy(s string) {
 	p.strategy.Store(s)
+}
+
+// SetResetFirst 设置重置优先比较的窗口和容差。
+func (p *Pool) SetResetFirst(c ResetFirst) {
+	p.resetFirst.Store(c)
 }
 
 func (p *Pool) strategyName() string {
@@ -152,13 +175,20 @@ func (p *Pool) smartScore(c candidate, now time.Time) float64 {
 	return smartLoadWeight*(1-p.load(c.account)) + smartQuotaWeight*quota + smartHealthWeight*healthy + smartLatencyWeight*latency
 }
 
-// smartLocked 选分数最高的，和最高分差在容差以内的按账号 ID 排好后轮流选。调用方持有 p.mu。
+// smartLocked 按智能选号的分数选（见 pickTop）。调用方持有 p.mu。
 func (p *Pool) smartLocked(candidates []candidate, now time.Time) candidate {
 	scores := make([]float64, len(candidates))
-	best := math.Inf(-1)
 	for i, c := range candidates {
 		scores[i] = p.smartScore(c, now)
-		best = max(best, scores[i])
+	}
+	return p.pickTop(candidates, scores)
+}
+
+// pickTop 选分数最高的，和最高分差在 smartTolerance 以内的按账号 ID 排好后轮流选。调用方持有 p.mu。
+func (p *Pool) pickTop(candidates []candidate, scores []float64) candidate {
+	best := math.Inf(-1)
+	for _, s := range scores {
+		best = max(best, s)
 	}
 	top := make([]candidate, 0, len(candidates))
 	for i, c := range candidates {
@@ -170,33 +200,65 @@ func (p *Pool) smartLocked(candidates []candidate, now time.Time) candidate {
 	return p.rotate(top)
 }
 
-// resetAt 返回账号这个模型额度的重置时间：用过（剩余不到 100%）、重置时间还没到的才算。没用过或没有数据时为零值：
-// 这样的账号排在后面，先把已经开始用的额度用完。调用方持有 p.mu。
-func (p *Pool) resetAt(c candidate, now time.Time) time.Time {
-	rem, ok := c.account.QuotaLeft(c.model)
-	at := c.account.QuotaReset(c.model)
-	if !ok || rem >= 1 || !at.After(now) {
-		return time.Time{}
+// resetWindow 返回账号这个模型要比较的额度窗口：适用的窗口里周期最长（short 为 true 时最短）的，同样长的取剩余最少的。
+// 只认用过（剩余不到 100%）、重置时间还没到的，不换别的窗口凑：没用过的窗口开始用了才计时，这样的账号排在后面，
+// 先把已经开始用的额度用完。
+func resetWindow(a *Account, model string, short bool, now time.Time) (upstream.QuotaWindow, bool) {
+	var w upstream.QuotaWindow
+	found := false
+	for _, x := range a.quota {
+		if !x.Applies(model) {
+			continue
+		}
+		if !found || (short && x.Period < w.Period) || (!short && x.Period > w.Period) ||
+			(x.Period == w.Period && x.Remaining < w.Remaining) {
+			w, found = x, true
+		}
 	}
-	return at
+	if !found || w.Remaining >= 1 || !w.Reset.After(now) {
+		return upstream.QuotaWindow{}, false
+	}
+	return w, true
 }
 
-// resetFirstLocked 选额度最早重置的账号（相差 resetTie 以内的算同时），同时重置的选负载最低的，再相同的轮流。
-// 都不知道重置时间时按负载选。调用方持有 p.mu。
+// resetFirstLocked 选要比较的窗口（见 resetWindow）最早重置的账号。容差为 0 时相差 resetTie 以内的算同时，
+// 同时重置的选负载最低的，再相同的轮流；容差大于 0 时最早重置之后容差以内的一起分流：按空闲并发比例加 0.8 倍的
+// 这个窗口的剩余比例打分（见 pickTop）。都不知道重置时间时所有账号算一组。调用方持有 p.mu。
 func (p *Pool) resetFirstLocked(candidates []candidate, now time.Time) candidate {
+	cfg, _ := p.resetFirst.Load().(ResetFirst)
+	short := cfg.Window == ResetWindowShort
 	var earliest time.Time
-	resets := make([]time.Time, len(candidates))
+	windows := make([]upstream.QuotaWindow, len(candidates))
+	known := make([]bool, len(candidates))
 	for i, c := range candidates {
-		resets[i] = p.resetAt(c, now)
-		if !resets[i].IsZero() && (earliest.IsZero() || resets[i].Before(earliest)) {
-			earliest = resets[i]
+		windows[i], known[i] = resetWindow(c.account, c.model, short, now)
+		if known[i] && (earliest.IsZero() || windows[i].Reset.Before(earliest)) {
+			earliest = windows[i].Reset
 		}
 	}
+	tie := resetTie
+	if cfg.Tolerance > 0 {
+		tie = cfg.Tolerance
+	}
 	group := make([]candidate, 0, len(candidates))
+	var scores []float64
 	for i, c := range candidates {
-		if earliest.IsZero() || (!resets[i].IsZero() && resets[i].Sub(earliest) <= resetTie) {
-			group = append(group, c)
+		if !earliest.IsZero() && (!known[i] || windows[i].Reset.Sub(earliest) > tie) {
+			continue
 		}
+		group = append(group, c)
+		if cfg.Tolerance > 0 {
+			rem := unknownQuotaScore
+			if known[i] {
+				rem = windows[i].Remaining
+			} else if left, ok := c.account.QuotaLeft(c.model); ok {
+				rem = min(max(left, 0), 1)
+			}
+			scores = append(scores, 1-p.load(c.account)+smartQuotaWeight*rem)
+		}
+	}
+	if cfg.Tolerance > 0 {
+		return p.pickTop(group, scores)
 	}
 	lowest := math.Inf(1)
 	for _, c := range group {

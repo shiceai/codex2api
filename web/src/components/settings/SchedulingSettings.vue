@@ -1,7 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, errorMessage, type ClientProfiles, type Scheduling, type SchedulingResponse, type StickyMode, type Strategy } from '@/api/client'
+import {
+  api,
+  errorMessage,
+  type ClientProfiles,
+  type ResetWindow,
+  type Scheduling,
+  type SchedulingResponse,
+  type StickyMode,
+  type Strategy,
+} from '@/api/client'
 import { Switch } from '@/components/ui/switch'
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import SettingGrid from './SettingGrid.vue'
@@ -36,6 +45,8 @@ interface Form {
   wsWait: number
   requireProxy: boolean
   strategy: Strategy
+  resetWindow: ResetWindow
+  resetTolerance: number
   stickyMode: StickyMode
   stickyMin: number
   tosPause: boolean
@@ -68,6 +79,14 @@ const strategyHints: Record<Strategy, string> = {
   smart: '按负载、额度、失败率和延迟打分',
   reset_first: '先用额度最快重置的账号',
 }
+const resetWindowOptions: { value: ResetWindow; label: string }[] = [
+  { value: 'long', label: '长周期' },
+  { value: 'short', label: '短周期' },
+]
+const resetWindowHints: Record<ResetWindow, string> = {
+  long: '比较每周、每月额度的重置时间',
+  short: '比较 5 小时额度的重置时间',
+}
 const stickyOptions: { value: StickyMode; label: string }[] = [
   { value: 'off', label: '关闭' },
   { value: 'preferred', label: '优先' },
@@ -99,6 +118,8 @@ function toForm(s: Scheduling): Form {
     wsWait: s.upstream_websocket_wait_ms / MS,
     requireProxy: s.require_proxy,
     strategy: s.strategy,
+    resetWindow: s.reset_window,
+    resetTolerance: s.reset_tolerance_minutes,
     stickyMode: s.sticky_mode,
     stickyMin: s.sticky_ttl / MIN,
     tosPause: s.tos_pause,
@@ -131,6 +152,8 @@ function toApi(f: Form): Scheduling {
     stream_idle: f.idleOn ? r(f.idleSecs) : 0,
     require_proxy: f.requireProxy,
     strategy: f.strategy,
+    reset_window: f.resetWindow,
+    reset_tolerance_minutes: r(f.resetTolerance),
     sticky: f.stickyMode !== 'off',
     sticky_mode: f.stickyMode,
     sticky_ttl: r(f.stickyMin * MIN),
@@ -188,6 +211,7 @@ const problem = computed(() => {
     [!f.quotaOn || inRange(f.quotaEvery, 5, 120), '额度刷新间隔应在 5～120 分钟'],
     [inRange(f.lowQuota, 0, 50), '避让阈值应在 0～50%'],
     [inRange(f.stickyMin, 5, 1440), '会话粘性的闲置失效应在 5～1440 分钟'],
+    [inRange(f.resetTolerance, 0, 1440), '重置优先的容差应在 0～1440 分钟'],
     [inRange(f.maxAttempts, 1, 10), '尝试账号数应在 1～10'],
     [inRange(f.cooldownWait, 0, 120), '冷却等待时间应在 0～120 秒'],
     [inRange(f.rlBase, 1, 3600), '瞬时限流的起始冷却应在 1～3600 秒'],
@@ -325,7 +349,11 @@ function restoreDefaults() {
           <p>先排除冷却中、并发已满的账号，额度低于避让阈值的先不选。同一对话优先用绑定的账号，没有或它接不了时按选号方式选。</p>
           <p>轮询：能用的账号按顺序轮流。</p>
           <p>智能：按负载、账号剩余的额度、近期失败率和流式首字延迟打分，分数接近的轮流用。失败率和延迟只在内存里统计，重启后清零。</p>
-          <p>重置优先：先用额度最快重置的账号，还没用过额度的排在后面。</p>
+          <p>
+            重置优先：先用额度最快重置的账号，只看用过的额度窗口，还没用过的排在后面。长周期比较每周、每月额度的重置时间（快重置时没用完的会浪费），
+            短周期比较 5 小时的。容差为 0 时重置时间相差 1 分钟内的算同时，选负载低的；设了容差时，最早重置之后容差以内的账号一起分摊，
+            空闲多、剩余额度多的先用，例如 360 分钟是在 6 小时内要重置的几个账号之间分摊。
+          </p>
           <p>会话粘性按同一密钥、同一模型、同一会话标识认对话：Claude Code 的会话头、X-Session-Id 或请求里的 prompt_cache_key，都没有时不粘。上游缓存按账号，换号就命中不了。</p>
           <p>优先：原账号 5 分钟内能恢复时只临时借号，下个请求回到它；停用、额度耗尽、冷却较长或额度低时才改绑。</p>
           <p>
@@ -335,6 +363,17 @@ function restoreDefaults() {
         </template>
         <SettingRow label="选号方式" :description="strategyHints[form.strategy]">
           <SegmentedControl v-model="form.strategy" :options="strategyOptions" label="选号方式" hide-label />
+        </SettingRow>
+        <SettingRow v-if="form.strategy === 'reset_first'" label="比较窗口" :description="resetWindowHints[form.resetWindow]">
+          <SegmentedControl v-model="form.resetWindow" :options="resetWindowOptions" label="比较窗口" hide-label />
+        </SettingRow>
+        <SettingRow
+          v-if="form.strategy === 'reset_first'"
+          label="容差"
+          description="这段时间内重置的账号一起分摊，0 表示不分摊"
+          input-id="sched-reset-tolerance"
+        >
+          <UnitInput id="sched-reset-tolerance" v-model="form.resetTolerance" unit="分钟" :min="0" :max="1440" />
         </SettingRow>
         <SettingRow label="会话粘性" :description="stickyHints[form.stickyMode]">
           <SegmentedControl v-model="form.stickyMode" :options="stickyOptions" label="会话粘性" hide-label />

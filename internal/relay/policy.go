@@ -35,7 +35,9 @@ type Policy struct {
 	// StreamIdleTimeout 是流式响应中途两次从上游读到数据的最长间隔，超过就断开；0 表示不断开。
 	StreamIdleTimeout time.Duration
 	// Strategy 是选号方式（pool.Strategy*）：会话粘性的优先账号接不了或没有时怎么从能用的账号里选。
-	Strategy string
+	// ResetFirst 是重置优先比较的窗口和容差，默认长周期、容差 0。
+	Strategy   string
+	ResetFirst pool.ResetFirst
 	// RequireProxy 为 true 时只用绑定了代理的账号，没绑的不参与调度。
 	RequireProxy bool
 	// Sticky 是会话粘性的方式（StickyOff、StickyPreferred、StickyStrict）：同一对话优先用上次的账号；
@@ -82,6 +84,7 @@ func DefaultPolicy() Policy {
 		LowQuota:              0.1,
 		StreamIdleTimeout:     300 * time.Second,
 		Strategy:              pool.StrategyRoundRobin,
+		ResetFirst:            pool.ResetFirst{Window: pool.ResetWindowLong},
 		Sticky:                StickyStrict,
 		StickyTTL:             time.Hour,
 		TOSPauseWindow:        6 * time.Hour,
@@ -112,6 +115,7 @@ func (r *Relay) SetPolicy(p Policy) {
 		r.pool.SetLowQuota(p.LowQuota)
 		r.pool.SetRequireProxy(p.RequireProxy)
 		r.pool.SetStrategy(p.Strategy)
+		r.pool.SetResetFirst(p.ResetFirst)
 	})
 }
 

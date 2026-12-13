@@ -291,8 +291,9 @@ type Pool struct {
 	paused map[int64]time.Time
 	// health 是各账号近期的失败率和首字延迟，智能选号用，只在内存里。
 	health map[int64]*health
-	// strategy 是选号方式（Strategy*），空串按轮询。
-	strategy atomic.Value
+	// strategy 是选号方式（Strategy*），空串按轮询；resetFirst 是重置优先的设置（ResetFirst），没设时按长周期、不分流。
+	strategy   atomic.Value
+	resetFirst atomic.Value
 	// warmup 是新号预热与请求节奏的设置（*WarmupConfig），nil 或未启用时整套不生效。
 	warmup atomic.Value
 	// success 是各账号累计成功数（预热进度用），nextFree 是各账号下一次可发起请求的最早时间（节奏用）。

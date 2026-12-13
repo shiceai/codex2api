@@ -32,8 +32,11 @@ type schedulingView struct {
 	LowQuota            int  `json:"low_quota"`
 	StreamIdle          int  `json:"stream_idle"`
 	RequireProxy        bool `json:"require_proxy"`
-	// Strategy 是选号方式（pool.Strategy*）。
-	Strategy string `json:"strategy"`
+	// Strategy 是选号方式（pool.Strategy*）。ResetWindow、ResetToleranceMinutes 是重置优先比较的窗口
+	// （pool.ResetWindow*）和容差（分钟，见 pool.ResetFirst），旧库里没有时按默认（长周期、0）。
+	Strategy              string `json:"strategy"`
+	ResetWindow           string `json:"reset_window"`
+	ResetToleranceMinutes int    `json:"reset_tolerance_minutes"`
 	// Sticky 是旧的会话粘性开关，保留给撤销在线升级后的旧版本读：StickyMode 不是关闭时为 true。
 	// StickyMode 是会话粘性的方式（relay.Sticky*），旧库里没有时按 Sticky 换算，见 UnmarshalJSON。
 	Sticky     bool   `json:"sticky"`
@@ -92,6 +95,8 @@ func schedulingFromPolicy(p relay.Policy) schedulingView {
 		StreamIdle:              secs(p.StreamIdleTimeout),
 		RequireProxy:            p.RequireProxy,
 		Strategy:                p.Strategy,
+		ResetWindow:             p.ResetFirst.Window,
+		ResetToleranceMinutes:   int(p.ResetFirst.Tolerance / time.Minute),
 		Sticky:                  p.Sticky != relay.StickyOff,
 		StickyMode:              p.Sticky,
 		StickyTTL:               secs(p.StickyTTL),
@@ -134,6 +139,7 @@ func (v schedulingView) policy() relay.Policy {
 		StreamIdleTimeout:     dur(v.StreamIdle),
 		RequireProxy:          v.RequireProxy,
 		Strategy:              v.Strategy,
+		ResetFirst:            pool.ResetFirst{Window: v.ResetWindow, Tolerance: time.Duration(v.ResetToleranceMinutes) * time.Minute},
 		Sticky:                v.StickyMode,
 		StickyTTL:             dur(v.StickyTTL),
 		TOSPause:              v.TOSPause,
@@ -207,6 +213,7 @@ func (v schedulingView) validate() error {
 		{"upstream_websocket_wait_ms", v.UpstreamWebSocketWaitMs, 0, 15000},
 		{"key_queue", v.KeyQueue, 0, 100},
 		{"key_queue_wait", v.KeyQueueWait, 0, 120},
+		{"reset_tolerance_minutes", v.ResetToleranceMinutes, 0, 1440},
 	}
 	for _, c := range checks {
 		if c.val < c.min || c.val > c.max {
@@ -217,6 +224,11 @@ func (v schedulingView) validate() error {
 	case pool.StrategyRoundRobin, pool.StrategySmart, pool.StrategyResetFirst:
 	default:
 		return fmt.Errorf("strategy must be round_robin, smart or reset_first")
+	}
+	switch v.ResetWindow {
+	case pool.ResetWindowLong, pool.ResetWindowShort:
+	default:
+		return fmt.Errorf("reset_window must be long or short")
 	}
 	switch v.StickyMode {
 	case relay.StickyOff, relay.StickyPreferred, relay.StickyStrict:

@@ -123,3 +123,62 @@ func TestResetFirstStrategy(t *testing.T) {
 		t.Fatalf("都不知道重置时间时应轮流：%v", got)
 	}
 }
+
+// 重置优先按窗口长度比较：默认长周期（每周），可选短周期（5 小时）；只认用过、没到重置时间的窗口。
+func TestResetFirstWindow(t *testing.T) {
+	f := newFixture(t)
+	a := f.addAccount("a@example.com", "enabled", "m")
+	b := f.addAccount("b@example.com", "enabled", "m")
+	now := time.Now()
+	week := 7 * 24 * time.Hour
+	window := func(name string, period time.Duration, left float64, reset time.Duration) upstream.QuotaWindow {
+		return upstream.QuotaWindow{Name: name, Remaining: left, Reset: now.Add(reset), Period: period}
+	}
+	// A 的 5 小时窗口剩得最少、2 小时后重置；B 的每周额度明天重置、还剩 40%。
+	f.setWindows(a, upstream.TierPro, window("5 小时", 5*time.Hour, 0.2, 2*time.Hour), window("每周", week, 0.7, 6*24*time.Hour))
+	f.setWindows(b, upstream.TierPro, window("5 小时", 5*time.Hour, 0.9, 4*time.Hour), window("每周", week, 0.4, 24*time.Hour))
+	f.pool.SetStrategy(StrategyResetFirst)
+
+	if got := f.selectIDs("m", 3); got[b] != 3 {
+		t.Fatalf("默认按长周期，应选每周额度先重置的 b：%v", got)
+	}
+	f.pool.SetResetFirst(ResetFirst{Window: ResetWindowShort})
+	if got := f.selectIDs("m", 3); got[a] != 3 {
+		t.Fatalf("按短周期应选 5 小时额度先重置的 a：%v", got)
+	}
+	// B 的每周窗口没用过：不拿 5 小时窗口凑，排在后面。
+	f.setWindows(b, upstream.TierPro, window("5 小时", 5*time.Hour, 0.9, 4*time.Hour), window("每周", week, 1, 24*time.Hour))
+	f.pool.SetResetFirst(ResetFirst{Window: ResetWindowLong})
+	if got := f.selectIDs("m", 3); got[a] != 3 {
+		t.Fatalf("b 的每周额度没用过，应选 a：%v", got)
+	}
+}
+
+// 容差：最早重置之后容差以内的账号一起分流，剩余多、负载低的先用，分数接近的轮流；容差 0 时只用最早的。
+func TestResetFirstTolerance(t *testing.T) {
+	f := newFixture(t)
+	a := f.addAccount("a@example.com", "enabled", "m")
+	b := f.addAccount("b@example.com", "enabled", "m")
+	c := f.addAccount("c@example.com", "enabled", "m")
+	now := time.Now()
+	week := 7 * 24 * time.Hour
+	set := func(id int64, left float64, reset time.Duration) {
+		f.setWindows(id, upstream.TierPro, upstream.QuotaWindow{Name: "每周", Remaining: left, Reset: now.Add(reset), Period: week})
+	}
+	set(a, 0.3, 10*time.Hour)
+	set(b, 0.6, 10*time.Hour+17*time.Minute)
+	set(c, 0.9, 10*time.Hour+40*time.Minute) // 在 a 之后 40 分钟，容差 30 分钟时不入组
+	f.pool.SetStrategy(StrategyResetFirst)
+
+	if got := f.selectIDs("m", 3); got[a] != 3 {
+		t.Fatalf("容差 0 时应只用最早重置的 a：%v", got)
+	}
+	f.pool.SetResetFirst(ResetFirst{Window: ResetWindowLong, Tolerance: 30 * time.Minute})
+	if got := f.selectIDs("m", 3); got[b] != 3 {
+		t.Fatalf("组内应先用剩余多的 b：%v", got)
+	}
+	set(a, 0.58, 10*time.Hour)
+	if got := f.selectIDs("m", 4); got[a] != 2 || got[b] != 2 || got[c] != 0 {
+		t.Fatalf("分数接近时组内轮流、组外的 c 不选：%v", got)
+	}
+}
