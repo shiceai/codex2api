@@ -196,6 +196,16 @@ func TestParseImport(t *testing.T) {
 		{name: "导出文件的一项", raw: `{"type":"sub2api-data","proxies":[],"accounts":[{"platform":"openai","type":"oauth","proxy_key":"p1",` +
 			`"credentials":{"access_token":"` + at + `","refresh_token":"rt-5","chatgpt_account_id":"acct-5"}}]}`,
 			access: at, refresh: "rt-5", acct: "acct-5"},
+		{name: "按平台分组的账号文件", raw: `{"version":1,"exportedAt":"2026-12-12T18:00:00+00:00","documents":[{"provider":"openai","accounts":[` +
+			`{"authenticationKind":"oauth","label":"x","accountId":"acct-6","credentials":{"schemaVersion":2,"accessToken":"` + at +
+			`","refreshToken":"rt-6","idToken":null,"cookies":[{"name":"oai-did","value":"v"}]},"connection":{"transport":"websocket"}}]}]}`,
+			access: at, refresh: "rt-6", acct: "acct-6"},
+		{name: "账号文件里别的平台", raw: `{"version":1,"documents":[{"provider":"xai","accounts":[{"authenticationKind":"oauth",` +
+			`"credentials":{"refreshToken":"rt"}}]}]}`, bad: true},
+		{name: "账号文件里的 SIWC", raw: `{"version":1,"documents":[{"provider":"openai","accounts":[{"authenticationKind":"siwc",` +
+			`"credentials":{"accessToken":"` + at + `","refreshToken":"rt"}}]}]}`, bad: true},
+		{name: "账号文件多个账号", raw: `{"version":1,"documents":[{"provider":"openai","accounts":[{"credentials":{"refreshToken":"a"}}]},` +
+			`{"provider":"openai","accounts":[{"credentials":{"refreshToken":"b"}}]}]}`, bad: true},
 		{name: "API Key 账号", raw: `{"platform":"openai","type":"apikey","credentials":{"api_key":"sk-x","refresh_token":"rt"}}`, bad: true},
 		{name: "别的平台的账号", raw: `{"platform":"anthropic","type":"oauth","credentials":{"refresh_token":"rt"}}`, bad: true},
 		{name: "accounts 多项", raw: `{"accounts":[{"refresh_token":"a"},{"refresh_token":"b"}]}`, bad: true},

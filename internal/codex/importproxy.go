@@ -101,15 +101,15 @@ func (a *Adapter) ImportProxy(raw string) (string, bool, error) {
 }
 
 // importEntry 取出凭据里的账号条目（JSON 对象）和它所在的文档：和 parseImport 一样认 {"data":{"accounts":[…]}}、
-// {"accounts":[…]} 和数组（只有一项时），否则整个对象就是条目。不是 JSON 对象时 entry 为 nil。
+// {"accounts":[…]}、按平台分组的 documents 和数组（只有一项时），否则整个对象就是条目。不是 JSON 对象时 entry 为 nil。
 func importEntry(raw string) (entry, doc map[string]any) {
 	var v any
 	if json.Unmarshal([]byte(strings.TrimSpace(raw)), &v) != nil {
 		return nil, nil
 	}
 	if m, ok := v.(map[string]any); ok {
-		doc = m
-		if d, ok := m["data"].(map[string]any); ok && d["accounts"] != nil {
+		doc, _ = flattenDocuments(m).(map[string]any)
+		if d, ok := doc["data"].(map[string]any); ok && d["accounts"] != nil {
 			doc = d
 		}
 		if list, ok := doc["accounts"].([]any); ok {
@@ -126,7 +126,40 @@ func importEntry(raw string) (entry, doc map[string]any) {
 	return entry, doc
 }
 
+// flattenDocuments 把按平台分组的账号文件（{"version":1,"documents":[{"provider":"openai","accounts":[…]}]}，别的网关
+// 导出的）摊平成 {"accounts":[…]}：条目带上所在文档的 provider（条目自己有的不覆盖），别的平台的由 checkImportKind
+// 拒绝；没有 accounts 数组的文档（扩展平台的自定义文档）算一个只有 provider 的条目。不是这种文件时原样返回。
+func flattenDocuments(m map[string]any) any {
+	docs, ok := m["documents"].([]any)
+	if !ok {
+		return m
+	}
+	var accounts []any
+	for _, d := range docs {
+		doc, _ := d.(map[string]any)
+		provider := doc["provider"]
+		list, ok := doc["accounts"].([]any)
+		if !ok {
+			accounts = append(accounts, map[string]any{"provider": provider})
+			continue
+		}
+		for _, x := range list {
+			entry, ok := x.(map[string]any)
+			if !ok {
+				accounts = append(accounts, x)
+				continue
+			}
+			if _, has := entry["provider"]; !has {
+				entry["provider"] = provider
+			}
+			accounts = append(accounts, entry)
+		}
+	}
+	return map[string]any{"accounts": accounts}
+}
+
 // checkImportKind 拒绝不是 ChatGPT 账号登录凭据的条目：API Key 账号（type 或 authentication_kind 是 apikey）、
+// Sign in with ChatGPT（SIWC）的授权（第三方应用的令牌，用的是 OpenAI 平台接口，不是 Codex 后端）、
 // 别的平台的账号（platform 或 provider 不是 openai、codex）。
 func checkImportKind(entry map[string]any) error {
 	str := func(keys ...string) string {
@@ -137,8 +170,11 @@ func checkImportKind(entry map[string]any) error {
 		}
 		return ""
 	}
-	if k := str("authentication_kind", "type"); k == "api_key" || k == "apikey" {
+	switch str("authentication_kind", "authenticationKind", "type") {
+	case "api_key", "apikey":
 		return fmt.Errorf("%w：这是 API Key 账号，只能导入 ChatGPT 账号的登录凭据", upstream.ErrInvalidCredential)
+	case "siwc":
+		return fmt.Errorf("%w：这是 Sign in with ChatGPT 授权，不是 Codex 的登录凭据", upstream.ErrInvalidCredential)
 	}
 	if p := str("platform", "provider"); p != "" && p != "openai" && p != "codex" {
 		return fmt.Errorf("%w：不是 OpenAI 账号（%s）", upstream.ErrInvalidCredential, p)

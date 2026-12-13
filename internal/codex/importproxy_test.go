@@ -28,6 +28,8 @@ func TestImportProxy(t *testing.T) {
 			want: "http://h.example:3128", specified: true},
 		{name: "data 里的 proxies", raw: `{"data":{"proxies":[{"proxy_key":"p2","protocol":"https","host":"::1","port":443,"username":"u"}],"accounts":[{"proxy_key":"p2"}]}}`,
 			want: "https://u@[::1]:443", specified: true},
+		{name: "按平台分组的账号文件", raw: `{"version":1,"documents":[{"provider":"openai","accounts":[{"outboundProxyUrl":"socks5://5.6.7.8:1080","credentials":{"refreshToken":"rt"}}]}]}`,
+			want: "socks5://5.6.7.8:1080", specified: true},
 		{name: "proxy_key 为 null", raw: `{"proxy_key":null}`},
 		{name: "proxy_key 为空", raw: `{"proxy_key":""}`, bad: true},
 		{name: "找不到", raw: `{"proxy_key":"p9","proxies":[` + socks + `]}`, bad: true},

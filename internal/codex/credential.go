@@ -190,7 +190,8 @@ const tokenMaxLen = 16 << 10
 
 // parseImport 从管理端粘贴的凭据里取令牌。认的格式：
 //   - JSON：官方 auth.json（tokens 里的 access_token、refresh_token、id_token、account_id，或 personal_access_token），
-//     token 三件套（驼峰或下划线写法，可以嵌在 tokens、credentials 等对象里），accounts 数组只有一项时取那一项；
+//     token 三件套（驼峰或下划线写法，可以嵌在 tokens、credentials 等对象里），accounts 数组只有一项时取那一项，
+//     按平台分组的账号文件（documents，见 flattenDocuments）同样；
 //   - 单个令牌：at- 开头的是 PAT，JWT 是 access token，其余是 refresh token。
 //
 // 至少要有 access token 或 refresh token。PAT 当 access token，附带的 refresh token、id token 不要（PAT 不续期）。
@@ -212,7 +213,11 @@ func parseImport(raw string) (importedTokens, error) {
 	if err := json.Unmarshal([]byte(raw), &v); err != nil {
 		return t, fmt.Errorf("%w：JSON 格式不对", upstream.ErrInvalidCredential)
 	}
-	// 外层是 {"data":{"accounts":[...]}}、{"accounts":[...]} 或数组时，只认一项（多项由管理端拆开逐个导入）。
+	// 外层是 {"data":{"accounts":[...]}}、{"accounts":[...]}、按平台分组的 documents 或数组时，只认一项（多项由管理端
+	// 拆开逐个导入）。
+	if m, ok := v.(map[string]any); ok {
+		v = flattenDocuments(m)
+	}
 	if m, ok := v.(map[string]any); ok {
 		if d, ok := m["data"].(map[string]any); ok && d["accounts"] != nil {
 			v = d
