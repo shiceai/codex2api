@@ -20,7 +20,7 @@ import (
 )
 
 // 代理测试：都从服务器发起。经代理取出口信息，再测两个延迟。两个第三方都只看到代理的出口 IP。
-//   - 出口：ipinfo.io 给 IP、国家、地区、城市和运营商；取不到时（如被限流）退回 Cloudflare 的 trace，只有 IP 和国家。
+//   - 出口：ipinfo.io 给 IP、国家、地区、城市、运营商和时区；取不到时（如被限流）退回 Cloudflare 的 trace，只有 IP 和国家。
 //     这是"这一刻经代理访问它们看到的出口"，按域名分流的代理访问上游时可能不同。
 //   - 延迟：新建连接经代理请求两次上游适配给的探测地址（upstream.Pinger，上游的接入点，不带账号信息、不碰生成和
 //     额度接口）。到代理是服务器和代理建立 TCP 连接的耗时；到上游是第二次请求在已建好的连接上的往返，不含建连和握手，
@@ -93,12 +93,15 @@ func egressGeo(ctx context.Context, client *http.Client) (store.ProxyCheck, erro
 		return store.ProxyCheck{}, err
 	}
 	var v struct {
-		IP, City, Region, Country, Org string
+		IP, City, Region, Country, Org, Timezone string
 	}
 	if err := json.Unmarshal(body, &v); err != nil || v.IP == "" {
 		return store.ProxyCheck{}, errors.New("出口信息格式不对")
 	}
-	return store.ProxyCheck{IP: v.IP, Country: v.Country, Region: v.Region, City: v.City, Org: v.Org}, nil
+	if zoneName(v.Timezone) != nil {
+		v.Timezone = "" // 认不出的不记，免得发给上游
+	}
+	return store.ProxyCheck{IP: v.IP, Country: v.Country, Region: v.Region, City: v.City, Org: v.Org, Timezone: v.Timezone}, nil
 }
 
 // egressTrace 经代理取 Cloudflare trace 里的出口 IP 和国家（ipinfo 取不到时用）。

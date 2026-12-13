@@ -56,6 +56,10 @@ type schedulingView struct {
 	WindowOpenCron     []string `json:"window_open_cron"`
 	WindowOpenModel    string   `json:"window_open_model"`
 	WindowOpenTimezone string   `json:"window_open_timezone"`
+	// TimezoneRewrite、TimezoneDefault 是按出口改写客户端时区的开关和默认时区（见 relay.Policy.TimezoneRewrite），
+	// 旧库里没有时按默认（开、不设默认时区）。
+	TimezoneRewrite bool   `json:"timezone_rewrite"`
+	TimezoneDefault string `json:"timezone_default"`
 }
 
 // schedulingSetting 存在 settings 的 scheduling 键，默认值是 relay.DefaultPolicy。
@@ -101,6 +105,8 @@ func schedulingFromPolicy(p relay.Policy) schedulingView {
 		WindowOpenCron:          nonNil(p.WindowOpen.Cron),
 		WindowOpenModel:         p.WindowOpen.Model,
 		WindowOpenTimezone:      p.WindowOpen.Timezone,
+		TimezoneRewrite:         p.TimezoneRewrite,
+		TimezoneDefault:         p.TimezoneDefault,
 	}
 }
 
@@ -138,6 +144,8 @@ func (v schedulingView) policy() relay.Policy {
 		KeyQueueWait:          dur(v.KeyQueueWait),
 		WindowOpen: relay.WindowOpenSchedule{Enabled: v.WindowOpenEnabled, Cron: v.WindowOpenCron,
 			Model: v.WindowOpenModel, Timezone: v.WindowOpenTimezone},
+		TimezoneRewrite: v.TimezoneRewrite,
+		TimezoneDefault: v.TimezoneDefault,
 	}
 }
 
@@ -223,6 +231,9 @@ func (v schedulingView) validate() error {
 	}
 	if v.StreamIdle != 0 && (v.StreamIdle < 30 || v.StreamIdle > 600) {
 		return fmt.Errorf("stream_idle must be 0 (off) or between 30 and 600")
+	}
+	if err := zoneName(v.TimezoneDefault); err != nil {
+		return fmt.Errorf("timezone_default: %w", err)
 	}
 	return nil
 }

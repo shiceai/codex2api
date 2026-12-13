@@ -6,7 +6,7 @@ import { toast } from 'vue-sonner'
 import { api, isUnauthorized, errorMessage, type Proxy } from '@/api/client'
 import { stickyActionCell, stickyActionHead, useColumnPrefs, type ColumnDef } from '@/lib/columns'
 import { useConfirm } from '@/lib/confirm'
-import { latencyTone, proxyAddress, proxyIssue, regionText, sameEgress } from '@/lib/proxy'
+import { latencyTone, proxyAddress, proxyIssue, proxyZone, regionText, sameEgress } from '@/lib/proxy'
 import { toastError } from '@/lib/toast'
 import { cn, fmtAgo, fmtTime } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -38,6 +38,7 @@ const columnDefs: ColumnDef[] = [
   { key: 'status', label: '状态', defaultVisible: true },
   { key: 'egressIp', label: '出口 IP', defaultVisible: true },
   { key: 'region', label: '地区', defaultVisible: true },
+  { key: 'timezone', label: '时区', defaultVisible: true },
   { key: 'connect', label: '到代理', defaultVisible: true },
   { key: 'latency', label: '到上游', defaultVisible: true },
   { key: 'accounts', label: '账号', defaultVisible: true },
@@ -210,15 +211,15 @@ async function batchDelete() {
   <div class="space-y-6">
     <PageActions>
       <!-- 显示列只对表格有用：和表格同一个容器查询，卡片布局时不显示 -->
-      <div class="hidden @min-[74rem]/main:block"><ColumnSettings v-model="columns" :defs="columnDefs" /></div>
+      <div class="hidden @min-[84rem]/main:block"><ColumnSettings v-model="columns" :defs="columnDefs" /></div>
       <Button size="sm" @click="showAdd = true"><Plus />添加代理</Button>
     </PageActions>
 
     <LoadError v-if="loadError" :message="loadError" />
 
     <!-- 内容区放不下默认列时：卡片列表。按内容区宽度（容器查询）切换，侧边栏收起展开都准；
-         默认列实测约需 74rem（测试时间默认隐藏才放得下），阈值 74rem（改默认列时重新量） -->
-    <div v-if="showList" class="divide-y overflow-hidden rounded-lg border @min-[74rem]/main:hidden">
+         默认列实测约需 80rem（测试时间默认隐藏才放得下），阈值 84rem（改默认列时重新量） -->
+    <div v-if="showList" class="divide-y overflow-hidden rounded-lg border @min-[84rem]/main:hidden">
       <div v-for="p in pageItems" :key="p.id" :class="['flex items-start gap-3 p-4', selected.has(p.id) && 'bg-muted/50']">
         <Checkbox :model-value="selected.has(p.id)" :aria-label="`选择 ${p.name}`" class="mt-0.5" @update:model-value="(v) => pick(p.id, v)" />
         <div class="min-w-0 flex-1 space-y-1">
@@ -234,6 +235,7 @@ async function batchDelete() {
           <div :class="['flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums', dimmed(p)]">
             <span>{{ p.egress_ip || '—' }}</span>
             <span v-if="regionText(p)">{{ regionText(p) }}</span>
+            <span v-if="proxyZone(p).zone">{{ proxyZone(p).zone }}<span v-if="proxyZone(p).manual" class="text-muted-foreground"> 手动</span></span>
             <span v-if="p.connect_ms"><span class="text-muted-foreground">到代理 </span><span :class="latencyTone(p.connect_ms)">{{ p.connect_ms }} ms</span></span>
             <span v-if="p.latency_ms"><span class="text-muted-foreground">到上游 </span><span :class="latencyTone(p.latency_ms)">{{ p.latency_ms }} ms</span></span>
             <span class="text-muted-foreground">{{ p.checked_at ? `${fmtAgo(p.checked_at)}测试` : '未测试' }}</span>
@@ -263,7 +265,7 @@ async function batchDelete() {
     </div>
 
     <!-- 内容区放得下默认列时：表格。列可在"显示列"里设置，开得多放不下时横向滚动，操作列固定在最右 -->
-    <div v-if="showList" class="hidden overflow-x-auto rounded-lg border @min-[74rem]/main:block">
+    <div v-if="showList" class="hidden overflow-x-auto rounded-lg border @min-[84rem]/main:block">
       <Table>
         <TableHeader>
           <TableRow>
@@ -284,6 +286,7 @@ async function batchDelete() {
               <TableHead v-else-if="key === 'status'" class="text-center">状态</TableHead>
               <TableHead v-else-if="key === 'egressIp'" class="text-center">出口 IP</TableHead>
               <TableHead v-else-if="key === 'region'" class="text-center">地区</TableHead>
+              <TableHead v-else-if="key === 'timezone'" class="text-center">时区</TableHead>
               <TableHead v-else-if="key === 'connect' || key === 'latency'" class="text-center whitespace-nowrap">
                 <Tooltip>
                   <TooltipTrigger as-child>
@@ -344,6 +347,12 @@ async function batchDelete() {
                 </Tooltip>
                 <span v-else :class="!regionText(p) && 'text-muted-foreground'">{{ regionText(p) || '—' }}</span>
               </TableCell>
+              <TableCell v-else-if="key === 'timezone'" class="text-center whitespace-nowrap" :class="dimmed(p)">
+                <template v-if="proxyZone(p).zone">
+                  {{ proxyZone(p).zone }}<span v-if="proxyZone(p).manual" class="text-muted-foreground"> 手动</span>
+                </template>
+                <span v-else class="text-muted-foreground">—</span>
+              </TableCell>
               <TableCell
                 v-else-if="key === 'connect' || key === 'latency'"
                 :class="cn('text-center whitespace-nowrap tabular-nums', msOf(p, key) ? latencyTone(msOf(p, key)) : 'text-muted-foreground', dimmed(p))"
@@ -393,7 +402,7 @@ async function batchDelete() {
 
     <SelectionBar :count="selected.size" @clear="clearSelection">
       <!-- 卡片列表没有表头勾选框，"全选"只在卡片布局显示（顶栏也是 @container/main，同一个切换点） -->
-      <Button v-if="allChecked !== true" variant="ghost" size="sm" class="@min-[74rem]/main:hidden" :disabled="busy" @click="checkAll(true)">全选</Button>
+      <Button v-if="allChecked !== true" variant="ghost" size="sm" class="@min-[84rem]/main:hidden" :disabled="busy" @click="checkAll(true)">全选</Button>
       <Button variant="ghost" size="sm" class="max-sm:px-2" :disabled="busy" @click="test([...selected])">
         <Wifi :class="[...selected].some((id) => testing.has(id)) && 'animate-pulse'" /><span class="max-sm:sr-only">测试</span>
       </Button>

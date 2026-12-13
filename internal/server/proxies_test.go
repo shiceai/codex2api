@@ -117,6 +117,60 @@ func TestAddProxies(t *testing.T) {
 	}
 }
 
+// 代理的时区：手动指定的要是 IANA 时区名（Local 不收），空串改回跟随出口，不给 timezone 时不动；
+// 改了之后绑定它的账号的快照跟着更新（请求按它改写时区）。
+func TestProxyTimezoneAPI(t *testing.T) {
+	svc, _ := newTestService(t)
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	readBody(doReq(t, srv, http.MethodPost, "/api/admin/proxies", nil, `{"text":"10.0.0.1:8080"}`))
+	list, _ := listProxies(t, srv)
+	id := strconv.FormatInt(list[0].ID, 10)
+	acc := &store.Account{Identity: "u1", Credential: "tok"}
+	if err := svc.store.CreateAccount(context.Background(), svc.enc, acc); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.store.SetAccountsProxy(context.Background(), map[int64]int64{acc.ID: list[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	svc.reloadAccounts(context.Background())
+	zoneOf := func() (string, string) {
+		_, raw := listProxies(t, srv)
+		var out struct {
+			Proxies []struct {
+				Timezone string `json:"timezone"`
+			} `json:"proxies"`
+		}
+		_ = json.Unmarshal([]byte(raw), &out)
+		for _, a := range svc.relay.Accounts() {
+			if a.ID == acc.ID {
+				return out.Proxies[0].Timezone, a.ProxyTimezone
+			}
+		}
+		return out.Proxies[0].Timezone, "（不在号池）"
+	}
+	for body, code := range map[string]int{
+		`{"timezone":"Local"}`:     http.StatusBadRequest,
+		`{"timezone":"Mars/Base"}`: http.StatusBadRequest,
+	} {
+		if resp := doReq(t, srv, http.MethodPut, "/api/admin/proxies/"+id, nil, body); resp.StatusCode != code {
+			t.Fatalf("%s: %d %s", body, resp.StatusCode, readBody(resp))
+		}
+	}
+	readBody(doReq(t, srv, http.MethodPut, "/api/admin/proxies/"+id, nil, `{"timezone":" America/New_York "}`))
+	if v, a := zoneOf(); v != "America/New_York" || a != "America/New_York" {
+		t.Fatalf("手动指定：接口 %q 账号 %q", v, a)
+	}
+	readBody(doReq(t, srv, http.MethodPut, "/api/admin/proxies/"+id, nil, `{"name":"东京"}`))
+	if v, _ := zoneOf(); v != "America/New_York" {
+		t.Fatalf("不给 timezone 时应不动：%q", v)
+	}
+	readBody(doReq(t, srv, http.MethodPut, "/api/admin/proxies/"+id, nil, `{"timezone":""}`))
+	if v, a := zoneOf(); v != "" || a != "" {
+		t.Fatalf("改回跟随出口：接口 %q 账号 %q", v, a)
+	}
+}
+
 // 批量重命名：名称去掉首尾空格后写入；空名、超长（按字数算）、有代理不存在时整批不改。
 func TestRenameProxies(t *testing.T) {
 	svc, _ := newTestService(t)
@@ -308,7 +362,7 @@ func testEndpoints(t *testing.T, geoStatus int) string {
 			w.WriteHeader(geoStatus)
 			return
 		}
-		_, _ = w.Write([]byte(`{"ip":"203.0.113.9","city":"Tokyo","region":"Tokyo","country":"JP","org":"AS64500 Example"}`))
+		_, _ = w.Write([]byte(`{"ip":"203.0.113.9","city":"Tokyo","region":"Tokyo","country":"JP","org":"AS64500 Example","timezone":"Asia/Tokyo"}`))
 	}))
 	trace := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("fl=1\nip=203.0.113.10\nloc=US\n"))
@@ -326,6 +380,7 @@ type testCheckView struct {
 	EgressCountry string `json:"egress_country"`
 	EgressCity    string `json:"egress_city"`
 	EgressOrg     string `json:"egress_org"`
+	EgressZone    string `json:"egress_timezone"`
 	ConnectMs     int64  `json:"connect_ms"`
 	LatencyMs     int64  `json:"latency_ms"`
 	CheckError    string `json:"check_error"`
@@ -358,7 +413,7 @@ func checkOneProxy(t *testing.T, geoStatus int, withPing bool) (testCheckView, i
 // 适配没给探测地址时只测出口。
 func TestTestProxy(t *testing.T) {
 	v, through := checkOneProxy(t, http.StatusOK, true)
-	if v.EgressIP != "203.0.113.9" || v.EgressCountry != "JP" || v.EgressCity != "Tokyo" || v.EgressOrg != "AS64500 Example" ||
+	if v.EgressIP != "203.0.113.9" || v.EgressCountry != "JP" || v.EgressCity != "Tokyo" || v.EgressOrg != "AS64500 Example" || v.EgressZone != "Asia/Tokyo" ||
 		v.ConnectMs <= 0 || v.LatencyMs <= 0 || v.CheckError != "" || through != 3 {
 		t.Fatalf("test: %+v via %d", v, through)
 	}
@@ -371,7 +426,7 @@ func TestTestProxy(t *testing.T) {
 // ipinfo 取不到时退回 Cloudflare trace，只有 IP 和国家。
 func TestTestProxyFallsBackToTrace(t *testing.T) {
 	v, _ := checkOneProxy(t, http.StatusTooManyRequests, true)
-	if v.EgressIP != "203.0.113.10" || v.EgressCountry != "US" || v.EgressCity != "" || v.ConnectMs <= 0 || v.LatencyMs <= 0 || v.CheckError != "" {
+	if v.EgressIP != "203.0.113.10" || v.EgressCountry != "US" || v.EgressCity != "" || v.EgressZone != "" || v.ConnectMs <= 0 || v.LatencyMs <= 0 || v.CheckError != "" {
 		t.Fatalf("fallback: %+v", v)
 	}
 }

@@ -37,6 +37,11 @@ export function regionText(p: Pick<Proxy, 'egress_country' | 'egress_region' | '
   return [country, place].filter(Boolean).join(' · ')
 }
 
+// proxyZone 是代理生效的时区：手动指定的优先（manual 为 true），没有时用测出的出口时区，都没有时 zone 为空。
+export function proxyZone(p: Pick<Proxy, 'timezone' | 'egress_timezone'>): { zone: string; manual: boolean } {
+  return p.timezone ? { zone: p.timezone, manual: true } : { zone: p.egress_timezone, manual: false }
+}
+
 // latencyTone 按延迟快慢上色（到代理、到上游都是一次往返）：200 ms 以内绿，500 ms 以内橙，更慢红。
 export function latencyTone(ms: number): string {
   if (ms <= 200) return 'text-emerald-700 dark:text-emerald-400'

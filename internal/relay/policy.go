@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/shiceai/codex2api/internal/pool"
+	"github.com/shiceai/codex2api/internal/store"
 )
 
 // Policy 是管理端可调的调度与容错设置，整体替换、立即生效（见 Relay.SetPolicy）。
@@ -56,6 +57,11 @@ type Policy struct {
 	KeyQueueWait time.Duration
 	// WindowOpen 是定时开窗（见 windowopen.go），默认关。
 	WindowOpen WindowOpenSchedule
+	// TimezoneRewrite 为 true 时，客户端在请求里上报的本机时区换成账号出口的时区（见 upstream.Request.Timezone）：
+	// 绑定的代理的时区（手动指定的，没有时用测出的），直连或代理没有时用 TimezoneDefault（IANA 名），再没有就不改。
+	// 默认开：出口在别处时，上游看到的 IP 和时区对得上。
+	TimezoneRewrite bool
+	TimezoneDefault string
 }
 
 // DefaultPolicy 是未配置时的设置。5xx 休息时间按小号池取得较短：一两个号的池子不能因为一次 500
@@ -83,7 +89,19 @@ func DefaultPolicy() Policy {
 		UpstreamWebSocketWait: 2 * time.Second,
 		KeyQueue:              10,
 		KeyQueueWait:          30 * time.Second,
+		TimezoneRewrite:       true,
 	}
+}
+
+// requestTimezone 是发给上游的请求里客户端时区要换成的值（见 Policy.TimezoneRewrite），空表示不改。
+func requestTimezone(p Policy, a *store.Account) string {
+	if !p.TimezoneRewrite {
+		return ""
+	}
+	if a.ProxyTimezone != "" {
+		return a.ProxyTimezone
+	}
+	return p.TimezoneDefault
 }
 
 // SetPolicy 替换调度与容错设置，立即生效。号池持有的部分在同一把锁里下发，并发修改时它和快照里的策略一致。

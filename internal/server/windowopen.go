@@ -61,6 +61,16 @@ func loadTimezone(name string) (*time.Location, error) {
 	return loc, nil
 }
 
+// zoneName 校验要写进请求的时区名（代理的时区、默认时区）：空串表示不设，否则必须是 IANA 时区名；Local 是服务器
+// 本地时区的别名，不是能发给上游的名字，不收。
+func zoneName(name string) error {
+	if name == "Local" {
+		return fmt.Errorf("不认识的时区 %q", name)
+	}
+	_, err := loadTimezone(name)
+	return err
+}
+
 // adminPreviewWindowOpen 预览定时开窗接下来的运行时间（Unix 毫秒），表达式无效时返回 400 和原因，不保存。
 func (s *Service) adminPreviewWindowOpen(w http.ResponseWriter, r *http.Request) {
 	var req struct {

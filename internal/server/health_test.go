@@ -119,7 +119,8 @@ func TestSchedulingSettings(t *testing.T) {
 	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/settings/scheduling", nil, ""), &got)
 	if !reflect.DeepEqual(got.Settings, got.Defaults) || got.Defaults.ConcurrencyFree != 2 || got.Defaults.ConcurrencyPro != 5 ||
 		got.Defaults.ConcurrencyUltra != 10 || got.Defaults.Concurrency != 5 ||
-		got.Defaults.QuotaRefresh != 900 || got.Defaults.LowQuota != 10 || got.Defaults.Strategy != pool.StrategyRoundRobin {
+		got.Defaults.QuotaRefresh != 900 || got.Defaults.LowQuota != 10 || got.Defaults.Strategy != pool.StrategyRoundRobin ||
+		!got.Defaults.TimezoneRewrite || got.Defaults.TimezoneDefault != "" {
 		t.Fatalf("未配置时应为默认值：%+v", got)
 	}
 
@@ -134,6 +135,8 @@ func TestSchedulingSettings(t *testing.T) {
 		`{"quota_refresh":7201}`,
 		`{"low_quota":51}`,
 		`{"strategy":"random"}`,
+		`{"timezone_default":"Local"}`,
+		`{"timezone_default":"Asia/Nowhere"}`,
 	} {
 		if resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil, bad); resp.StatusCode != http.StatusBadRequest {
 			t.Fatalf("%s 应返回 400，实际 %d %s", bad, resp.StatusCode, readBody(resp))
@@ -141,7 +144,7 @@ func TestSchedulingSettings(t *testing.T) {
 	}
 
 	resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil,
-		`{"concurrency":4,"server_error_cooldown":0,"quota_refresh":0,"low_quota":20,"strategy":"smart"}`)
+		`{"concurrency":4,"server_error_cooldown":0,"quota_refresh":0,"low_quota":20,"strategy":"smart","timezone_default":"Asia/Tokyo"}`)
 	decode(t, resp, &got)
 	// 只给统一的并发上限（旧客户端、升级前存的设置）：三档都用它。
 	if got.Settings.ConcurrencyFree != 4 || got.Settings.ConcurrencyPro != 4 || got.Settings.ConcurrencyUltra != 4 || got.Settings.Concurrency != 4 ||
@@ -149,7 +152,8 @@ func TestSchedulingSettings(t *testing.T) {
 		t.Fatalf("应只改给出的字段：%+v", got.Settings)
 	}
 	p := svc.relay.Policy()
-	if p.Concurrency != pool.UniformConcurrency(4) || p.ServerErrorCooldown != 0 || p.QuotaRefresh != 0 || p.LowQuota != 0.2 || p.Strategy != pool.StrategySmart {
+	if p.Concurrency != pool.UniformConcurrency(4) || p.ServerErrorCooldown != 0 || p.QuotaRefresh != 0 || p.LowQuota != 0.2 || p.Strategy != pool.StrategySmart ||
+		!p.TimezoneRewrite || p.TimezoneDefault != "Asia/Tokyo" {
 		t.Fatalf("修改应立即生效：%+v", p)
 	}
 

@@ -27,6 +27,9 @@ type Proxy struct {
 	EgressOrg     string
 	ConnectMs     int64
 	LatencyMs     int64
+	// Timezone 是手动指定的时区（IANA 名），空表示跟随出口；EgressTimezone 是测试时测出的出口时区，测不出时为空。
+	Timezone       string
+	EgressTimezone string
 	// PrevEgressIP、EgressChangedAt：检测到出口和上次不同时记下原来的 IP 和时间。
 	PrevEgressIP    string
 	EgressChangedAt int64
@@ -37,13 +40,13 @@ type Proxy struct {
 }
 
 const proxyCols = `id,name,url_enc,status,egress_ip,egress_country,egress_region,egress_city,egress_org,connect_ms,latency_ms,
-	prev_egress_ip,egress_changed_at,checked_at,check_error,created_at,updated_at`
+	prev_egress_ip,egress_changed_at,checked_at,check_error,created_at,updated_at,timezone,egress_timezone`
 
 func scanProxy(enc Encryptor, row interface{ Scan(...any) error }) (*Proxy, error) {
 	var p Proxy
 	var urlEnc string
 	if err := row.Scan(&p.ID, &p.Name, &urlEnc, &p.Status, &p.EgressIP, &p.EgressCountry, &p.EgressRegion, &p.EgressCity,
-		&p.EgressOrg, &p.ConnectMs, &p.LatencyMs, &p.PrevEgressIP, &p.EgressChangedAt, &p.CheckedAt, &p.CheckError, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		&p.EgressOrg, &p.ConnectMs, &p.LatencyMs, &p.PrevEgressIP, &p.EgressChangedAt, &p.CheckedAt, &p.CheckError, &p.CreatedAt, &p.UpdatedAt, &p.Timezone, &p.EgressTimezone); err != nil {
 		return nil, err
 	}
 	var err error
@@ -72,8 +75,8 @@ func (s *Store) CreateProxy(ctx context.Context, enc Encryptor, p *Proxy) error 
 	return nil
 }
 
-// UpdateProxy 修改代理的名称和地址；地址改了时清掉检测结果（换了出口），需要重新检测。
-func (s *Store) UpdateProxy(ctx context.Context, enc Encryptor, id int64, name, url string) error {
+// UpdateProxy 修改代理的名称、地址和手动指定的时区；地址改了时清掉检测结果（换了出口），需要重新检测。
+func (s *Store) UpdateProxy(ctx context.Context, enc Encryptor, id int64, name, url, timezone string) error {
 	urlEnc, err := enc.Encrypt(url)
 	if err != nil {
 		return err
@@ -83,13 +86,14 @@ func (s *Store) UpdateProxy(ctx context.Context, enc Encryptor, id int64, name, 
 		return err
 	}
 	if cur.URL == url {
-		_, err = s.execCtx(ctx, `UPDATE proxies SET name=?, updated_at=? WHERE id=?`, name, nowMs(), id)
+		_, err = s.execCtx(ctx, `UPDATE proxies SET name=?, timezone=?, updated_at=? WHERE id=?`, name, timezone, nowMs(), id)
 		return err
 	}
 	_, err = s.execCtx(ctx, `
-		UPDATE proxies SET name=?, url_enc=?, egress_ip='', egress_country='', egress_region='', egress_city='', egress_org='',
-		  connect_ms=0, latency_ms=0, prev_egress_ip='', egress_changed_at=0, checked_at=0, check_error='', updated_at=? WHERE id=?`,
-		name, urlEnc, nowMs(), id)
+		UPDATE proxies SET name=?, url_enc=?, timezone=?, egress_ip='', egress_country='', egress_region='', egress_city='', egress_org='',
+		  egress_timezone='', connect_ms=0, latency_ms=0, prev_egress_ip='', egress_changed_at=0, checked_at=0, check_error='', updated_at=?
+		WHERE id=?`,
+		name, urlEnc, timezone, nowMs(), id)
 	return err
 }
 
@@ -165,15 +169,17 @@ func (s *Store) DeleteProxy(ctx context.Context, id int64) error {
 }
 
 // ProxyCheck 是一次代理测试的结果。IP 为空表示没拿到出口（连不上代理）；Error 不为空表示测试没通过
-// （连不上代理，或出口拿到了但经代理连不上上游）。ConnectMs、LatencyMs 见 Proxy，为 0 表示没测出来。
+// （连不上代理，或出口拿到了但经代理连不上上游）。ConnectMs、LatencyMs 见 Proxy，为 0 表示没测出来；Timezone 是出口
+// 时区，测不出时为空。
 type ProxyCheck struct {
-	IP, Country, Region, City, Org string
-	ConnectMs, LatencyMs           int64
-	Error                          string
+	IP, Country, Region, City, Org, Timezone string
+	ConnectMs, LatencyMs                     int64
+	Error                                    string
 }
 
 // SetProxyCheck 记下一次测试的结果。拿到了出口就更新出口信息，出口和上次不同时记下原来的 IP 和时间；
-// 没拿到出口时保留上次的出口，只记失败原因，延迟清零。
+// 没拿到出口时保留上次的出口，只记失败原因，延迟清零。出口时区这次没测出来时（地理信息取不到）：出口没变就留着
+// 上次的，变了就清掉，免得用错。
 func (s *Store) SetProxyCheck(ctx context.Context, id int64, c ProxyCheck) error {
 	now := nowMs()
 	if c.IP == "" {
@@ -185,8 +191,9 @@ func (s *Store) SetProxyCheck(ctx context.Context, id int64, c ProxyCheck) error
 		  prev_egress_ip    = CASE WHEN egress_ip != '' AND egress_ip != ?1 THEN egress_ip ELSE prev_egress_ip END,
 		  egress_changed_at = CASE WHEN egress_ip != '' AND egress_ip != ?1 THEN ?3 ELSE egress_changed_at END,
 		  egress_ip = ?1, egress_country = ?2, checked_at = ?3, check_error = ?4,
-		  egress_region = ?5, egress_city = ?6, egress_org = ?7, connect_ms = ?8, latency_ms = ?9
-		WHERE id = ?10`, c.IP, c.Country, now, c.Error, c.Region, c.City, c.Org, c.ConnectMs, c.LatencyMs, id)
+		  egress_region = ?5, egress_city = ?6, egress_org = ?7, connect_ms = ?8, latency_ms = ?9,
+		  egress_timezone = CASE WHEN ?11 != '' THEN ?11 WHEN egress_ip = ?1 THEN egress_timezone ELSE '' END
+		WHERE id = ?10`, c.IP, c.Country, now, c.Error, c.Region, c.City, c.Org, c.ConnectMs, c.LatencyMs, id, c.Timezone)
 	return err
 }
 

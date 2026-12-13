@@ -13,6 +13,7 @@ import { toastError } from '@/lib/toast'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import SuggestTagsInput from '@/components/SuggestTagsInput.vue'
+import TimezoneCombobox from '@/components/TimezoneCombobox.vue'
 
 // 表单按界面上的单位存：额度刷新间隔、会话粘性的闲置失效以分钟显示，其余以秒；接口除建连等待用毫秒外都用秒。
 // 额度刷新间隔 0 表示关闭，表单拆成开关和分钟数，关闭时分钟数保留默认的 15。
@@ -46,6 +47,8 @@ interface Form {
   openCron: string[]
   openModel: string
   openTz: string
+  tzRewrite: boolean
+  tzDefault: string
 }
 const MIN = 60
 // browserTz 是浏览器的时区，定时开窗保存时用它。
@@ -106,6 +109,8 @@ function toForm(s: Scheduling): Form {
     openCron: [...s.window_open_cron],
     openModel: s.window_open_model,
     openTz: s.window_open_timezone,
+    tzRewrite: s.timezone_rewrite,
+    tzDefault: s.timezone_default,
   }
 }
 function toApi(f: Form): Scheduling {
@@ -139,6 +144,8 @@ function toApi(f: Form): Scheduling {
     window_open_cron: f.openCron,
     window_open_model: f.openModel,
     window_open_timezone: f.openTz,
+    timezone_rewrite: f.tzRewrite,
+    timezone_default: f.tzDefault,
   }
 }
 
@@ -395,6 +402,20 @@ function restoreDefaults() {
           <template v-if="profileUA" #below>
             <p class="text-xs wrap-anywhere text-muted-foreground">User-Agent：{{ profileUA }}</p>
           </template>
+        </SettingRow>
+      </SettingCard>
+
+      <SettingCard title="客户端时区">
+        <template #info>
+          <p>Codex 客户端每轮会把本机时区写进请求（环境信息里的 timezone）。客户端和账号的出口不在一地时，上游看到的 IP 和时区对不上，打开后换成出口的时区。</p>
+          <p>出口的时区：账号绑定的代理手动指定的优先，没有时用测试代理时测出的；直连或代理没测出时用默认时区，都没有就不改。</p>
+          <p>只改时区，日期和工具的输出（如 date 命令）不改；Claude Code、Chat 客户端不上报时区，不受影响。代理的时区在"代理"页编辑。</p>
+        </template>
+        <SettingRow label="按出口改写时区" description="模型会按出口的时区理解时间" input-id="sched-tz-rewrite">
+          <Switch id="sched-tz-rewrite" v-model="form.tzRewrite" />
+        </SettingRow>
+        <SettingRow label="默认时区" description="直连或代理没测出时区时用" input-id="sched-tz-default">
+          <TimezoneCombobox id="sched-tz-default" v-model="form.tzDefault" :disabled="!form.tzRewrite" empty-label="不设置" aria-label="默认时区" />
         </SettingRow>
       </SettingCard>
 

@@ -719,6 +719,10 @@ export interface Scheduling {
   window_open_cron: string[]
   window_open_model: string
   window_open_timezone: string
+  // timezone_rewrite 为 true 时，客户端在请求里上报的时区换成账号出口的时区（代理手动指定的，没有时用测出的），直连或
+  // 代理没有时用 timezone_default（IANA 名，空表示不设，此时不改）。
+  timezone_rewrite: boolean
+  timezone_default: string
 }
 export type StickyMode = 'off' | 'preferred' | 'strict'
 export type Strategy = 'round_robin' | 'smart' | 'reset_first'
@@ -838,6 +842,9 @@ export interface Proxy {
   egress_region: string
   egress_city: string
   egress_org: string
+  // timezone 是手动指定的时区（空表示跟随出口），egress_timezone 是测试时测出的出口时区（取不到时为空）。
+  timezone: string
+  egress_timezone: string
   connect_ms: number
   latency_ms: number
   prev_egress_ip?: string

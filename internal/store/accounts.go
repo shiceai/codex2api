@@ -45,10 +45,12 @@ type Account struct {
 	UpstreamSettings string
 	SyncedAt         int64 // 上次导入或手动同步的 Unix 毫秒
 	// ProxyID 是绑定的代理，0 表示直连；ProxyURL 是它的地址（明文，已解密），ProxyDisabled 是它是否停用，
+	// ProxyTimezone 是它的时区（手动指定的，没有时用测出的出口时区，都没有时为空），
 	// 读账号时一起带出。
 	ProxyID       int64
 	ProxyURL      string
 	ProxyDisabled bool
+	ProxyTimezone string
 	// GroupID 是所在的分组（见 AccountGroup），0 表示未分组。
 	GroupID int64
 	// Tags 是账号的标签（见 tags.go），按添加先后排，没有时为空切片。
@@ -110,7 +112,7 @@ func scanAccount(enc Encryptor, row interface{ Scan(...any) error }) (*Account, 
 	var credEnc, proxyEnc, tags, quotaSettings string
 	if err := row.Scan(&a.ID, &a.Identity, &credEnc, &a.CredentialHint, &a.Email, &a.Name, &a.Plan, &a.Tier, &a.PlanExpiresAt, &a.Status,
 		&a.DisabledReason, &a.MaxConcurrency, &a.ModelsJSON, &a.ModelsRefreshedAt, &a.ModelsTag, &a.QuotaJSON, &a.QuotaRefreshedAt,
-		&quotaSettings, &a.UpstreamSettings, &a.SyncedAt, &a.CreatedAt, &a.UpdatedAt, &a.ProxyID, &proxyEnc, &a.ProxyDisabled, &a.GroupID, &tags); err != nil {
+		&quotaSettings, &a.UpstreamSettings, &a.SyncedAt, &a.CreatedAt, &a.UpdatedAt, &a.ProxyID, &proxyEnc, &a.ProxyDisabled, &a.ProxyTimezone, &a.GroupID, &tags); err != nil {
 		return nil, err
 	}
 	a.Tags = []string{}
@@ -135,7 +137,9 @@ func scanAccount(enc Encryptor, row interface{ Scan(...any) error }) (*Account, 
 const accountCols = `id,identity,credential_enc,credential_hint,email,name,plan,tier,plan_expires_at,status,disabled_reason,max_concurrency,
 	models_json,models_refreshed_at,models_tag,quota_json,quota_refreshed_at,quota_settings,upstream_settings,synced_at,created_at,updated_at,COALESCE(proxy_id,0),
 	COALESCE((SELECT p.url_enc FROM proxies p WHERE p.id = accounts.proxy_id),''),
-	COALESCE((SELECT p.status = 'disabled' FROM proxies p WHERE p.id = accounts.proxy_id),0),COALESCE(group_id,0),
+	COALESCE((SELECT p.status = 'disabled' FROM proxies p WHERE p.id = accounts.proxy_id),0),
+	COALESCE((SELECT CASE WHEN p.timezone != '' THEN p.timezone ELSE p.egress_timezone END FROM proxies p WHERE p.id = accounts.proxy_id),''),
+	COALESCE(group_id,0),
 	(SELECT json_group_array(tag) FROM (SELECT tag FROM account_tags t WHERE t.account_id = accounts.id ORDER BY t.rowid))`
 
 // GetAccount 按 ID 读取账号。

@@ -47,11 +47,14 @@ type proxyView struct {
 	Status   string `json:"status"`
 	// Egress* 是最近一次测试拿到的出口（IP、国家两位代码、地区、城市、运营商）；ConnectMs 是服务器和代理建立 TCP
 	// 连接的耗时，LatencyMs 是经代理连上上游后复用连接的往返，0 表示没测出来；CheckError 是最近一次测试的失败原因。
-	EgressIP        string         `json:"egress_ip"`
-	EgressCountry   string         `json:"egress_country"`
-	EgressRegion    string         `json:"egress_region"`
-	EgressCity      string         `json:"egress_city"`
-	EgressOrg       string         `json:"egress_org"`
+	EgressIP      string `json:"egress_ip"`
+	EgressCountry string `json:"egress_country"`
+	EgressRegion  string `json:"egress_region"`
+	EgressCity    string `json:"egress_city"`
+	EgressOrg     string `json:"egress_org"`
+	// Timezone 是手动指定的时区，空表示跟随出口；EgressTimezone 是测出的出口时区。
+	Timezone        string         `json:"timezone"`
+	EgressTimezone  string         `json:"egress_timezone"`
 	ConnectMs       int64          `json:"connect_ms"`
 	LatencyMs       int64          `json:"latency_ms"`
 	PrevEgressIP    string         `json:"prev_egress_ip,omitempty"`
@@ -65,7 +68,7 @@ type proxyView struct {
 func toProxyView(p *store.Proxy, accounts []proxyAccount) proxyView {
 	v := proxyView{ID: p.ID, Name: p.Name, Status: p.Status, EgressIP: p.EgressIP, EgressCountry: p.EgressCountry,
 		EgressRegion: p.EgressRegion, EgressCity: p.EgressCity, EgressOrg: p.EgressOrg, ConnectMs: p.ConnectMs, LatencyMs: p.LatencyMs,
-		PrevEgressIP: p.PrevEgressIP, EgressChangedAt: p.EgressChangedAt, CheckedAt: p.CheckedAt,
+		Timezone: p.Timezone, EgressTimezone: p.EgressTimezone, PrevEgressIP: p.PrevEgressIP, EgressChangedAt: p.EgressChangedAt, CheckedAt: p.CheckedAt,
 		CheckError: p.CheckError, Accounts: accounts, CreatedAt: p.CreatedAt}
 	if v.Accounts == nil {
 		v.Accounts = []proxyAccount{}
@@ -280,16 +283,18 @@ func (s *Service) adminAddProxies(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"results": results})
 }
 
-// adminUpdateProxy 改代理名称；url 不为空时换地址（测试结果清空，绑定它的账号之后走新地址）。
+// adminUpdateProxy 改代理名称；url 不为空时换地址（测试结果清空，绑定它的账号之后走新地址）；给了 timezone 时改手动
+// 指定的时区（空串表示跟随出口）。
 func (s *Service) adminUpdateProxy(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
 		return
 	}
 	var req struct {
-		Name   string `json:"name"`
-		URL    string `json:"url"`
-		Scheme string `json:"scheme"`
+		Name     string  `json:"name"`
+		URL      string  `json:"url"`
+		Scheme   string  `json:"scheme"`
+		Timezone *string `json:"timezone"`
 	}
 	if !decodeAdminJSON(w, r, 1<<12, &req) {
 		return
@@ -319,17 +324,28 @@ func (s *Service) adminUpdateProxy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	tz := cur.Timezone
+	if req.Timezone != nil {
+		tz = strings.TrimSpace(*req.Timezone)
+		if err := zoneName(tz); err != nil {
+			adminError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	if name == "" {
 		u, _ := url.Parse(addr)
 		name = u.Host
 	}
-	if err := s.store.UpdateProxy(r.Context(), s.enc, id, name, addr); err != nil {
+	if err := s.store.UpdateProxy(r.Context(), s.enc, id, name, addr, tz); err != nil {
 		adminError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	slog.InfoContext(r.Context(), "已修改代理", "proxy_id", id, "name", name, "address_changed", addr != cur.URL)
-	if addr != cur.URL {
+	slog.InfoContext(r.Context(), "已修改代理", "proxy_id", id, "name", name, "address_changed", addr != cur.URL, "timezone", tz)
+	// 换了地址（出口时区跟着清掉）或改了时区：账号快照里的出口和时区要更新。
+	if addr != cur.URL || tz != cur.Timezone {
 		s.reloadAccounts(r.Context())
+	}
+	if addr != cur.URL {
 		s.relay.Routes().Forget(cur.URL)
 	}
 	s.writeProxies(w, r)
@@ -434,11 +450,12 @@ func (s *Service) adminCheckProxies(w http.ResponseWriter, r *http.Request) {
 	s.writeProxies(w, r)
 }
 
-// checkProxies 并发测试代理（出口和延迟）并记下结果。
+// checkProxies 并发测试代理（出口和延迟）并记下结果；有代理生效的时区变了时重新加载账号（请求按它改写时区）。
 func (s *Service) checkProxies(ctx context.Context, proxies []*store.Proxy, background bool) (failed int) {
 	sem := make(chan struct{}, proxyCheckParallel)
 	var wg sync.WaitGroup
 	var failures atomic.Int32
+	var zoneChanged atomic.Bool
 	for _, p := range proxies {
 		wg.Add(1)
 		sem <- struct{}{}
@@ -461,11 +478,32 @@ func (s *Service) checkProxies(ctx context.Context, proxies []*store.Proxy, back
 			defer cancel()
 			if err := s.store.SetProxyCheck(wctx, p.ID, c); err != nil {
 				slog.ErrorContext(wctx, "保存代理测试结果失败", "proxy_id", p.ID, "err", err)
+				return
+			}
+			if p.Timezone == "" && checkedZone(p, c) != p.EgressTimezone {
+				zoneChanged.Store(true)
 			}
 		}(p)
 	}
 	wg.Wait()
+	if zoneChanged.Load() {
+		s.reloadAccounts(ctx)
+	}
 	return int(failures.Load())
+}
+
+// checkedZone 是测试后代理的出口时区，和 store.SetProxyCheck 的规则一致：没拿到出口时不变；拿到了但没测出时区时，
+// 出口没变就留着上次的，变了就清掉。
+func checkedZone(p *store.Proxy, c store.ProxyCheck) string {
+	switch {
+	case c.IP == "":
+		return p.EgressTimezone
+	case c.Timezone != "":
+		return c.Timezone
+	case c.IP == p.EgressIP:
+		return p.EgressTimezone
+	}
+	return ""
 }
 
 // adminSetProxiesStatus 启用或停用代理（ids 一个或多个）。停用的代理不参与自动分配，绑定它的账号暂停调度，
