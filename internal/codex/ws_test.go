@@ -81,6 +81,7 @@ func (f *wsBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer c.CloseNow()
 	ctx := context.Background()
+	var opened, search bool
 	for {
 		_, data, err := c.Read(ctx)
 		if err != nil {
@@ -96,6 +97,14 @@ func (f *wsBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		n := len(f.frames)
 		drop, limit, rejectPrev := f.drop, f.limit, f.rejectPrev
 		f.mu.Unlock()
+		// 和上游一样只认第一帧声明的联网搜索：之后的帧再声明时不回事件、正常关闭连接（真号实测）。
+		declares := strings.Contains(string(data), `"type":"web_search"`)
+		if !opened {
+			opened, search = true, declares
+		} else if declares && !search {
+			_ = c.Close(websocket.StatusNormalClosure, "")
+			return
+		}
 		var events []string
 		switch {
 		case drop:
@@ -258,6 +267,49 @@ func TestSendWebSocket(t *testing.T) {
 	}
 	if !call.Reused || call.Incremental {
 		t.Errorf("第三次应记为复用连接、完整发送：reused=%v incremental=%v", call.Reused, call.Incremental)
+	}
+	if len(f.posts) != 0 {
+		t.Fatalf("不应走 HTTP：%d", len(f.posts))
+	}
+}
+
+// 第一帧（预热也算）没声明联网搜索的连接，要搜索时换一条新连接；第一帧带搜索的连接之后搜不搜都复用。
+func TestSendWebSocketSearch(t *testing.T) {
+	f := &wsBackend{}
+	a, hc := newWSAdapter(t, f)
+	ctx := context.Background()
+	send := func(conv, body string) *upstream.Call {
+		t.Helper()
+		req := wsRequest(conv, "[]", http.Header{})
+		req.Body = []byte(body)
+		call, err := a.Send(ctx, hc, wsAccount, "at-live", req)
+		if err != nil || call.Proto != "websocket" {
+			t.Fatalf("应经 WebSocket 发出：%v %+v", err, call)
+		}
+		readAll(t, call)
+		return call
+	}
+	search := `"tools":[{"type":"web_search"}]`
+
+	send("conv-1", `{"model":"m","input":[`+user1+`]}`)
+	call := send("conv-1", `{"model":"m",`+search+`,"input":[`+user1+`,`+echo1+`,`+user2+`]}`)
+	if len(f.handshakes) != 2 || call.Reused {
+		t.Fatalf("后加搜索应换新连接：握手 %d 次，reused=%v", len(f.handshakes), call.Reused)
+	}
+	send("conv-1", `{"model":"m","input":[`+user2+`]}`)
+	call = send("conv-1", `{"model":"m",`+search+`,"input":[`+user1+`]}`)
+	if len(f.handshakes) != 2 || !call.Reused {
+		t.Fatalf("第一帧带搜索的连接应一直复用：握手 %d 次，reused=%v", len(f.handshakes), call.Reused)
+	}
+
+	// 官方 CLI 的写法：预热不带工具，正式请求在 additional_tools 条目里声明工具。
+	send("conv-2", `{"model":"m","generate":false,"input":[]}`)
+	send("conv-2", `{"model":"m","input":[{"type":"additional_tools","role":"developer","tools":[{"type":"web_search"}]},`+user1+`]}`)
+	if len(f.handshakes) != 4 {
+		t.Fatalf("预热之后声明搜索应换新连接：握手 %d 次", len(f.handshakes))
+	}
+	if last := f.frames[len(f.frames)-1]; last["previous_response_id"] != nil {
+		t.Fatalf("新连接上没有预热的响应，不应带 previous_response_id：%v", last)
 	}
 	if len(f.posts) != 0 {
 		t.Fatalf("不应走 HTTP：%d", len(f.posts))

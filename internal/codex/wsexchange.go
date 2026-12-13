@@ -40,8 +40,13 @@ func (a *Adapter) sendWS(ctx context.Context, hc *http.Client, acc upstream.Acco
 	hs.Set("OpenAI-Beta", wsBeta)
 	hs.Set("Sec-WebSocket-Extensions", wsExtensions)
 	key := wsKey{account: acc.ID, conversation: req.Conversation, model: req.Model}
+	var body map[string]any
+	if err := decodeNumbers(sent, &body); err != nil || body == nil {
+		return nil, false, nil
+	}
+	search := declaresSearch(body)
 	start := time.Now()
-	conn, reused, why := a.ws.acquire(ctx, key, hc, handshakeDigest(hs), req.WebSocketWait, func(dctx context.Context) (*wsConn, bool, error) {
+	conn, reused, why := a.ws.acquire(ctx, key, hc, handshakeDigest(hs), search, req.WebSocketWait, func(dctx context.Context) (*wsConn, bool, error) {
 		return a.dialWS(dctx, hc, hs, acc.ID)
 	})
 	if conn == nil {
@@ -50,11 +55,6 @@ func (a *Adapter) sendWS(ctx context.Context, hc *http.Client, acc upstream.Acco
 	}
 	// 取得连接的用时：复用时接近 0，新建时含连代理、TLS 和 WebSocket 握手（只等到 req.WebSocketWait）。
 	ci := outbound.ConnInfo{Reused: reused, Wait: time.Since(start)}
-	var body map[string]any
-	if err := decodeNumbers(sent, &body); err != nil || body == nil {
-		a.ws.release(conn)
-		return nil, false, nil
-	}
 	wsFrame(body, req.Header, time.Now())
 	next, continued := conn.cont.begin(body, req.Conversation)
 	body["type"] = "response.create"
@@ -65,6 +65,9 @@ func (a *Adapter) sendWS(ctx context.Context, hc *http.Client, acc upstream.Acco
 		return nil, false, nil
 	}
 	conn.cont = next
+	if !conn.opened {
+		conn.opened, conn.search = true, search
+	}
 	if err := conn.ws.Write(ctx, websocket.MessageText, frame); err != nil {
 		a.ws.discard(conn)
 		if ctx.Err() != nil {
@@ -125,6 +128,32 @@ func (a *Adapter) sendWS(ctx context.Context, hc *http.Client, acc upstream.Acco
 	call.Stream.SetRewrite(clientRewrite(req.Header))
 	call.Body = call.Stream
 	return call, true, nil
+}
+
+// declaresSearch 判断请求是否声明了联网搜索：顶层 tools，或 input 里 additional_tools、tool_search_output 条目的 tools
+// 里有 web_search（旧名字已由 prepareBody 改过来）。
+func declaresSearch(body map[string]any) bool {
+	has := func(tools any) bool {
+		list, _ := tools.([]any)
+		for _, t := range list {
+			if tool, _ := t.(map[string]any); tool["type"] == "web_search" {
+				return true
+			}
+		}
+		return false
+	}
+	if has(body["tools"]) {
+		return true
+	}
+	items, _ := body["input"].([]any)
+	for _, it := range items {
+		if item, _ := it.(map[string]any); item["type"] == "additional_tools" || item["type"] == "tool_search_output" {
+			if has(item["tools"]) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // wsFrame 在 client_metadata 里写上 WebSocket 帧才有的字段（实抓）：客户端要 Responses Lite 时的

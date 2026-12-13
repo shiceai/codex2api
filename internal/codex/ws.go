@@ -26,6 +26,10 @@ import (
 // 在调度设置的建连等待（upstream.Request.WebSocketWait）内连上就用，连不上这么快的这次走 HTTP、连接建好后留给下一次。
 // 官方 CLI 在会话开始时就建连（实抓），网关要等对话的第一个请求到了才能建。闲置 wsIdleTimeout 或用了 wsMaxAge 的连接
 // 关掉（多久后上游会断开未实抓核对）。
+//
+// 上游只认连接第一帧（预热也算）声明的联网搜索：第一帧没声明的连接，后面的帧再声明（顶层 tools 或 additional_tools
+// 条目里），上游不回事件、直接正常关闭连接（真号实测，2026-12-13；后加函数工具、生图工具不受影响）。所以这次要搜索、
+// 而连接第一帧没声明时换一条新连接，新连接第一帧带着搜索，之后这个对话搜不搜都能复用。
 
 const (
 	wsBeta = "responses_websockets=2026-02-06"
@@ -103,6 +107,9 @@ type wsConn struct {
 	// busy、idle 由 wsPool.mu 保护。
 	busy bool
 	idle *time.Timer
+	// opened 表示连接上发过帧，search 表示第一帧声明了联网搜索（见 declaresSearch）。由持有连接的一方写，
+	// 连接空闲时在 wsPool.mu 下读。
+	opened, search bool
 	// cont 只由持有连接的一方读写。
 	cont continuation
 }
@@ -188,8 +195,9 @@ type wsPool struct {
 type wsDialer func(ctx context.Context) (c *wsConn, origin bool, err error)
 
 // acquire 取 key 的连接，取到时连接归调用方独占，用完调 release 或 discard。reused 表示连接之前用过（可以续接）。
-// 没有连接时建连，最多等 wait，等不到的连接建好后留在池里。返回 nil 时这次走 HTTP，why 是原因。
-func (p *wsPool) acquire(ctx context.Context, key wsKey, hc *http.Client, fp [32]byte, wait time.Duration, dial wsDialer) (conn *wsConn, reused bool, why string) {
+// 没有连接时建连，最多等 wait，等不到的连接建好后留在池里。search 表示这次声明了联网搜索：已有的连接第一帧没声明时
+// 换一条（见包说明）。返回 nil 时这次走 HTTP，why 是原因。
+func (p *wsPool) acquire(ctx context.Context, key wsKey, hc *http.Client, fp [32]byte, search bool, wait time.Duration, dial wsDialer) (conn *wsConn, reused bool, why string) {
 	now := time.Now()
 	p.mu.Lock()
 	if p.conns == nil {
@@ -200,7 +208,7 @@ func (p *wsPool) acquire(ctx context.Context, key wsKey, hc *http.Client, fp [32
 		case c.busy:
 			p.mu.Unlock()
 			return nil, false, "busy"
-		case c.closed() || c.hc != hc || c.fp != fp || now.Sub(c.created) > wsMaxAge:
+		case c.closed() || c.hc != hc || c.fp != fp || now.Sub(c.created) > wsMaxAge || (search && c.opened && !c.search):
 			p.removeLocked(c)
 			c.shut()
 		default:
