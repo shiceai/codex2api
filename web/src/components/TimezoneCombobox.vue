@@ -5,18 +5,19 @@ import {
   Combobox,
   ComboboxAnchor,
   ComboboxEmpty,
-  ComboboxGroup,
   ComboboxInput,
   ComboboxItem,
   ComboboxItemIndicator,
   ComboboxList,
   ComboboxTrigger,
   ComboboxViewport,
+  ComboboxVirtualizer,
 } from '@/components/ui/combobox'
 import { cn } from '@/lib/utils'
 
 // 时区下拉框（shadcn Combobox）：浏览器自带的 IANA 时区列表，可搜索，每项带现在的 UTC 偏移。第一项表示不指定
 // （值为空串），文字由 emptyLabel 给，如"不设置""跟随出口（Asia/Tokyo）"。代理的时区、默认时区用。
+// 四百多项一次画出来要近一秒，所以用虚拟滚动只画看得见的几行；虚拟滚动时组件不自己筛选，按搜索词在这里筛。
 const props = defineProps<{ emptyLabel: string; disabled?: boolean; id?: string; ariaLabel?: string; class?: string }>()
 const model = defineModel<string>({ required: true })
 
@@ -27,47 +28,50 @@ const choice = computed({
   set: (v: string) => (model.value = v === NONE ? '' : v),
 })
 
-interface Zone {
-  name: string
-  offset: string
-}
-// zoneList 第一次打开时算一次（四百多个时区，各算一次偏移），之后复用。
-let zoneCache: Zone[] | null = null
-function zoneList(): Zone[] {
-  if (zoneCache) return zoneCache
+let nameCache: string[] | null = null
+function zoneNames(): string[] {
+  if (nameCache) return nameCache
   const intl = Intl as unknown as { supportedValuesOf?: (key: string) => string[] }
   const names = intl.supportedValuesOf?.('timeZone') ?? []
   if (!names.includes('UTC')) names.push('UTC')
-  const now = new Date()
-  zoneCache = names.map((name) => {
-    let offset = ''
-    try {
-      const part = new Intl.DateTimeFormat('en-US', { timeZone: name, timeZoneName: 'shortOffset' })
-        .formatToParts(now)
-        .find((p) => p.type === 'timeZoneName')
-      offset = (part?.value ?? '').replace('GMT', 'UTC')
-    } catch {
-      // 浏览器不认识的就不显示偏移
-    }
-    return { name, offset: offset === 'UTC' ? 'UTC+0' : offset }
-  })
-  return zoneCache
+  return (nameCache = names)
 }
 
-const zones = ref<Zone[]>([])
-function onOpen(open: boolean) {
-  if (open && !zones.value.length) zones.value = zoneList()
+// 偏移只给画出来的行算（每个时区要建一个格式化器），算过的记住；浏览器不认识的不显示偏移。
+const offsetCache = new Map<string, string>()
+function offsetOf(name: string): string {
+  let offset = offsetCache.get(name)
+  if (offset !== undefined) return offset
+  try {
+    const part = new Intl.DateTimeFormat('en-US', { timeZone: name, timeZoneName: 'shortOffset' })
+      .formatToParts(new Date())
+      .find((p) => p.type === 'timeZoneName')
+    offset = (part?.value ?? '').replace('GMT', 'UTC')
+    if (offset === 'UTC') offset = 'UTC+0'
+  } catch {
+    offset = ''
+  }
+  offsetCache.set(name, offset)
+  return offset
 }
-// 当前值不在浏览器的列表里时（如服务器认、浏览器不认的旧名字）也要能显示和保留。
-const shown = computed(() => {
-  const list = zones.value
-  if (model.value && list.length && !list.some((z) => z.name === model.value)) return [{ name: model.value, offset: '' }, ...list]
-  return list
+
+const search = ref('')
+// 下拉框打开时才用到。当前值不在浏览器的列表里时（如服务器认、浏览器不认的旧名字）也要能显示和保留。
+// 搜索不分大小写，空格当下划线（New York 能搜到 America/New_York）。
+const options = computed(() => {
+  const names = zoneNames()
+  const all = model.value && !names.includes(model.value) ? [model.value, ...names] : names
+  const term = search.value.trim().toLowerCase()
+  if (!term) return [NONE, ...all]
+  const key = term.replace(/\s+/g, '_')
+  const hits = all.filter((n) => n.toLowerCase().includes(key))
+  return props.emptyLabel.toLowerCase().includes(term) ? [NONE, ...hits] : hits
 })
+const label = (v: string) => (v === NONE ? props.emptyLabel : v)
 </script>
 
 <template>
-  <Combobox v-model="choice" :disabled="disabled" @update:open="onOpen">
+  <Combobox v-model="choice" :disabled="disabled">
     <ComboboxAnchor as-child>
       <ComboboxTrigger as-child>
         <button
@@ -87,20 +91,19 @@ const shown = computed(() => {
       </ComboboxTrigger>
     </ComboboxAnchor>
     <ComboboxList align="start" class="w-(--reka-combobox-trigger-width) min-w-64">
-      <ComboboxInput :display-value="() => ''" placeholder="搜索时区，如 New_York" />
+      <ComboboxInput v-model="search" :display-value="() => ''" placeholder="搜索时区，如 New_York" />
       <ComboboxEmpty>没有这个时区</ComboboxEmpty>
       <ComboboxViewport>
-        <ComboboxGroup>
-          <ComboboxItem :value="NONE" :text-value="emptyLabel">
-            <span class="truncate text-muted-foreground">{{ emptyLabel }}</span>
+        <ComboboxVirtualizer v-slot="{ option }" :options="options" :estimate-size="32" :text-content="label">
+          <ComboboxItem :value="option" :text-value="label(option)">
+            <span v-if="option === NONE" class="truncate text-muted-foreground">{{ emptyLabel }}</span>
+            <template v-else>
+              <span class="min-w-0 flex-1 truncate">{{ option }}</span>
+              <span class="shrink-0 text-xs text-muted-foreground tabular-nums">{{ offsetOf(option) }}</span>
+            </template>
             <ComboboxItemIndicator><CheckIcon /></ComboboxItemIndicator>
           </ComboboxItem>
-          <ComboboxItem v-for="z in shown" :key="z.name" :value="z.name" :text-value="z.name">
-            <span class="min-w-0 flex-1 truncate">{{ z.name }}</span>
-            <span class="shrink-0 text-xs text-muted-foreground tabular-nums">{{ z.offset }}</span>
-            <ComboboxItemIndicator><CheckIcon /></ComboboxItemIndicator>
-          </ComboboxItem>
-        </ComboboxGroup>
+        </ComboboxVirtualizer>
       </ComboboxViewport>
     </ComboboxList>
   </Combobox>
