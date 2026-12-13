@@ -28,13 +28,37 @@ const choice = computed({
   set: (v: string) => (model.value = v === NONE ? '' : v),
 })
 
+// Chromium 的列表沿用 CLDR 的旧名（如 Asia/Calcutta），换成现在的 IANA 名，和出口测出的、系统里的名字一致，
+// 搜新名字也搜得到。CLDR 不改已有的名字，这张表不会变长。
+const renamed: Record<string, string> = {
+  'Africa/Asmera': 'Africa/Asmara',
+  'America/Buenos_Aires': 'America/Argentina/Buenos_Aires',
+  'America/Catamarca': 'America/Argentina/Catamarca',
+  'America/Coral_Harbour': 'America/Atikokan',
+  'America/Cordoba': 'America/Argentina/Cordoba',
+  'America/Godthab': 'America/Nuuk',
+  'America/Indianapolis': 'America/Indiana/Indianapolis',
+  'America/Jujuy': 'America/Argentina/Jujuy',
+  'America/Louisville': 'America/Kentucky/Louisville',
+  'America/Mendoza': 'America/Argentina/Mendoza',
+  'Asia/Calcutta': 'Asia/Kolkata',
+  'Asia/Katmandu': 'Asia/Kathmandu',
+  'Asia/Rangoon': 'Asia/Yangon',
+  'Asia/Saigon': 'Asia/Ho_Chi_Minh',
+  'Atlantic/Faeroe': 'Atlantic/Faroe',
+  'Europe/Kiev': 'Europe/Kyiv',
+  'Pacific/Enderbury': 'Pacific/Kanton',
+  'Pacific/Ponape': 'Pacific/Pohnpei',
+  'Pacific/Truk': 'Pacific/Chuuk',
+}
+
 let nameCache: string[] | null = null
 function zoneNames(): string[] {
   if (nameCache) return nameCache
   const intl = Intl as unknown as { supportedValuesOf?: (key: string) => string[] }
-  const names = intl.supportedValuesOf?.('timeZone') ?? []
-  if (!names.includes('UTC')) names.push('UTC')
-  return (nameCache = names)
+  const names = new Set((intl.supportedValuesOf?.('timeZone') ?? []).map((n) => renamed[n] ?? n))
+  names.add('UTC')
+  return (nameCache = [...names].sort())
 }
 
 // 偏移只给画出来的行算（每个时区要建一个格式化器），算过的记住；浏览器不认识的不显示偏移。
