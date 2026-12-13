@@ -113,7 +113,7 @@ func TestSendForwardsClientHeaders(t *testing.T) {
 		"X-Codex-Beta-Features": "remote_compaction_v2", "X-Codex-Exclude": "tools,usage.attribution",
 		"X-Openai-Internal-Codex-Responses-Lite": "true", "X-Openai-Subagent": "review",
 		"X-Codex-Installation-Id": "inst-1", "X-Codex-Routing-Hint": "model=gpt-5.5",
-		"Originator": clientOriginator, "User-Agent": "codex_exec/" + baseClientVersion + " (Debian 12.0.0; x86_64) xterm-256color (codex_exec; " + baseClientVersion + ")", "Version": baseClientVersion, "Chatgpt-Account-Id": "acct-1",
+		"Originator": clientOriginator, "User-Agent": "codex_exec/" + baseClientVersion + " (Debian 12.0.0; x86_64) xterm-256color (codex_exec; " + baseClientVersion + ")", "Version": "", "Chatgpt-Account-Id": "acct-1",
 		"X-Stainless-Os": "", "Traceparent": "", "Origin": "", "X-Openai-Account-Routing-Override": "", "X-Oai-Attestation": "",
 	} {
 		if got := h.Get(k); got != want {

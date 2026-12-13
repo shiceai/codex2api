@@ -1,8 +1,8 @@
 package codex
 
 // 生成请求的 HTTP 发送：有出口（带代理和 TLS 指纹）时自己写 HTTP/1.1，请求头顺序和大小写照官方 CLI 实抓；没出口时
-// （测试、没接指纹）回落到 net/http。实抓见内部文档：HTTP 生成请求的头全小写、顺序固定、不带 version、Host 和
-// Content-Length 在最后，accept-encoding 是 zstd,gzip。
+// （测试、没接指纹）回落到 net/http。实抓见内部文档：HTTP 生成请求的头全小写、顺序固定，Host 和 Content-Length 在最后，
+// accept-encoding 是 zstd,gzip；开着 WebSocket 时 version 排第一个，关了不带（见 Send）。
 
 import (
 	"compress/gzip"
@@ -21,9 +21,10 @@ import (
 )
 
 // httpGenHeaderOrder 是 HTTP 生成请求的请求头顺序（全小写，实抓）；host、content-length 最后由 orderedGenHeaders 补，
-// 不在这里。version 官方在 HTTP 生成请求里不带（WebSocket 握手才带），所以不列。
+// 不在这里。version 只在开着 WebSocket 时有（CLI 连不上 WebSocket 改走 HTTP 时带、排第一个，关了 WebSocket 直接走
+// HTTP 时不带；实抓 0.177.1、0.177.3），带不带由 Send 决定。
 var httpGenHeaderOrder = []string{
-	"x-codex-exclude-stream-fields", "x-codex-exclude", "x-codex-beta-features", "x-codex-window-id",
+	"version", "x-codex-exclude-stream-fields", "x-codex-exclude", "x-codex-beta-features", "x-codex-window-id",
 	"x-codex-turn-metadata", "x-openai-internal-codex-responses-lite", "x-codex-routing-hint",
 	"x-codex-installation-id", "x-client-request-id", "session-id", "thread-id",
 	"accept", "content-encoding", "content-type", "authorization", "chatgpt-account-id",
@@ -60,9 +61,9 @@ func (a *Adapter) postGeneration(ctx context.Context, hc *http.Client, req *upst
 }
 
 // orderedGenHeaders 把 h 整理成 HTTP 生成请求的有序请求头：先按 httpGenHeaderOrder 的顺序取存在的头，再把其余转发的头
-// （如 x-openai-subagent）按名字排在 host 前，最后补 host、content-length。名字一律小写。version 不带。
+// （如 x-openai-subagent）按名字排在 host 前，最后补 host、content-length。名字一律小写。
 func orderedGenHeaders(h http.Header, host string, bodyLen int) []outbound.Header {
-	placed := map[string]bool{"version": true, "host": true, "content-length": true}
+	placed := map[string]bool{"host": true, "content-length": true}
 	out := make([]outbound.Header, 0, len(h)+2)
 	for _, name := range httpGenHeaderOrder {
 		placed[name] = true

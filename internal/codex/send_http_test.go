@@ -26,7 +26,7 @@ func TestOrderedGenHeaders(t *testing.T) {
 	}
 	got := orderedGenHeaders(h, "chatgpt.com", 42)
 	want := []string{
-		"x-codex-exclude-stream-fields", "x-codex-exclude", "x-codex-beta-features", "x-codex-window-id",
+		"version", "x-codex-exclude-stream-fields", "x-codex-exclude", "x-codex-beta-features", "x-codex-window-id",
 		"x-codex-turn-metadata", "x-openai-internal-codex-responses-lite", "x-codex-routing-hint",
 		"x-codex-installation-id", "x-client-request-id", "session-id", "thread-id", "accept", "content-encoding",
 		"content-type", "authorization", "chatgpt-account-id", "originator", "user-agent", "accept-encoding",
@@ -44,10 +44,11 @@ func TestOrderedGenHeaders(t *testing.T) {
 	if last[0].Name != "host" || last[0].Value != "chatgpt.com" || last[1].Name != "content-length" || last[1].Value != "42" {
 		t.Fatalf("结尾应是 host、content-length：%+v", last)
 	}
-	for _, g := range got {
-		if g.Name == "version" {
-			t.Fatalf("HTTP 生成请求不应带 version")
-		}
+
+	// 关了 WebSocket 时 Send 去掉 version，其余顺序不变。
+	h.Del("Version")
+	if got := orderedGenHeaders(h, "chatgpt.com", 42); got[0].Name != "x-codex-exclude-stream-fields" || len(got) != len(want)-1 {
+		t.Fatalf("不带 version 时：%+v", got)
 	}
 }
 

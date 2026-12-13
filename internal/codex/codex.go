@@ -206,8 +206,8 @@ func (a *Adapter) snapshot(ctx context.Context, hc *http.Client, c *credential, 
 	return snap, nil
 }
 
-// modelHeaders 是模型接口（生成、模型目录）的请求头：客户端身份、版本、令牌和账号（模型目录实抓核对过；生成请求的
-// WebSocket 握手带 Version，连自定义服务商的 HTTP 不带，内置服务商的 HTTP 没抓到）。
+// modelHeaders 是模型接口（生成、模型目录）的请求头：客户端身份、版本、令牌和账号（实抓核对过；生成请求关了 WebSocket
+// 时不带版本，见 Send）。
 func (a *Adapter) modelHeaders(h http.Header, c *credential, p *clientProfile) {
 	h.Set("Authorization", "Bearer "+c.AccessToken)
 	h.Set("Chatgpt-Account-Id", c.AccountID)
@@ -284,6 +284,10 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Accoun
 	}
 	if gjson.GetBytes(sent, "generate").Type == gjson.False {
 		return a.prewarmCall(sent), nil
+	}
+	// CLI 开着 WebSocket 时改走 HTTP 的生成请求带 version，关了 WebSocket 直接走 HTTP 的不带（实抓）。
+	if !req.WebSocket {
+		h.Del("Version")
 	}
 	sent = httpFrame(sent, h)
 	compressed, err := compress(sent)

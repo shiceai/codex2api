@@ -295,6 +295,14 @@ func TestSendWebSocketFallback(t *testing.T) {
 			if len(tc.f.posts) != 1 || len(tc.f.handshakes) != tc.handshakes {
 				t.Fatalf("应走 HTTP：posts=%d handshakes=%d", len(tc.f.posts), len(tc.f.handshakes))
 			}
+			// 开着 WebSocket 时改走 HTTP 也带 version，关了不带（实抓）。
+			want := baseClientVersion
+			if !tc.req.WebSocket {
+				want = ""
+			}
+			if got := tc.f.posts[0].Get("Version"); got != want {
+				t.Fatalf("HTTP 请求的 version = %q，应为 %q", got, want)
+			}
 		})
 	}
 
