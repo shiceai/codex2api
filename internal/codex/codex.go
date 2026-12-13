@@ -368,15 +368,28 @@ func routingHint(body []byte, model string) string {
 	return "model=" + model
 }
 
-var zstdEncoder, _ = zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault))
+// zstdFrameHeader 是官方 CLI 请求体的 zstd 帧头（实抓 0.177.3，2026-12-13）：libzstd 3 级流式压缩，事先不知道总长，
+// 所以不写原始长度、不是单段；不带校验和；窗口 2 MiB（3 级的 windowLog 21）。一块最多 128 KB，59 KB 的请求体是一个块。
+var zstdFrameHeader = []byte{0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x58}
 
-// compress 用 zstd 压缩请求体。未实抓核对：连自定义服务商的 HTTP 请求体没压缩，内置服务商默认走 WebSocket，它的 HTTP
-// 没抓到。
+// zstdWindow 是帧头声明的窗口；压缩时引用距离不超过它，换上 CLI 的帧头后仍能解开。
+const zstdWindow = 2 << 20
+
+var zstdEncoder, _ = zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderCRC(false),
+	zstd.WithWindowSize(zstdWindow))
+
+// compress 用 zstd 压缩请求体，帧头照实抓（zstdFrameHeader）。整体压缩（EncodeAll）写的帧头带原始长度、可能是单段，
+// 换成 CLI 的帧头，块原样保留：分块和 CLI 相同，块里的压缩数据和 libzstd 不逐字节相同（实现不同）。
 func compress(b []byte) ([]byte, error) {
 	if zstdEncoder == nil {
 		return nil, fmt.Errorf("codex: zstd encoder unavailable")
 	}
-	return zstdEncoder.EncodeAll(b, make([]byte, 0, len(b)/3)), nil
+	out := zstdEncoder.EncodeAll(b, make([]byte, 0, len(b)/3))
+	var h zstd.Header
+	if err := h.Decode(out); err != nil || h.HasCheckSum || h.HeaderSize > len(out) {
+		return nil, fmt.Errorf("codex: unexpected zstd frame header: %v", err)
+	}
+	return append(append(make([]byte, 0, len(zstdFrameHeader)+len(out)-h.HeaderSize), zstdFrameHeader...), out[h.HeaderSize:]...), nil
 }
 
 // fetchModels 取账号的模型目录和它的版本标记（响应的 ETag，实抓）。

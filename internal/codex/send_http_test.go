@@ -105,3 +105,68 @@ type trackClose struct {
 }
 
 func (t *trackClose) Close() error { t.closed = true; return nil }
+
+// TestCompressFrame 核对请求体的 zstd 帧照实抓：帧头和官方 CLI 相同（不写原始长度、不带校验和、窗口 2 MiB），128 KB 一块，
+// 换了帧头仍能解开；超过窗口的重复内容也不引用到窗口以外。
+func TestCompressFrame(t *testing.T) {
+	random := func(n int, seed byte) []byte {
+		b := make([]byte, n)
+		x := uint32(seed) + 1
+		for i := range b {
+			x ^= x << 13
+			x ^= x >> 17
+			x ^= x << 5
+			b[i] = byte(x)
+		}
+		return b
+	}
+	far := random(2<<20+300_000, 7)
+	cases := map[string]struct {
+		src    []byte
+		blocks int
+	}{
+		"tiny":     {[]byte(`{"input":"hi"}`), 1},
+		"request":  {[]byte(strings.Repeat(`{"type":"message","role":"user","content":"hello"},`, 1200)), 1},
+		"multi":    {append(random(150_000, 1), random(150_000, 1)...), 3},
+		"far-copy": {append(far, far...), (2*len(far) + 128<<10 - 1) / (128 << 10)},
+	}
+	dec, err := zstd.NewReader(nil, zstd.WithDecoderMaxWindow(zstdWindow))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dec.Close()
+	for name, c := range cases {
+		out, err := compress(c.src)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !bytes.HasPrefix(out, zstdFrameHeader) {
+			t.Errorf("%s: 帧头 = % x，应为 % x", name, out[:8], zstdFrameHeader)
+		}
+		var h zstd.Header
+		if err := h.Decode(out); err != nil || h.HasFCS || h.SingleSegment || h.HasCheckSum || h.WindowSize != zstdWindow {
+			t.Errorf("%s: 帧头不对：%+v %v", name, h, err)
+		}
+		blocks, p := 0, len(zstdFrameHeader)
+		for p+3 <= len(out) {
+			bh := uint32(out[p]) | uint32(out[p+1])<<8 | uint32(out[p+2])<<16
+			blocks++
+			p += 3
+			if (bh>>1)&3 == 1 {
+				p++
+			} else {
+				p += int(bh >> 3)
+			}
+			if bh&1 != 0 {
+				break
+			}
+		}
+		if blocks != c.blocks || p != len(out) {
+			t.Errorf("%s: %d 块、结束于 %d/%d，应为 %d 块到末尾", name, blocks, p, len(out), c.blocks)
+		}
+		got, err := dec.DecodeAll(out, nil)
+		if err != nil || !bytes.Equal(got, c.src) {
+			t.Errorf("%s: 解不开或内容不同：%v", name, err)
+		}
+	}
+}
