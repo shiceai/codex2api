@@ -215,7 +215,7 @@ async function submit(body: Record<string, unknown>) {
               </SelectGroup>
             </SelectContent>
           </Select>
-          <p class="text-xs text-muted-foreground">各档位、长上下文和网页搜索都用它的价格，跟着它变</p>
+          <p class="text-xs text-muted-foreground">各档位、长上下文和联网搜索都用它的价格，跟着它变</p>
         </div>
         <div v-if="refSummary" class="space-y-1 rounded-md bg-muted/50 px-3 py-2 text-xs">
           <div class="tabular-nums">{{ refSummary.rates }}</div>

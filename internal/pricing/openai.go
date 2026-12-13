@@ -14,7 +14,7 @@ import (
 //     同样五列；老型号的表只有输入、输出、缓存读取三列；
 //   - 专用模型（"### Grouped Pricing Table data"，前面一行是档位名）的表，多一列分类，长短上下文分成
 //     "(short context)"、"(long context)" 两行；
-//   - 工具价格表里的网页搜索（"$10.00 / 1k calls"）；
+//   - 工具价格表里的联网搜索（"$10.00 / 1k calls"）；
 //   - 长上下文的阈值（"Short context: ≤272K input tokens"）。
 //
 // 别的表（图片、音频、转写、微调）列不同，不读。

@@ -50,7 +50,7 @@ func TestStreamCompleted(t *testing.T) {
 	}
 }
 
-// 用量的细项：写缓存里的长留存（12 小时档）；网页搜索只数动作是搜索的，输出项以 output_item.done 交出的为准
+// 用量的细项：写缓存里的长留存（12 小时档）；联网搜索只数动作是搜索的，输出项以 output_item.done 交出的为准
 // （最终响应里的 output 不重复数），没有时数最终响应的 output。
 func TestStreamUsageDetails(t *testing.T) {
 	search := func(i int, action string) string {

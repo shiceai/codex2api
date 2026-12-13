@@ -28,7 +28,7 @@ func byModel(entries []Entry) map[string]Entry {
 func eq(p *int64, v int64) bool { return p != nil && *p == v }
 
 // OpenAI 价格页：各档位的短、长上下文价，30 分钟、12 小时写入价；老型号的三列表；促销价优先于原价；专用模型的
-// 长短上下文两行合成一个；没有 token 价格的（嵌入、审核）、别的表（图片、音频）不读；网页搜索价附在每个型号上。
+// 长短上下文两行合成一个；没有 token 价格的（嵌入、审核）、别的表（图片、音频）不读；联网搜索价附在每个型号上。
 func TestParseOpenAI(t *testing.T) {
 	entries, skipped, err := parseOpenAI(readFixture(t, "openai_pricing.md"))
 	if err != nil {
@@ -205,7 +205,7 @@ func TestBookQuote(t *testing.T) {
 	if _, ok := b.Manual("gpt-6-luna-2026-11-01"); ok {
 		t.Fatal("Manual looks up the name only")
 	}
-	// Effective：各档位生效的价格加网页搜索价，按别的模型计价的和没有价格的不能当参照。
+	// Effective：各档位生效的价格加联网搜索价，按别的模型计价的和没有价格的不能当参照。
 	if p, ok := b.Effective("gpt-6-luna"); !ok || p.Standard.Input != 1 || p.Fast.Input != 9 || p.Flex != nil ||
 		p.WebSearch == nil || *p.WebSearch != 10_000 {
 		t.Fatalf("Effective(gpt-6-luna) = %+v %v", p, ok)

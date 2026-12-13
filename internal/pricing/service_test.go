@@ -74,7 +74,7 @@ func usageCost(t *testing.T, st *store.Store, id int64) (*int64, *store.UsageCos
 	return l.CostNanos, d.Cost
 }
 
-// 同步：读不到价格页时记失败；读到后按记录的服务档位补算之前没价格的用量记录（含网页搜索费），没有价格或档位
+// 同步：读不到价格页时记失败；读到后按记录的服务档位补算之前没价格的用量记录（含联网搜索费），没有价格或档位
 // 认不出的保持未算；页面改版只读出很少的型号时保留原价格。已不再同步的来源的官方价留在库里，不读。
 func TestSyncAndBackfill(t *testing.T) {
 	ctx := context.Background()
@@ -160,7 +160,7 @@ func TestManualPrice(t *testing.T) {
 	if err := s.SetManual(ctx, "gpt-oss-120b", Price{Standard: band(100_000, 500_000)}); err != nil {
 		t.Fatal(err)
 	}
-	// 2000 × $0.1/M + 1000 × $0.5/M = $0.0007，网页搜索按官方的单价另算 $0.02。
+	// 2000 × $0.1/M + 1000 × $0.5/M = $0.0007，联网搜索按官方的单价另算 $0.02。
 	if nanos, cost := usageCost(t, st, ossID); nanos == nil || *nanos != 20_700_000 || cost.Source != SourceManual {
 		t.Fatalf("manual backfill: %v %+v", nanos, cost)
 	}
@@ -214,7 +214,7 @@ func TestManualRef(t *testing.T) {
 	if err := s.SetManual(ctx, "codex-auto-review", Price{Ref: "gpt-6-luna"}); err != nil {
 		t.Fatal(err)
 	}
-	// 按 gpt-6-luna 的官方价：2000 × $0.1/M + 1000 × $0.5/M = $0.0007，网页搜索 2 次 $0.02。
+	// 按 gpt-6-luna 的官方价：2000 × $0.1/M + 1000 × $0.5/M = $0.0007，联网搜索 2 次 $0.02。
 	if nanos, cost := usageCost(t, st, id); nanos == nil || *nanos != 20_700_000 || cost.Model != "gpt-6-luna" ||
 		cost.Source != SourceOfficial {
 		t.Fatalf("ref backfill: %v %+v", nanos, cost)

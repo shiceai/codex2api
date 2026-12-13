@@ -433,7 +433,7 @@ export interface UsageRecord {
   cache_write_long_tokens: number | null
   thoughts_tokens: number | null
   total_tokens: number
-  // web_search_calls 是回复里网页搜索的次数。
+  // web_search_calls 是回复里联网搜索的次数。
   web_search_calls: number
   status_code: number
   stream: boolean
@@ -531,7 +531,7 @@ export interface UsageAffinity {
 }
 // UsageCost 是一条用量的费用和算法：nanos 是费用（十亿分之一美元）；input、cache_read、output 是用的单价
 // （百万分之一美元每百万 token），model、source 是价格对应的型号和来源；band 是计价档位（标准档没有），long 表示
-// 用了长上下文价；web_search 是每次网页搜索的价格（百万分之一美元，没有搜索时没有）；backfilled 表示记录时还没有
+// 用了长上下文价；web_search 是每次联网搜索的价格（百万分之一美元，没有搜索时没有）；backfilled 表示记录时还没有
 // 价格，之后补算的。
 export interface UsageCost {
   nanos: number
@@ -767,7 +767,7 @@ export interface PriceBand extends PriceRates {
 }
 // PriceBandName 是计价档位：标准、Flex、Fast（请求写 priority 或 fast）、Ultrafast。
 export type PriceBandName = 'standard' | 'flex' | 'fast' | 'ultrafast'
-// Price 是一个模型的价格：各档位的价格（没有的档位缺省），web_search 是每次网页搜索的价格（百万分之一美元）；
+// Price 是一个模型的价格：各档位的价格（没有的档位缺省），web_search 是每次联网搜索的价格（百万分之一美元）；
 // ref 是手动价按哪个模型计价（这时没有档位，用那个模型的价格）。
 export type Price = Partial<Record<PriceBandName, PriceBand>> & { web_search?: number; ref?: string }
 export interface PriceEntry {

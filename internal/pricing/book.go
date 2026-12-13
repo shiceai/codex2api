@@ -44,7 +44,7 @@ var snapshotSuffix = regexp.MustCompile(`-\d{4}-\d{2}-\d{2}$`)
 type Book struct {
 	manual   map[string]Entry
 	official map[string]Entry
-	// webSearch 是官方价附带的网页搜索单价（价格页的工具价，各型号相同），没有时为 0。
+	// webSearch 是官方价附带的联网搜索单价（价格页的工具价，各型号相同），没有时为 0。
 	webSearch int64
 }
 
@@ -92,7 +92,7 @@ type Quote struct {
 	// Band 是计价档位，Rates 是这一档的价格。
 	Band  string
 	Rates Band
-	// WebSearch 是每次网页搜索的价格（百万分之一美元），没有时为 0。
+	// WebSearch 是每次联网搜索的价格（百万分之一美元），没有时为 0。
 	WebSearch int64
 }
 
@@ -130,7 +130,7 @@ func (b *Book) quote(model, band string, follow bool) (Quote, bool) {
 	return Quote{}, false
 }
 
-// Effective 返回模型现在生效的价格（各档位按 Quote 的规则取手动价或官方价，附带网页搜索价），用来当别的模型的参照：
+// Effective 返回模型现在生效的价格（各档位按 Quote 的规则取手动价或官方价，附带联网搜索价），用来当别的模型的参照：
 // 模型自己按别的模型计价、或哪一档都没有价格时返回 false。
 func (b *Book) Effective(model string) (Price, bool) {
 	if b == nil || model == "" {

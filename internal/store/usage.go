@@ -35,7 +35,7 @@ type UsageRecord struct {
 	CacheWriteLongTokens *int64 `json:"cache_write_long_tokens"`
 	ThoughtsTokens       *int64 `json:"thoughts_tokens"`
 	TotalTokens          int64  `json:"total_tokens"`
-	// WebSearchCalls 是回复里网页搜索的次数。
+	// WebSearchCalls 是回复里联网搜索的次数。
 	WebSearchCalls int64 `json:"web_search_calls"`
 	StatusCode     int   `json:"status_code"`
 	Stream         bool  `json:"stream"`

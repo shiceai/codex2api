@@ -83,7 +83,7 @@ type UnpricedUsage struct {
 	CacheWriteLong int64
 	Output         int64
 	Thoughts       int64
-	// ServiceTier 是请求的服务档位，WebSearches 是网页搜索的次数。
+	// ServiceTier 是请求的服务档位，WebSearches 是联网搜索的次数。
 	ServiceTier string
 	WebSearches int64
 }

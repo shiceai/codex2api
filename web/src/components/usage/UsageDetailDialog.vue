@@ -110,7 +110,7 @@ const sections = computed(() => {
         { label: '上游返回', value: r.upstream_model || '—' },
         { label: '接口', value: inboundAPI(r) },
         ...(tierLabel(r.service_tier) ? [tierField(r.service_tier)] : []),
-        ...(r.web_search_calls > 0 ? [{ label: '网页搜索', value: `${r.web_search_calls} 次` }] : []),
+        ...(r.web_search_calls > 0 ? [{ label: '联网搜索', value: `${r.web_search_calls} 次` }] : []),
         ...(r.detail?.transport ? [transportField(r.detail.transport)] : []),
         ...(r.detail?.stop_reason ? [stopReasonField(r.detail)] : []),
       ] as Field[],

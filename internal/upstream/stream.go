@@ -22,7 +22,7 @@ type Usage struct {
 	CacheWriteTokens *int64
 	// CacheWriteLongTokens 是写缓存里按长留存写入的部分（Responses 的 ttl_12h_tokens），上游没报时为 nil。
 	CacheWriteLongTokens *int64
-	// WebSearchCalls 是回复里网页搜索的次数：输出项里动作是搜索（search）的 web_search_call，打开网页、页内查找不算
+	// WebSearchCalls 是回复里联网搜索的次数：输出项里动作是搜索（search）的 web_search_call，打开网页、页内查找不算
 	// （官方按搜索次数收费）。
 	WebSearchCalls int64
 	// Status 是响应的结束状态（completed、incomplete），IncompleteReason 是没完成的原因（如 max_output_tokens）。
@@ -241,7 +241,7 @@ func parseUsage(resp json.RawMessage) *Usage {
 	return u
 }
 
-// webSearches 数输出项里的网页搜索：有 response.output_item.done 交出的输出项时数它们，否则数最终响应的 output。
+// webSearches 数输出项里的联网搜索：有 response.output_item.done 交出的输出项时数它们，否则数最终响应的 output。
 func (s *Stream) webSearches() int64 {
 	items := make([]json.RawMessage, 0, len(s.items))
 	for _, it := range s.items {

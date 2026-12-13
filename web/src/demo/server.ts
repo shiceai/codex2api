@@ -253,9 +253,9 @@ function priceOf(model: string, tier: string): DemoQuote | null {
   const rates = prices.targets.find((t) => t.model === ref)?.price[band]
   return rates ? { model: ref, source: 'official', band, rates } : null
 }
-// webSearchPrice 同服务端：官方价附带的网页搜索单价（各型号相同）。
+// webSearchPrice 同服务端：官方价附带的联网搜索单价（各型号相同）。
 const webSearchPrice = () => Math.max(0, ...prices.models.map((r) => r.official?.price.web_search ?? 0))
-// effectivePrice 同服务端 Book.Effective：一行现在生效的价格（各档位手动价优先，附带网页搜索价），按其他模型计价的
+// effectivePrice 同服务端 Book.Effective：一行现在生效的价格（各档位手动价优先，附带联网搜索价），按其他模型计价的
 // 和没有价格的为 null。
 function effectivePrice(row: PriceRow): Price | null {
   if (refOf(row)) return null
@@ -358,7 +358,7 @@ function demoTokens(client: ClientKind, m: DemoModel): { prompt: number; cached:
 }
 
 // demoCost 同服务端算费用：单价是每百万 token 的微美元，没有单独的缓存单价时按输入价；输入超过长上下文阈值时整次
-// 按长上下文价；网页搜索按次另算。
+// 按长上下文价；联网搜索按次另算。
 function demoCost(q: DemoQuote, t: { prompt: number; cached: number; write: number; output: number; searches: number }): UsageCost {
   const long = q.rates.long && t.prompt > q.rates.long.threshold ? q.rates.long : undefined
   const r = long ?? q.rates
@@ -454,7 +454,7 @@ function fakeRecord(at: number): UsageRecord {
   }
   const ok = status === 200
   const last = attempts.at(-1)
-  // 服务档位：Codex 偶尔开 Fast（请求写 priority）；网页搜索：Codex 偶尔搜几次
+  // 服务档位：Codex 偶尔开 Fast（请求写 priority）；联网搜索：Codex 偶尔搜几次
   const serviceTier = client === 'codex' && rand() < 0.15 ? 'priority' : ''
   const searches = ok && client === 'codex' && rand() < 0.1 ? between(1, 3) : 0
   const price = ok ? priceOf(m.id, serviceTier) : null

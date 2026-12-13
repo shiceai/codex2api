@@ -118,7 +118,7 @@ type UsageCost struct {
 	Long           bool  `json:"long,omitempty"` // 输入超过长上下文阈值，用了长上下文价
 	// Band 是计价档位（flex、fast、ultrafast），标准档为空。
 	Band string `json:"band,omitempty"`
-	// WebSearch 是每次网页搜索的价格（百万分之一美元），没有网页搜索时为 0。
+	// WebSearch 是每次联网搜索的价格（百万分之一美元），没有联网搜索时为 0。
 	WebSearch int64 `json:"web_search,omitempty"`
 	// Backfilled 表示记录时还没有这个模型的价格，之后按当时有效的价格补算。
 	Backfilled bool `json:"backfilled,omitempty"`

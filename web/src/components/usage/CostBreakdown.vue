@@ -6,7 +6,7 @@ import { downstreamCost, fmtMultiplier, useDownstreamRate } from '@/lib/metering
 import { fmtNum } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 
-// 一条用量的费用算法：按哪个价格（型号、官方或手动、档位、长上下文），各部分 token × 单价、网页搜索次数 × 单价，
+// 一条用量的费用算法：按哪个价格（型号、官方或手动、档位、长上下文），各部分 token × 单价、联网搜索次数 × 单价，
 // 合计；设了下游倍率时再加一行下游计费。
 // 费用悬浮和详情弹窗共用。
 // 没算费用时说明原因：没有 token（失败的请求），或记录时还没有这个模型的价格（有了价格后会补算）。
@@ -33,9 +33,9 @@ const rows = computed(() => {
   if (written - long > 0) out.push(item('30 分钟写入', written - long, rates.write))
   if (long > 0) out.push(item('12 小时写入', long, rates.writeLong))
   out.push(item(thoughts > 0 ? '输出 + 推理' : '输出', r.output_tokens + thoughts, c.output))
-  // 网页搜索的单价是百万分之一美元每次，× 1000 得十亿分之一美元。
+  // 联网搜索的单价是百万分之一美元每次，× 1000 得十亿分之一美元。
   if (c.web_search && r.web_search_calls > 0) {
-    out.push({ label: `网页搜索 ${r.web_search_calls} 次 × ${fmtCost(c.web_search * 1000, true)}`, nanos: r.web_search_calls * c.web_search * 1000 })
+    out.push({ label: `联网搜索 ${r.web_search_calls} 次 × ${fmtCost(c.web_search * 1000, true)}`, nanos: r.web_search_calls * c.web_search * 1000 })
   }
   return out
 })

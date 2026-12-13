@@ -212,7 +212,7 @@ const emptyText = computed(() => (allRows.value.length ? '还没有模型有价�
     <SettingCard title="模型价格" description="单价为美元每百万 token" raw content-class="px-0">
       <template #info>
         <p>表格是标准档、短上下文的单价，缓存写入是 30 分钟档 / 12 小时档；点一行看 Flex、Fast 等档位和长上下文价。</p>
-        <p>请求按它写的服务档位（service_tier）计价，推理 Token 按输出价算，网页搜索按官方价另算。</p>
+        <p>请求按它写的服务档位（service_tier）计价，推理 Token 按输出价算，联网搜索按官方价另算。</p>
         <p>手动价优先于官方价，没设的档位用官方价；没有价格的模型或档位不计费用，设价后之前的调用记录会补算，已算过的不变。</p>
         <p>官方没有价格的模型（如 codex-auto-review）可以按其他模型计价，跟着那个模型的价格变。</p>
       </template>

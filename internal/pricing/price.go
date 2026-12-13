@@ -66,15 +66,15 @@ func BandOf(tier string) (string, bool) {
 	return "", false
 }
 
-// Price 是一个模型的价格：各服务档位的单价（没有的档位为 nil，这一档的请求不计价），以及网页搜索的单价。
+// Price 是一个模型的价格：各服务档位的单价（没有的档位为 nil，这一档的请求不计价），以及联网搜索的单价。
 type Price struct {
 	Standard  *Band `json:"standard,omitempty"`
 	Flex      *Band `json:"flex,omitempty"`
 	Fast      *Band `json:"fast,omitempty"`
 	Ultrafast *Band `json:"ultrafast,omitempty"`
-	// WebSearch 是每次网页搜索的价格，百万分之一美元（$10 / 千次存 10000）；官方价附带，手动价不设。
+	// WebSearch 是每次联网搜索的价格，百万分之一美元（$10 / 千次存 10000）；官方价附带，手动价不设。
 	WebSearch *int64 `json:"web_search,omitempty"`
-	// Ref 是按哪个模型计价，只用于手动价：设了时不设档位，各档位、长上下文、网页搜索都用那个模型现在生效的价格，
+	// Ref 是按哪个模型计价，只用于手动价：设了时不设档位，各档位、长上下文、联网搜索都用那个模型现在生效的价格，
 	// 跟着它变；那个模型没有价格、或它自己也按别的模型计价时不计价（只跟一层）。
 	Ref string `json:"ref,omitempty"`
 }
@@ -117,7 +117,7 @@ type Usage struct {
 	CacheWriteLong int64
 	Output         int64 // 回复，不含思考
 	Thoughts       int64 // 思考，按输出价计（官方价格页写明输出价包含思考 token）
-	WebSearches    int64 // 网页搜索的次数
+	WebSearches    int64 // 联网搜索的次数
 }
 
 // Applied 是一次请求实际用的单价，以及是否用了长上下文价。
@@ -162,7 +162,7 @@ func (b Band) valid() bool {
 	return b.Rates.valid() && (b.Long == nil || b.Long.Threshold > 0 && b.Long.valid())
 }
 
-// Valid 报告价格是否可用：按别的模型计价时不设档位和网页搜索价；否则至少有一个档位，各档位可用，网页搜索价不为负。
+// Valid 报告价格是否可用：按别的模型计价时不设档位和联网搜索价；否则至少有一个档位，各档位可用，联网搜索价不为负。
 // Ref 指的模型有没有价格要对着价格表查，不在这里。
 func (p Price) Valid() bool {
 	if p.Ref != "" {
