@@ -133,15 +133,27 @@ function withProxies(x: unknown, proxies: unknown): unknown {
   return { ...(x as object), proxies: proxies.filter((p) => (p as { proxy_key?: unknown } | null)?.proxy_key === key) }
 }
 
+// flattenDocuments 把按平台分组的账号文件（{ version, documents: [{ provider, accounts: [...] }] }）摊平成账号列表，
+// 每项带上所在文档的 provider（条目自己有的不覆盖），别的平台的由服务端逐条拒绝；没有 accounts 的文档算一项。
+function flattenDocuments(docs: unknown[]): unknown[] {
+  return docs.flatMap((d) => {
+    const doc = d as { provider?: unknown; accounts?: unknown } | null
+    if (!Array.isArray(doc?.accounts)) return [{ provider: doc?.provider }]
+    return doc.accounts.map((x) => (x && typeof x === 'object' ? { provider: doc.provider, ...x } : x))
+  })
+}
+
 // credentialsOf 取文本里的凭据：整段是 JSON 对象时是一份，JSON 数组每项一份（字符串原样，对象转成 JSON），
-// 导出文件那样把账号放在 accounts（或 data.accounts）数组里的也是每项一份（带上引用的代理，见 withProxies）；
-// 否则每行一份，去掉空行和 # 开头的注释。去重。
+// 导出文件那样把账号放在 accounts（或 data.accounts）数组里的也是每项一份（带上引用的代理，见 withProxies），
+// 按平台分组的账号文件（documents）里的每个账号一份；否则每行一份，去掉空行和 # 开头的注释。去重。
 function credentialsOf(text: string): string[] {
   const t = text.trim()
   let list: string[] | null = null
   if (t.startsWith('{') || t.startsWith('[')) {
     try {
       let v: unknown = JSON.parse(t)
+      const docs = (v as { documents?: unknown } | null)?.documents
+      if (Array.isArray(docs)) v = flattenDocuments(docs)
       const data = (v as { data?: { accounts?: unknown } } | null)?.data
       if (data?.accounts) v = data
       const doc = v as { accounts?: unknown; proxies?: unknown } | null
