@@ -10,17 +10,22 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/shiceai/codex2api/internal/outbound"
 	"github.com/shiceai/codex2api/internal/upstream"
 )
 
 // Codex 的个人访问令牌（PAT）：at- 开头，直接当 access token 用，不能续期，令牌里也没有身份，导入时向 OpenAI 的
-// 认证服务查身份和套餐。失效后要换新的再导入。未实抓核对：查身份的地址和响应字段。
+// 认证服务查身份和套餐。失效后要换新的再导入。请求形态照实抓（2026-12-13，离线，CLI 0.177.1 的 login --with-access-token
+// 和 exec 启动时一样），响应字段照 CLI 源码（email 可以没有，其余必有）。
 const (
 	patPrefix   = "at-"
 	whoamiPath  = "/api/accounts/v1/user-auth-credential/whoami"
 	patMaxLen   = 4 << 10
 	patRejected = "PAT 被拒绝（无效、过期或已撤销），请检查令牌"
 )
+
+// whoamiHeaderOrder 是查 PAT 身份的请求头顺序（全小写，实抓 2026-12-13）：带客户端身份，不带账号头。
+var whoamiHeaderOrder = []string{"authorization", "originator", "user-agent", "accept", "accept-encoding", "host"}
 
 // isPAT 判断令牌是不是 PAT。
 func isPAT(token string) bool {
@@ -40,20 +45,26 @@ func (a *Adapter) whoamiURL() string {
 
 // patIdentity 向认证服务查 PAT 的身份，填进凭据：用户 ID、账号 ID、套餐必须有，邮箱可以没有。
 func (a *Adapter) patIdentity(ctx context.Context, hc *http.Client, c *credential, p *clientProfile) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.whoamiURL(), nil)
+	req, err := http.NewRequestWithContext(outbound.WithHeaderOrder(ctx, whoamiHeaderOrder), http.MethodGet, a.whoamiURL(), nil)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.AccessToken)
-	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Originator", clientOriginator)
 	req.Header.Set("User-Agent", p.userAgent(a.ClientVersion(), false))
+	req.Header.Set("Accept", "*/*")
+	req.Header.Set("Accept-Encoding", "zstd,gzip")
 	resp, err := hc.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	body, _, err := outbound.DecodeBody(resp.Header.Get("Content-Encoding"), resp.Body)
+	if err != nil {
+		return err
+	}
+	defer body.Close()
+	raw, err := io.ReadAll(io.LimitReader(body, 64<<10))
 	if err != nil {
 		return err
 	}

@@ -555,9 +555,10 @@ func TestTokenRequestShapes(t *testing.T) {
 		got  []string
 		want string
 	}{
-		"刷新":  {refreshHeaderOrder, "content-type,originator,user-agent,accept,accept-encoding,host,content-length"},
-		"换令牌": {exchangeHeaderOrder, "content-type,accept,accept-encoding,host,content-length"},
-		"额度":  {usageHeaderOrder, "user-agent,authorization,chatgpt-account-id,accept,accept-encoding,host"},
+		"刷新":       {refreshHeaderOrder, "content-type,originator,user-agent,accept,accept-encoding,host,content-length"},
+		"换令牌":      {exchangeHeaderOrder, "content-type,accept,accept-encoding,host,content-length"},
+		"额度":       {usageHeaderOrder, "user-agent,authorization,chatgpt-account-id,accept,accept-encoding,host"},
+		"查 PAT 身份": {whoamiHeaderOrder, "authorization,originator,user-agent,accept,accept-encoding,host"},
 	} {
 		if got := strings.Join(c.got, ","); got != c.want {
 			t.Errorf("%s请求头顺序 = %s，应为实抓的 %s", name, got, c.want)

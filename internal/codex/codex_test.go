@@ -60,6 +60,7 @@ type fakeBackend struct {
 	tokenUA      string // 最近一次 /oauth/token 请求的 User-Agent
 	tokenHeader  http.Header
 	tokenBody    string // 最近一次 /oauth/token 请求的原始请求体
+	whoamiHeader http.Header
 }
 
 func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -101,11 +102,20 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.rt = "rt-new"
 		_ = json.NewEncoder(w).Encode(map[string]string{"access_token": f.newAccess, "refresh_token": f.rt})
 	case whoamiPath:
+		f.whoamiHeader = r.Header.Clone()
 		if r.Header.Get("Authorization") != "Bearer at-good" || r.Header.Get("Originator") != clientOriginator {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		_, _ = io.WriteString(w, `{"email":"pat@example.com","chatgpt_user_id":"user-2","chatgpt_account_id":"acct-2","chatgpt_plan_type":"plus","chatgpt_account_is_fedramp":false}`)
+		body := `{"email":"pat@example.com","chatgpt_user_id":"user-2","chatgpt_account_id":"acct-2","chatgpt_plan_type":"plus","chatgpt_account_is_fedramp":false}`
+		// 客户端接受 zstd 时压缩回，核对能解开。
+		if strings.Contains(r.Header.Get("Accept-Encoding"), "zstd") {
+			zw, _ := zstd.NewWriter(nil)
+			w.Header().Set("Content-Encoding", "zstd")
+			_, _ = w.Write(zw.EncodeAll([]byte(body), nil))
+			return
+		}
+		_, _ = io.WriteString(w, body)
 	case "/backend-api/codex/models":
 		f.lastHeader = r.Header.Clone()
 		if r.URL.Query().Get("client_version") != baseClientVersion {
@@ -616,6 +626,11 @@ func TestImportPAT(t *testing.T) {
 	}
 	if got := f.lastHeader.Get("Chatgpt-Account-Id"); got != "acct-2" {
 		t.Fatalf("取快照没带 whoami 给的账号 ID：%q", got)
+	}
+	// 查身份的请求头照实抓：accept 是 */*、声明接受 zstd 和 gzip，UA 不带末尾的 (originator; 版本)，不带账号头。
+	if h := f.whoamiHeader; h.Get("Accept") != "*/*" || h.Get("Accept-Encoding") != "zstd,gzip" ||
+		strings.HasSuffix(h.Get("User-Agent"), ")") || h.Get("Chatgpt-Account-Id") != "" {
+		t.Fatalf("查 PAT 身份的请求头不对：%v", h)
 	}
 	tok, err := a.Token(ctx, hc, upstream.Account{Credential: imp.Credential}, false)
 	if err != nil || tok.Access != "at-good" || !tok.Expires.IsZero() {
