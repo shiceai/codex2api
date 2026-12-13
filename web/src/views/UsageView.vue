@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { RefreshCw, X, Database, FileText } from '@lucide/vue'
+import { RefreshCw, X, Database, FileText, Globe } from '@lucide/vue'
 import { api, errorMessage, type UsageLog, type UsageStats } from '@/api/client'
 import { cn, fmtDuration, fmtNum, fmtShortTime, fmtTime, fmtTokens, todayStart, yesterdayStart } from '@/lib/utils'
 import { fmtCost, tierLabel } from '@/lib/cost'
@@ -399,7 +399,9 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
             <span v-if="r.cached_tokens">缓存 {{ fmtTokens(r.cached_tokens) }}</span>
             <span v-if="r.cache_write_tokens">写入 {{ fmtTokens(r.cache_write_tokens) }}</span>
             <span v-if="r.thoughts_tokens">推理 {{ fmtTokens(r.thoughts_tokens) }}</span>
-            <span v-if="r.cost_nanos != null">{{ fmtCost(r.cost_nanos) }}</span>
+            <span v-if="r.cost_nanos != null" class="inline-flex items-center gap-1">
+              <Globe v-if="r.web_search_calls > 0" class="size-3" aria-label="含联网搜索费" />{{ fmtCost(r.cost_nanos) }}
+            </span>
             <span>耗时 <template v-if="r.first_token_ms != null"><span :class="waitOf(r).tone">{{ fmtDuration(r.first_token_ms) }}</span> / </template><span :class="!waitOf(r).stream && waitOf(r).tone">{{ fmtDuration(r.latency_ms) }}</span></span>
             <span :class="rateOf(r).tone">{{ rateOf(r).text }}</span>
             <button type="button" class="ml-auto text-foreground underline-offset-2 hover:underline" @click="detailId = r.id">详情</button>
@@ -526,6 +528,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
                       tabindex="0"
                       :class="cn('inline-flex cursor-default items-center gap-1 outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring/50', r.cost_nanos == null && 'text-muted-foreground')"
                     >
+                      <Globe v-if="r.web_search_calls > 0" class="size-3.5 text-muted-foreground" aria-label="含联网搜索费" />
                       <span class="border-b border-dashed border-muted-foreground/40">{{ fmtCost(r.cost_nanos) }}</span>
                     </span>
                   </HoverCardTrigger>
