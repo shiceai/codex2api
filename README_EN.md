@@ -53,7 +53,8 @@ ships with an admin console. It belongs to the same family as [AGY2API](https://
   response; opens windows after a reset or on a schedule so the allowance starts counting earlier; shows the subscription expiry
   and reminds you before it lapses
 - **Lower risk**: optional warm-up for new accounts (gradual ramp-up) and ban protection (pauses the whole pool for a while after
-  an account is suspended); a fixed egress proxy per account (http, https, socks5), with egress and latency-to-upstream tests
+  an account is suspended); a fixed egress proxy per account (http, https, socks5), with egress and latency-to-upstream tests;
+  the time zone reported by Codex clients is rewritten to the account's egress (detected for each proxy, or set by hand)
 - **API keys**: expiry, token cap, concurrency and requests per minute, allowed models, allowed account groups
 - **Overview**: today's requests, tokens and cost with day-over-day change; hourly request, token and latency trends, pool status,
   and usage by account and by model

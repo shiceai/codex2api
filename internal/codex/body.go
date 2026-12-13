@@ -25,8 +25,9 @@ var droppedFields = []string{
 //   - 联网搜索工具 web_search_preview 改名 web_search；
 //   - prompt_cache_key 和 client_metadata 里的会话类标识按账号映射，client_metadata 写上账号的安装身份（见 session.go）；
 //   - 正式请求（不是预热）没带 access_programs、账号目录里这个模型（native）声明了 cyber 的 standard 时补上
-//     {"cyber":"standard"}，同官方 CLI（实抓：目录的 available_access_programs.cyber 是 ["standard"]，正式请求带这一项）。
-func prepareBody(raw []byte, model, installationID string, native json.RawMessage) ([]byte, error) {
+//     {"cyber":"standard"}，同官方 CLI（实抓：目录的 available_access_programs.cyber 是 ["standard"]，正式请求带这一项）；
+//   - tz 不为空时，user 消息里环境信息的时区换成 tz（见 rewriteTimezone）。
+func prepareBody(raw []byte, model, installationID string, native json.RawMessage, tz string) ([]byte, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var body map[string]any
@@ -52,6 +53,9 @@ func prepareBody(raw []byte, model, installationID string, native json.RawMessag
 			case "message":
 				if item["role"] == "system" {
 					item["role"] = "developer"
+				}
+				if item["role"] == "user" && tz != "" {
+					rewriteMessageTimezone(item, tz)
 				}
 			case "reasoning":
 				delete(item, "status")
@@ -138,4 +142,62 @@ func normalizeSearchTool(v any) {
 			}
 		}
 	}
+}
+
+// 环境信息：Codex 客户端每轮在 user 消息里带的一段 input_text（实抓 0.177）：
+//
+//	<environment_context>
+//	  <cwd>/cap/work</cwd>
+//	  <shell>bash</shell>
+//	  <current_date>2026-12-13</current_date>
+//	  <timezone>Etc/UTC</timezone>
+//	  …
+//	</environment_context>
+const (
+	envContextOpen  = "<environment_context>"
+	envContextClose = "</environment_context>"
+	timezoneOpen    = "<timezone>"
+	timezoneClose   = "</timezone>"
+)
+
+// rewriteMessageTimezone 把 user 消息里环境信息的时区换成 tz：content 是字符串，或 input_text 条目的数组。
+func rewriteMessageTimezone(item map[string]any, tz string) {
+	switch content := item["content"].(type) {
+	case string:
+		if s, ok := rewriteTimezone(content, tz); ok {
+			item["content"] = s
+		}
+	case []any:
+		for _, c := range content {
+			part, ok := c.(map[string]any)
+			if !ok || part["type"] != "input_text" {
+				continue
+			}
+			if text, ok := part["text"].(string); ok {
+				if s, ok := rewriteTimezone(text, tz); ok {
+					part["text"] = s
+				}
+			}
+		}
+	}
+}
+
+// rewriteTimezone 把一段环境信息里的时区换成 tz：整段（去掉首尾空白）由 environment_context 包住、里面恰好一个
+// timezone 元素且只有文本时才换，其余原样（客户端引用的示例、不认识的写法都不动）。日期不改：历史消息要保持原样，
+// 上游的缓存才能命中。没有 timezone 时不补。
+func rewriteTimezone(text, tz string) (string, bool) {
+	t := strings.TrimSpace(text)
+	if !strings.HasPrefix(t, envContextOpen) || !strings.HasSuffix(t, envContextClose) ||
+		strings.Count(text, envContextOpen) != 1 || strings.Count(text, timezoneOpen) != 1 {
+		return text, false
+	}
+	start := strings.Index(text, timezoneOpen) + len(timezoneOpen)
+	n := strings.Index(text[start:], timezoneClose)
+	if n < 0 || strings.ContainsAny(text[start:start+n], "<>") {
+		return text, false
+	}
+	if text[start:start+n] == tz {
+		return text, false
+	}
+	return text[:start] + tz + text[start+n:], true
 }

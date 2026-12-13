@@ -266,7 +266,7 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Accoun
 		return nil, err
 	}
 	c.AccessToken = token
-	sent, err := prepareBody(req.Body, req.Model, c.InstallationID, req.Native)
+	sent, err := prepareBody(req.Body, req.Model, c.InstallationID, req.Native, req.Timezone)
 	if err != nil {
 		return nil, err
 	}
