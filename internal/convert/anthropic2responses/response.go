@@ -48,7 +48,7 @@ func (c *Converted) ConvertResponse(raw []byte) ([]byte, error) {
 	}
 	out := map[string]any{
 		"id": convert.NewID("msg_"), "type": "message", "role": "assistant", "model": c.Model, "content": content,
-		"stop_reason": stopReason(resp, toolUse), "stop_sequence": nil, "usage": usage(resp.Usage),
+		"stop_reason": stopReason(resp, toolUse), "stop_sequence": nil, "usage": usage(resp.Usage, convert.WebSearches(resp.Output)),
 	}
 	return convert.Marshal(out), nil
 }
@@ -91,12 +91,17 @@ func stopReason(resp *convert.Response, toolUse bool) string {
 	return "end_turn"
 }
 
-// usage 把 Responses 的用量转成 Messages 的：Messages 的 input_tokens 不含读缓存和写缓存，两者另列。
-func usage(u *convert.Usage) map[string]any {
-	if u == nil {
-		return map[string]any{"input_tokens": 0, "output_tokens": 0}
+// usage 把 Responses 的用量转成 Messages 的：Messages 的 input_tokens 不含读缓存和写缓存，两者另列。searches 是联网搜索
+// 的次数，有搜索时写在 server_tool_use.web_search_requests。
+func usage(u *convert.Usage, searches int64) map[string]any {
+	m := map[string]any{"input_tokens": 0, "output_tokens": 0}
+	if u != nil {
+		cached, write := u.Cached(), u.CacheWrite()
+		m = map[string]any{"input_tokens": max(u.InputTokens-cached-write, 0), "output_tokens": u.OutputTokens,
+			"cache_read_input_tokens": cached, "cache_creation_input_tokens": write}
 	}
-	cached, write := u.Cached(), u.CacheWrite()
-	return map[string]any{"input_tokens": max(u.InputTokens-cached-write, 0), "output_tokens": u.OutputTokens,
-		"cache_read_input_tokens": cached, "cache_creation_input_tokens": write}
+	if searches > 0 {
+		m["server_tool_use"] = map[string]any{"web_search_requests": searches}
+	}
+	return m
 }

@@ -214,6 +214,9 @@ func TestConvertResponse(t *testing.T) {
 		"tools":[{"name":"`+longTool+`","input_schema":{}}],"messages":[{"role":"user","content":"hi"}]}`)
 	short := c.shortName(longTool)
 	final := `{"status":"completed","output":[
+	 {"type":"web_search_call","id":"ws_1","status":"completed","action":{"type":"search","query":"q"}},
+	 {"type":"web_search_call","id":"ws_2","status":"completed","action":{"type":"open_page","url":"u"}},
+	 {"type":"web_search_call","id":"ws_3","status":"completed","action":{"type":"search","query":"q2"}},
 	 {"type":"reasoning","summary":[{"type":"summary_text","text":"想"}],"encrypted_content":"gAAAAAenc"},
 	 {"type":"message","role":"assistant","content":[{"type":"output_text","text":"好的"}]},
 	 {"type":"function_call","call_id":"call_1","name":"` + short + `","arguments":"{\"a\":1}"}],
@@ -231,7 +234,9 @@ func TestConvertResponse(t *testing.T) {
 	if v["model"] != "my-model" || v["stop_reason"] != "tool_use" || !strings.HasPrefix(v["id"].(string), "msg_") {
 		t.Fatalf("head: %s", out)
 	}
-	if got := compact(t, v["usage"]); got != `{"cache_creation_input_tokens":10,"cache_read_input_tokens":70,"input_tokens":20,"output_tokens":20}` {
+	// 联网搜索只数动作是搜索的，打开网页不算。
+	if got := compact(t, v["usage"]); got != `{"cache_creation_input_tokens":10,"cache_read_input_tokens":70,"input_tokens":20,`+
+		`"output_tokens":20,"server_tool_use":{"web_search_requests":2}}` {
 		t.Fatalf("usage: %s", got)
 	}
 
@@ -285,6 +290,9 @@ func TestStreamer(t *testing.T) {
 		`{"type":"response.reasoning_summary_part.added","item_id":"rs_1","summary_index":1}`,
 		`{"type":"response.reasoning_summary_text.delta","item_id":"rs_1","delta":"再想"}`,
 		`{"type":"response.output_item.done","item":{"type":"reasoning","id":"rs_1","encrypted_content":"gAAAAAenc"}}`,
+		`{"type":"response.output_item.added","item":{"type":"web_search_call","id":"ws_1"}}`,
+		`{"type":"response.output_item.done","item":{"type":"web_search_call","id":"ws_1","action":{"type":"search","query":"q"}}}`,
+		`{"type":"response.output_item.done","item":{"type":"web_search_call","id":"ws_2","action":{"type":"find_in_page","pattern":"p"}}}`,
 		`{"type":"response.output_item.added","item":{"type":"message","id":"msg_1"}}`,
 		`{"type":"response.output_text.delta","item_id":"msg_1","delta":"你"}`,
 		`{"type":"response.output_text.delta","item_id":"msg_1","delta":"好"}`,
@@ -318,7 +326,7 @@ func TestStreamer(t *testing.T) {
 		`content_block_start {"content_block":{"id":"call_2","input":{},"name":"Grep","type":"tool_use"},"index":3}`,
 		`content_block_delta {"delta":{"partial_json":"{}","type":"input_json_delta"},"index":3}`,
 		`content_block_stop {"index":3}`,
-		`message_delta {"delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"cache_creation_input_tokens":0,"cache_read_input_tokens":4,"input_tokens":6,"output_tokens":5}}`,
+		`message_delta {"delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"cache_creation_input_tokens":0,"cache_read_input_tokens":4,"input_tokens":6,"output_tokens":5,"server_tool_use":{"web_search_requests":1}}}`,
 		`message_stop {}`,
 	}
 	if got := events(t, buf.String()); strings.Join(got, "\n") != strings.Join(want, "\n") {

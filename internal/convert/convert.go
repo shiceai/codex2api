@@ -48,6 +48,26 @@ type Item struct {
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`
 	Input     string `json:"input"`
+	// Action 是 web_search_call 的动作：search（搜索）、open_page（打开网页）、find_in_page（页内查找）。
+	Action *struct {
+		Type string `json:"type"`
+	} `json:"action"`
+}
+
+// IsWebSearch 报告输出项是不是一次联网搜索：动作是搜索的 web_search_call，打开网页、页内查找不算（同用量记的次数）。
+func (it *Item) IsWebSearch() bool {
+	return it.Type == "web_search_call" && it.Action != nil && it.Action.Type == "search"
+}
+
+// WebSearches 数输出项里的联网搜索（见 IsWebSearch）。
+func WebSearches(items []Item) int64 {
+	var n int64
+	for i := range items {
+		if items[i].IsWebSearch() {
+			n++
+		}
+	}
+	return n
 }
 
 // Part 是 message 的内容（output_text、refusal）或 reasoning 的摘要（summary_text）。

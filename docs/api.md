@@ -83,7 +83,8 @@
   - 自定义工具转成函数工具，参数定义整理成上游收的 JSON Schema（去掉 `$schema`、`$id` 和上游不支持的 `\p{…}` 正则）；
     超过 64 个字符的工具名缩短，回给客户端时还原。
   - `tool_use`、`tool_result` 转成函数调用和调用结果；结果里的图片、文档也带上。
-  - 联网搜索工具（`web_search_20250305` 等）转成上游的联网搜索，搜索结果只体现在正文里，没有 `web_search_tool_result` 块；
+  - 联网搜索工具（`web_search_20250305` 等）转成上游的联网搜索，搜索结果只体现在正文里，没有 `web_search_tool_result` 块，
+    搜索次数写在用量的 `server_tool_use.web_search_requests`；
     其它服务端工具（`bash`、`text_editor`、`code_execution` 等）上游没有，去掉。
   - `tool_choice` 照转（`any` 是必须调用工具），`disable_parallel_tool_use` 关掉并行调用。
 - **思考**：`thinking` 或 `output_config.effort` 换成推理强度：

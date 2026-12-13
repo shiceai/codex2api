@@ -21,6 +21,7 @@ type Streamer struct {
 	next     int // 下一个块的序号
 	open     *blockState
 	toolUse  bool
+	searches int64 // 结束了的输出项里联网搜索的次数
 	err      error
 }
 
@@ -83,6 +84,9 @@ func (s *Streamer) Event(data []byte) {
 		}
 	case "response.output_item.done":
 		if ev.Item != nil {
+			if ev.Item.IsWebSearch() {
+				s.searches++
+			}
 			s.itemDone(ev.Item)
 		}
 	case "response.completed", "response.incomplete":
@@ -193,12 +197,17 @@ func (s *Streamer) start() {
 		"stop_reason": nil, "stop_sequence": nil, "usage": map[string]any{"input_tokens": 0, "output_tokens": 0}}})
 }
 
-// finish 关掉开着的块，发出 message_delta（结束原因和用量）和 message_stop。
+// finish 关掉开着的块，发出 message_delta（结束原因和用量）和 message_stop。联网搜索的次数按流里结束了的输出项数，
+// 没有时按最终响应的 output 数（同用量记的次数）。
 func (s *Streamer) finish(resp *convert.Response) {
 	s.start()
 	s.closeBlock()
+	searches := s.searches
+	if searches == 0 {
+		searches = convert.WebSearches(resp.Output)
+	}
 	s.event("message_delta", map[string]any{"type": "message_delta",
-		"delta": map[string]any{"stop_reason": stopReason(resp, s.toolUse), "stop_sequence": nil}, "usage": usage(resp.Usage)})
+		"delta": map[string]any{"stop_reason": stopReason(resp, s.toolUse), "stop_sequence": nil}, "usage": usage(resp.Usage, searches)})
 	s.event("message_stop", map[string]any{"type": "message_stop"})
 	s.finished = true
 }
