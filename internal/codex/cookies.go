@@ -1,27 +1,52 @@
 package codex
 
 import (
+	"math/rand/v2"
 	"net/http"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 )
 
-// 生成请求的 Cookie：官方 CLI 把 chatgpt.com 发的 Cookie 存下来，生成请求（HTTP 和 WebSocket 握手）带回去（实抓见过
-// __cf_bm、_cfuvid 和负载均衡的 __oailb、__cflb）。这里按账号记在内存里，只记 Cloudflare 的机器人管理、访客标识、
-// 人机验证通过的标记和设备标识，负载均衡的粘性 Cookie 不记（同一对话的路由靠轮次状态）。重启后丢掉，上游会重新发。
-// 控制面请求（模型目录、额度）不带（模型目录的实抓里没有 Cookie）。
+// 生成请求的 Cookie：官方 CLI 把 chatgpt.com 发的 Cookie 存下来，生成请求（HTTP 和 WebSocket 握手）带回去。实抓里
+// 带的是负载均衡的 __oailb、__cflb 和 Cloudflare 的 __cf_bm、_cfuvid 四个，顺序不按名字：一次运行里不变，换新
+// Cookie 后、不同运行之间会变（Cookie 存在哈希表里）。这里按账号记在内存里，只记这四个和人机验证通过的标记、设备标识，
+// 每个账号的顺序随机定，新加的 Cookie 放在随机位置，之后不变。重启后丢掉，上游会重新发。
+// 控制面请求（模型目录、额度）不带（实抓里没有 Cookie）。
 
 // keptCookies 是记下并带回的 Cookie 名。
-var keptCookies = map[string]bool{"__cf_bm": true, "_cfuvid": true, "cf_clearance": true, "oai-did": true}
+var keptCookies = map[string]bool{"__oailb": true, "__cflb": true, "__cf_bm": true, "_cfuvid": true, "cf_clearance": true, "oai-did": true}
 
 // cookieLimit 是最多记多少个账号的 Cookie，超过时清掉过期的，还多就随机清掉十分之一。
 const cookieLimit = 20_000
 
 type cookieJar struct {
 	mu sync.Mutex
-	m  map[int64]map[string]jarCookie
+	m  map[int64]*accountCookies
+}
+
+// accountCookies 是一个账号的 Cookie 和带回时的顺序（order 和 m 的名字相同）。
+type accountCookies struct {
+	m     map[string]jarCookie
+	order []string
+}
+
+// set 记下一个 Cookie：新名字插在 order 的随机位置，已有的只换值。
+func (a *accountCookies) set(name string, c jarCookie) {
+	if _, ok := a.m[name]; !ok {
+		a.order = slices.Insert(a.order, rand.IntN(len(a.order)+1), name)
+	}
+	a.m[name] = c
+}
+
+// remove 删掉一个 Cookie。
+func (a *accountCookies) remove(name string) {
+	if _, ok := a.m[name]; !ok {
+		return
+	}
+	delete(a.m, name)
+	a.order = slices.DeleteFunc(a.order, func(n string) bool { return n == name })
 }
 
 type jarCookie struct {
@@ -42,20 +67,20 @@ func (j *cookieJar) note(account int64, h http.Header, now time.Time) {
 			continue
 		}
 		if j.m == nil {
-			j.m = map[int64]map[string]jarCookie{}
+			j.m = map[int64]*accountCookies{}
 		}
 		if len(j.m) >= cookieLimit && j.m[account] == nil {
 			j.trim(now)
 		}
 		acc := j.m[account]
 		if acc == nil {
-			acc = map[string]jarCookie{}
+			acc = &accountCookies{m: map[string]jarCookie{}}
 			j.m[account] = acc
 		}
 		var exp time.Time
 		switch {
 		case c.MaxAge < 0:
-			delete(acc, c.Name)
+			acc.remove(c.Name)
 			continue
 		case c.MaxAge > 0:
 			exp = now.Add(time.Duration(c.MaxAge) * time.Second)
@@ -63,22 +88,22 @@ func (j *cookieJar) note(account int64, h http.Header, now time.Time) {
 			exp = c.Expires
 		}
 		if !exp.IsZero() && !exp.After(now) {
-			delete(acc, c.Name)
+			acc.remove(c.Name)
 			continue
 		}
-		acc[c.Name] = jarCookie{value: c.Value, expires: exp}
+		acc.set(c.Name, jarCookie{value: c.Value, expires: exp})
 	}
 }
 
 // trim 清掉所有账号过期的 Cookie 和空账号，还超过上限就随机清掉十分之一。调用方持有锁。
 func (j *cookieJar) trim(now time.Time) {
 	for id, acc := range j.m {
-		for name, c := range acc {
+		for name, c := range acc.m {
 			if !c.expires.IsZero() && !c.expires.After(now) {
-				delete(acc, name)
+				acc.remove(name)
 			}
 		}
-		if len(acc) == 0 {
+		if len(acc.m) == 0 {
 			delete(j.m, id)
 		}
 	}
@@ -90,23 +115,22 @@ func (j *cookieJar) trim(now time.Time) {
 	}
 }
 
-// header 返回账号要带的 Cookie 头（按名字排序），没有时为空。
+// header 返回账号要带的 Cookie 头（按账号记下的顺序），没有时为空。
 func (j *cookieJar) header(account int64, now time.Time) string {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	acc := j.m[account]
-	names := make([]string, 0, len(acc))
-	for name, c := range acc {
+	if acc == nil {
+		return ""
+	}
+	parts := make([]string, 0, len(acc.order))
+	for _, name := range slices.Clone(acc.order) {
+		c := acc.m[name]
 		if !c.expires.IsZero() && !c.expires.After(now) {
-			delete(acc, name)
+			acc.remove(name)
 			continue
 		}
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	parts := make([]string, len(names))
-	for i, name := range names {
-		parts[i] = name + "=" + acc[name].value
+		parts = append(parts, name+"="+c.value)
 	}
 	return strings.Join(parts, "; ")
 }

@@ -402,13 +402,47 @@ func TestCookies(t *testing.T) {
 	}
 	var j cookieJar
 	j.note(1, http.Header{"Set-Cookie": {"__oailb=x; Max-Age=3600", "_cfuvid=u; Path=/", "oai-did=d; Expires=Thu, 01 Jan 1970 00:00:00 GMT"}}, now)
-	if got := j.header(1, now); got != "_cfuvid=u" {
+	if got := j.header(1, now); got != "__oailb=x; _cfuvid=u" && got != "_cfuvid=u; __oailb=x" {
 		t.Fatalf("只记要带回的、没过期的：%q", got)
 	}
 	now = now.Add(time.Hour)
 	if got := a.cookies.header(wsAccount.ID, now); got != "" {
 		t.Fatalf("过期的 Cookie 不带：%q", got)
 	}
+}
+
+// Cookie 按账号记下的顺序带：同一个账号换值不改顺序，新加的插在随机位置；不同账号的顺序不同（不按名字排）。
+func TestCookieOrder(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	set := http.Header{"Set-Cookie": {"__oailb=a; Max-Age=3600", "__cflb=b; Max-Age=3600", "__cf_bm=c; Max-Age=1800", "_cfuvid=d; Path=/"}}
+	orders := map[string]bool{}
+	for i := range 40 {
+		var j cookieJar
+		id := int64(i)
+		j.note(id, set, now)
+		first := j.header(id, now)
+		if strings.Count(first, "; ") != 3 {
+			t.Fatalf("四个 Cookie 都要带：%q", first)
+		}
+		j.note(id, http.Header{"Set-Cookie": {"__cf_bm=c2; Max-Age=1800"}}, now)
+		again := j.header(id, now)
+		if strings.ReplaceAll(again, "c2", "c") != first {
+			t.Fatalf("换值不应改顺序：%q → %q", first, again)
+		}
+		orders[strings.Join(cookieNames(first), ",")] = true
+	}
+	if len(orders) < 5 {
+		t.Fatalf("顺序应随账号随机：只有 %d 种", len(orders))
+	}
+}
+
+func cookieNames(h string) []string {
+	var names []string
+	for _, p := range strings.Split(h, "; ") {
+		name, _, _ := strings.Cut(p, "=")
+		names = append(names, name)
+	}
+	return names
 }
 
 // 续接的摘要按官方客户端保留的字段比较：键的顺序、上游独有的字段不影响，内容、宿主记下的工具结果不同时不一样。

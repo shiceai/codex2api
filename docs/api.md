@@ -43,8 +43,8 @@
 - **请求形态**：发给上游的请求都照官方 CLI 的实抓：TLS 握手（WebSocket 的握手和官方一样每条连接换一种扩展顺序）、
   HTTP/1.1 请求头的写法和顺序、请求体字段。生成请求以外的后台请求（账号导入、登录添加、令牌刷新、额度、模型目录）
   也一样，经账号的出口和画像发出；重新授权时用这个账号自己的画像。
-- **Cookie**：上游发的 Cloudflare Cookie（`__cf_bm`、`_cfuvid`、`cf_clearance`）和设备标识 `oai-did` 按账号记在内存里，
-  这个账号的生成请求带回去（和官方 Codex CLI 一样），重启后重新获取。
+- **Cookie**：上游发的负载均衡 Cookie（`__oailb`、`__cflb`）、Cloudflare Cookie（`__cf_bm`、`_cfuvid`、`cf_clearance`）和设备
+  标识 `oai-did` 按账号记在内存里，这个账号的生成请求带回去，顺序和官方 Codex CLI 一样不按名字排，重启后重新获取。
 
 ## 模型
 
