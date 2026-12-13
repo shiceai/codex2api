@@ -95,6 +95,36 @@ func TestRefreshQuotasFailureWaitsInterval(t *testing.T) {
 	}
 }
 
+// 用过的额度窗口过了重置时间（且过了 resetGrace）、上次查询在重置之前时重查；没用过的窗口、查询已在重置之后、
+// 还没过宽限时不查。
+func TestResetPassed(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	last := now.Add(-10 * time.Minute)
+	win := func(rem float64, reset time.Time) []upstream.QuotaWindow {
+		return []upstream.QuotaWindow{{Name: "每周", Remaining: 1}, {Name: "5 小时", Remaining: rem, Reset: reset}}
+	}
+	cases := []struct {
+		name      string
+		windows   []upstream.QuotaWindow
+		attempted time.Time
+		want      bool
+	}{
+		{"用完的窗口重置了", win(0, now.Add(-2*time.Minute)), time.Time{}, true},
+		{"用了一部分的窗口重置了", win(0.4, now.Add(-2*time.Minute)), time.Time{}, true},
+		{"还在宽限内", win(0, now.Add(-30*time.Second)), time.Time{}, false},
+		{"还没到重置", win(0, now.Add(time.Hour)), time.Time{}, false},
+		{"没用过的窗口", win(1, now.Add(-2*time.Minute)), time.Time{}, false},
+		{"不知道重置时间", win(0, time.Time{}), time.Time{}, false},
+		{"上次查询在重置之后", win(0, now.Add(-20*time.Minute)), time.Time{}, false},
+		{"重置后已经试过", win(0, now.Add(-2*time.Minute)), now.Add(-time.Minute), false},
+	}
+	for _, c := range cases {
+		if got := resetPassed(now, c.windows, last.UnixMilli(), c.attempted); got != c.want {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 func TestStagger(t *testing.T) {
 	interval := 15 * time.Minute
 	seen := map[time.Duration]bool{}

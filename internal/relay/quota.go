@@ -12,13 +12,16 @@ import (
 )
 
 // 后台额度刷新：按 Policy.QuotaRefresh 的间隔给每个启用账号查一次额度（额度窗口和套餐），每 modelsInterval
-// 刷新一次模型目录，都经上游适配的 Refresh。刷新后重新加载号池，选号按新额度避让，并解除已经恢复的额度耗尽冷却。
+// 刷新一次模型目录，都经上游适配的 Refresh。用过的额度窗口过了重置时间也马上重查（见 resetPassed），不等间隔。
+// 刷新后重新加载号池，选号按新额度避让，并解除已经恢复的额度耗尽冷却。
 const (
 	quotaTick        = time.Minute
 	modelsInterval   = 6 * time.Hour
 	quotaCallTimeout = 30 * time.Second
 	// quotaAccountGap 是同一轮里两个账号之间的间隔，避免一起打到上游。
 	quotaAccountGap = 2 * time.Second
+	// resetGrace 是用过的额度窗口过了重置时间多久后重查，给上游一点时间换到新一轮。
+	resetGrace = time.Minute
 )
 
 // quotaRefresher 是后台刷新协程的状态，只在协程里访问。
@@ -105,7 +108,8 @@ func (r *Relay) refreshQuotas(ctx context.Context, q *quotaRefresher) {
 	for _, a := range r.pool.Accounts() {
 		now := time.Now()
 		models := due(now, a.ModelsRefreshedAt, q.models[a.ID], stagger(modelsInterval, a.ID))
-		usage := due(now, a.QuotaRefreshedAt, q.usage[a.ID], stagger(interval, a.ID))
+		usage := due(now, a.QuotaRefreshedAt, q.usage[a.ID], stagger(interval, a.ID)) ||
+			resetPassed(now, a.Quota(), a.QuotaRefreshedAt, q.usage[a.ID])
 		if !models && !usage {
 			continue
 		}
@@ -199,6 +203,22 @@ func due(now time.Time, lastMs int64, attempted time.Time, every time.Duration) 
 		last = attempted
 	}
 	return now.Sub(last) >= every
+}
+
+// resetPassed 报告账号有没有用过的额度窗口在上次查询（库里记的时间和本进程上次尝试的时间取较晚者）之后重置了、
+// 并且已过 resetGrace：这时快照里还是重置前的用量（用完的账号没有请求，响应头也带不来新额度），要重查。没用过的
+// 窗口重置前后都是满的，不算；查过一次（失败也算）就等下一次重置或间隔。
+func resetPassed(now time.Time, windows []upstream.QuotaWindow, lastMs int64, attempted time.Time) bool {
+	last := time.UnixMilli(lastMs)
+	if attempted.After(last) {
+		last = attempted
+	}
+	for _, w := range windows {
+		if w.Remaining < 1 && !w.Reset.IsZero() && w.Reset.After(last) && !now.Before(w.Reset.Add(resetGrace)) {
+			return true
+		}
+	}
+	return false
 }
 
 // stagger 按账号 ID 把间隔固定地错开 ±10%，同时导入的账号不会每次都挤在同一分钟刷新。
