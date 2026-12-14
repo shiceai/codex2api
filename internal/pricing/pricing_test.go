@@ -2,6 +2,7 @@ package pricing
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -189,6 +190,29 @@ func TestImageCost(t *testing.T) {
 	if c := costOf(book, "gpt-image-2", "", Usage{Prompt: 20, Image: 10, Output: 100}); c == nil || c.Source != SourceManual ||
 		c.Input != 1_000_000 || c.ImageInput != 8_000_000 || c.Nanos != 10_000+80_000+3_000_000 {
 		t.Fatalf("manual text price: %+v", c)
+	}
+}
+
+// 图片模型是有图片单价的官方价型号：列出时按名字排序，带日期的快照也算，手动价和文字模型不算。
+func TestImageModels(t *testing.T) {
+	img := &Rates{Input: 8_000_000, Output: 30_000_000}
+	book := NewBook([]Entry{
+		{Model: "gpt-image-2.5-flare", Source: SourceOfficial, Price: Price{Image: img}},
+		{Model: "gpt-image-2", Source: SourceOfficial, Price: Price{Image: img}},
+		{Model: "gpt-5.6-luna", Source: SourceOfficial, Price: Price{Standard: &Band{Rates: Rates{Input: 1}}}},
+		{Model: "mine", Source: SourceManual, Price: Price{Standard: &Band{Rates: Rates{Input: 1}}}},
+	})
+	if got := book.ImageModels(); !slices.Equal(got, []string{"gpt-image-2", "gpt-image-2.5-flare"}) {
+		t.Fatalf("image models = %v", got)
+	}
+	for model, want := range map[string]bool{"gpt-image-2": true, "gpt-image-2-2026-04-21": true, "gpt-5.6-luna": false, "mine": false, "x": false} {
+		if book.IsImageModel(model) != want {
+			t.Errorf("IsImageModel(%q) != %v", model, want)
+		}
+	}
+	var none *Book
+	if none.ImageModels() != nil || none.IsImageModel("gpt-image-2") {
+		t.Fatal("没有价格表时没有图片模型")
 	}
 }
 

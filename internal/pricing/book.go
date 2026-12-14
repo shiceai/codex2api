@@ -202,6 +202,27 @@ func (b *Book) Official(model string) (Entry, bool) {
 	return Entry{}, false
 }
 
+// ImageModels 返回有图片单价的官方型号（官方价格页上的图片模型），按名字排序。
+func (b *Book) ImageModels() []string {
+	if b == nil {
+		return nil
+	}
+	var out []string
+	for name, e := range b.official {
+		if e.Price.Image != nil {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// IsImageModel 报告模型是不是官方的图片模型（官方价有图片单价，按 Candidates 查，带日期的快照也算）。
+func (b *Book) IsImageModel(model string) bool {
+	e, ok := b.Official(model)
+	return ok && e.Price.Image != nil
+}
+
 // Entries 返回全部价格（手动价在前），管理端列表用。
 func (b *Book) Entries() []Entry {
 	out := make([]Entry, 0, len(b.manual)+len(b.official))

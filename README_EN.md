@@ -38,8 +38,8 @@ ships with an admin console. It belongs to the same family as [AGY2API](https://
   structured output; Anthropic effort and thinking budgets map to the upstream's reasoning levels, thinking blocks round-trip with
   their signatures, and `count_tokens` is available
 - **Image generation**: `/v1/images/generations` and `/v1/images/edits` (JSON or multipart form), sent only to paid accounts
-  that can generate images; the Codex CLI's image tool works through the gateway, and its images stay on the conversation's
-  account
+  that can generate images, with the official image models in the model list; the Codex CLI's image tool works through the
+  gateway, and its images stay on the conversation's account
 - **Accounts**: add an account by signing in with ChatGPT in the admin console (and re-authorize later), or paste `auth.json`,
   tokens or account files exported from other gateways to import in bulk, binding the proxies named in those files; tokens are
   refreshed before they expire

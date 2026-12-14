@@ -406,6 +406,9 @@ func (a *Adapter) CanImage(plan string) bool {
 	return !strings.Contains(strings.ToLower(plan), "free")
 }
 
+// ImageModel：没填模型时用 mock-image。
+func (a *Adapter) ImageModel() string { return "mock-image" }
+
 // SendImage 把请求体里的模型换成 req.Model，发给假上游的 Images 接口（见 Server.images）。
 func (a *Adapter) SendImage(ctx context.Context, hc *http.Client, _ upstream.Account, token string, req *upstream.Request) (*upstream.Call, error) {
 	var body map[string]json.RawMessage

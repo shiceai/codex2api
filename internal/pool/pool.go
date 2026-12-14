@@ -801,6 +801,16 @@ func (p *Pool) Models(scope Scope) []upstream.Model {
 	return out
 }
 
+// Any 报告 scope 里有没有满足 accept 的启用账号。
+func (p *Pool) Any(scope Scope, accept func(*Account) bool) bool {
+	for _, a := range p.snapshot() {
+		if scope.Allows(a.Account) && accept(a) {
+			return true
+		}
+	}
+	return false
+}
+
 // NativeModels 返回 scope 里启用账号目录中有原样对象（upstream.Model.Native）的模型：账号按 ID、各账号按目录的顺序，
 // 同一个模型取第一个有原样对象的账号的条目。
 func (p *Pool) NativeModels(scope Scope) []upstream.Model {

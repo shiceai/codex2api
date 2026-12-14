@@ -44,7 +44,7 @@ func (s *Service) codexCatalog(w http.ResponseWriter, r *http.Request, version s
 		models = append(models, m.Native)
 	}
 	if s.listAliases.Load() {
-		for _, a := range s.aliasModels(scope, func(m string) bool { return keyAllowsModel(key, m) }) {
+		for _, a := range s.aliasModels(scope, func(m string) bool { return keyAllowsModel(key, m) }, nil) {
 			if s.hidden.hides(a.ID) {
 				continue
 			}

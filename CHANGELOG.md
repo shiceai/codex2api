@@ -10,7 +10,7 @@
 
 - **三种接口。** OpenAI Responses（`/v1/responses`，流式和非流式，也能用 WebSocket 连）、Chat Completions 和 Anthropic Messages（含 `count_tokens`），Codex CLI、Claude Code、OpenAI SDK 等客户端可以直接接入。
 - **Codex CLI 原样运行。** 经 WebSocket 连接时同一会话复用连接、只发新增的内容；可以直接取网关的模型目录，模型能力和推理档位和上游一致。
-- **生图。** `/v1/images/generations` 和 `/v1/images/edits`（JSON 或 multipart 表单）只派给能生图的付费账号，用量和费用按图片单价记；Codex CLI 的服务商配置加上 `X-OpenAI-Actor-Authorization = "proxy-managed"` 请求头后，生图工具经网关可用，生图跟着对话用同一账号。
+- **生图。** `/v1/images/generations` 和 `/v1/images/edits`（JSON 或 multipart 表单）只派给能生图的付费账号，用量和费用按图片单价记，模型列表列出官方的图片模型；Codex CLI 的服务商配置加上 `X-OpenAI-Actor-Authorization = "proxy-managed"` 请求头后，生图工具经网关可用，生图跟着对话用同一账号。
 - **Chat Completions 和 Anthropic Messages 的转换。** 支持工具调用、图片、文件、思考和结构化输出；Anthropic 的思考强度和预算换成上游的推理档位，Claude Code 的联网搜索可用。
 - **账号接入。** 在管理端用 ChatGPT 账号登录添加，或粘贴 `auth.json`、令牌、别的网关导出的账号文件批量导入；令牌到期前自动刷新，凭据失效时自动停用。
 - **号池调度。** 轮询、智能打分或重置优先选号，失败自动换号，按额度窗口避让快用完的账号，同一对话优先用同一账号，每个账号有并发上限。

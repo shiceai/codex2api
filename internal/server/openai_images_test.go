@@ -80,7 +80,7 @@ func TestImagesEditForm(t *testing.T) {
 	}
 }
 
-// 错误用 OpenAI 的格式：不支持流式、缺模型、改图没有图片或图片格式不对、Key 不允许的模型、号池里没有能生图的账号。
+// 错误用 OpenAI 的格式：不支持流式、改图没有图片或图片格式不对、Key 不允许的模型、号池里没有能生图的账号。
 func TestImagesErrors(t *testing.T) {
 	up := mockupstream.NewServer()
 	up.SetPlan("tok_free", mockupstream.Plan{Name: "Mock Free", Tier: "free"})
@@ -110,7 +110,6 @@ func TestImagesErrors(t *testing.T) {
 		msg                     string
 	}{
 		{"generations", "", `{"model":"mock-image","prompt":"x","stream":true}`, h, http.StatusBadRequest, "stream"},
-		{"generations", "", `{"prompt":"x"}`, h, http.StatusBadRequest, "model"},
 		{"edits", noImageType, noImage, h, http.StatusBadRequest, "image"},
 		{"edits", textType, text, h, http.StatusBadRequest, "unsupported image type"},
 		{"generations", "", `{"model":"mock-image","prompt":"x"}`, limited, http.StatusForbidden, "not allowed"},
@@ -150,12 +149,28 @@ func TestImagesErrors(t *testing.T) {
 	}
 }
 
-// 图片模型按官方价列进价格表；生图的费用按文字、图片两种单价算。
-func TestImagesPrice(t *testing.T) {
-	svc, st := newTestService(t)
+// 没填模型时用上游默认的生图模型，请求体里由适配补上。
+func TestImagesDefaultModel(t *testing.T) {
+	up := mockupstream.NewServer()
+	svc, st := newTestServiceWith(t, up)
 	srv := httptest.NewServer(svc.Router())
 	defer srv.Close()
 	h := importAndKey(t, srv)
+	resp := doReq(t, srv, http.MethodPost, "/v1/images/generations", h, `{"prompt":"a cat"}`)
+	if body := readBody(resp); resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d: %s", resp.StatusCode, body)
+	}
+	if sent := up.LastBody(testToken); sent["model"] != "mock-image" {
+		t.Fatalf("sent body = %v", sent)
+	}
+	if rec := waitUsage(t, st, 1)[0]; rec.RequestModel != "mock-image" || rec.ResolvedModel != "mock-image" {
+		t.Fatalf("usage record = %+v", rec.UsageRecord)
+	}
+}
+
+// setImagePrice 写入 mock-image 的官方价（带图片单价）并重新加载价格表：它就成了官方的图片模型。
+func setImagePrice(t *testing.T, svc *Service, st *store.Store) {
+	t.Helper()
 	price := `{"standard":{"input":5000000,"output":0,"cache_read":1250000},"image":{"input":8000000,"output":30000000,"cache_read":2000000}}`
 	if err := st.UpsertModelPrices(context.Background(), []store.ModelPrice{{Model: "mock-image", Source: "official", Vendor: "openai",
 		PriceJSON: price, UpdatedAt: 1}}); err != nil {
@@ -164,6 +179,81 @@ func TestImagesPrice(t *testing.T) {
 	if err := svc.prices.Load(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// 官方的图片模型列进 OpenAI 格式的模型列表（号池里有能生图的账号时，受 Key 的允许模型和隐藏规则限制），Anthropic 格式
+// 不列；对话接口用图片模型回 400，提示只能用生图接口。
+func TestImagesModelList(t *testing.T) {
+	up := mockupstream.NewServer()
+	up.SetPlan("tok_free", mockupstream.Plan{Name: "Mock Free", Tier: "free"})
+	svc, st := newTestServiceWith(t, up)
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	h := importAndKey(t, srv)
+	setImagePrice(t, svc, st)
+	listed := func(headers map[string]string) bool {
+		t.Helper()
+		resp := doReq(t, srv, http.MethodGet, "/v1/models", headers, "")
+		body := readBody(resp)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("list models: %d %s", resp.StatusCode, body)
+		}
+		return strings.Contains(body, `"mock-image"`)
+	}
+	key := h["Authorization"][len("Bearer "):]
+	limited := map[string]string{"Authorization": "Bearer " + createTestKey(t, srv, `{"name":"chat","allowed_models":["mock-standard"]}`)}
+	if !listed(h) || listed(map[string]string{"x-api-key": key, "anthropic-version": "2023-06-01"}) || listed(limited) {
+		t.Fatal("图片模型只列进 OpenAI 格式，Key 不允许时不列")
+	}
+	if resp := doReq(t, srv, http.MethodGet, "/v1/models/mock-image", h, ""); resp.StatusCode != http.StatusOK {
+		t.Fatalf("get image model: %d %s", resp.StatusCode, readBody(resp))
+	}
+
+	for _, tc := range []struct{ path, body string }{
+		{"/v1/responses", `{"model":"mock-image","input":"hi"}`},
+		{"/v1/chat/completions", `{"model":"mock-image","messages":[{"role":"user","content":"hi"}]}`},
+	} {
+		resp := doReq(t, srv, http.MethodPost, tc.path, h, tc.body)
+		if body := readBody(resp); resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "only supported on /v1/images") {
+			t.Errorf("%s: status %d %s", tc.path, resp.StatusCode, body)
+		}
+	}
+	anth := map[string]string{"x-api-key": key, "anthropic-version": "2023-06-01"}
+	resp := doReq(t, srv, http.MethodPost, "/v1/messages", anth, `{"model":"mock-image","max_tokens":10,"messages":[{"role":"user","content":"hi"}]}`)
+	if body := readBody(resp); resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, `"type":"error"`) ||
+		!strings.Contains(body, "only supported on /v1/images") {
+		t.Errorf("messages: status %d %s", resp.StatusCode, body)
+	}
+	if gen, _ := up.Calls(testToken); gen != 0 {
+		t.Fatalf("图片模型的对话请求不应发给上游：%d", gen)
+	}
+
+	if resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/model-list", nil, `{"hidden":"mock-image"}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("hide: %d %s", resp.StatusCode, readBody(resp))
+	}
+	if listed(h) {
+		t.Fatal("隐藏的图片模型不应列出")
+	}
+
+	// 号池里只有不能生图的账号：不列。
+	svc2, st2 := newTestServiceWith(t, up)
+	srv2 := httptest.NewServer(svc2.Router())
+	defer srv2.Close()
+	importTestAccount(t, srv2, "tok_free")
+	setImagePrice(t, svc2, st2)
+	resp = doReq(t, srv2, http.MethodGet, "/v1/models", map[string]string{"Authorization": "Bearer " + createTestKey(t, srv2, `{"name":"test"}`)}, "")
+	if body := readBody(resp); strings.Contains(body, "mock-image") {
+		t.Fatalf("没有能生图的账号时不应列出：%s", body)
+	}
+}
+
+// 图片模型按官方价列进价格表；生图的费用按文字、图片两种单价算。
+func TestImagesPrice(t *testing.T) {
+	svc, st := newTestService(t)
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	h := importAndKey(t, srv)
+	setImagePrice(t, svc, st)
 	resp := doReq(t, srv, http.MethodGet, "/api/admin/prices", nil, "")
 	var v struct {
 		Models []struct {

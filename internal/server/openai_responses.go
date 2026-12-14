@@ -77,6 +77,10 @@ func (s *Service) handleResponses(w http.ResponseWriter, r *http.Request) {
 	}
 	stream := in.Get("stream").Bool()
 	model := s.resolveModel(requested)
+	if msg := s.imageOnly(model); msg != "" {
+		inboundError(w, r, http.StatusBadRequest, msg)
+		return
+	}
 	req := inboundRequest(r, requested, stream)
 	req.Body, req.Model, req.Reasoning = body, model, in.Get("reasoning.effort").String()
 	withServiceTier(&req)

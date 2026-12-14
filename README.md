@@ -34,8 +34,8 @@ OpenAI SDK 等客户端可以直接接入；用量按 OpenAI 官方价估算费�
   支持预热和增量续接；Codex CLI 能直接取网关的模型目录（`model_catalog_url`），按上游原样的模型能力运行
 - **Chat Completions 和 Anthropic Messages**：转成 Responses 发给上游，支持工具调用、图片、文件、思考和结构化输出；
   Anthropic 的思考强度和预算换成上游的推理档位，思考块带签名往返，另有 `count_tokens`
-- **生图**：`/v1/images/generations` 和 `/v1/images/edits`（JSON 或 multipart 表单），只派给能生图的付费账号；Codex CLI
-  的生图工具经网关可用，生图跟着对话用同一账号
+- **生图**：`/v1/images/generations` 和 `/v1/images/edits`（JSON 或 multipart 表单），只派给能生图的付费账号，模型列表
+  列出官方的图片模型；Codex CLI 的生图工具经网关可用，生图跟着对话用同一账号
 - **账号接入**：在管理端用 ChatGPT 账号登录添加（也能重新授权）；或粘贴 `auth.json`、令牌、别的网关导出的账号文件批量导入，
   文件里指定的代理自动绑定；令牌到期前自动刷新
 - **贴近官方客户端**：请求按官方 Codex CLI 的样子发（客户端身份随官方版本更新），默认经 WebSocket 复用连接、只发新增的

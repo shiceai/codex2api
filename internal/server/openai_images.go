@@ -23,7 +23,8 @@ import (
 
 // OpenAI Images 入站：POST /v1/images/generations（生图）、/v1/images/edits（改图）。官方 Codex CLI 的生图工具经网关时
 // 发这两个（JSON，改图的图片是 images 里的 data URL）；改图另收 OpenAI SDK 的 multipart 表单，转成同样的 JSON（见
-// editFormJSON）。请求体交给执行层，只派给能生图的账号，响应（Images 的 JSON）原样转发。不支持流式生图。
+// editFormJSON）。请求体交给执行层，只派给能生图的账号，响应（Images 的 JSON）原样转发。没填模型时用上游默认的生图模型
+// （见 upstream.Imager.ImageModel）。不支持流式生图。
 
 // handleImages 返回生图（op 为 upstream.OpImageGeneration）或改图的处理函数。上游不能生图时回 404。
 func (s *Service) handleImages(op upstream.Op) http.HandlerFunc {
@@ -44,8 +45,7 @@ func (s *Service) handleImages(op upstream.Op) http.HandlerFunc {
 		}
 		requested := strings.TrimSpace(in.Get("model").String())
 		if requested == "" {
-			inboundError(w, r, http.StatusBadRequest, "model: field required")
-			return
+			requested = s.relay.ImageModel() // 没填模型时用上游默认的生图模型，请求体里的由适配补上
 		}
 		if in.Get("stream").Bool() {
 			inboundError(w, r, http.StatusBadRequest, "stream: streaming image generation is not supported")

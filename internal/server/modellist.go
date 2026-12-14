@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 
@@ -103,8 +104,8 @@ type listedAlias struct {
 //
 // 同一个名字（不分大小写）只列一次：号池本来就认的名字写了几条只差大小写的规则时，每条都能通过上面的判断。
 //
-// 目标要在 scope 的账号目录里（只查内存），allow 允许解析后的模型名（Key 的"允许的模型"按换过之后的模型判断，和调用一致）。
-func (s *Service) aliasModels(scope pool.Scope, allow func(model string) bool) []listedAlias {
+// 目标要在 scope 的账号目录里（只查内存）或在 images（列出的图片模型，见 imageModels）里，allow 允许解析后的模型名（Key 的"允许的模型"按换过之后的模型判断，和调用一致）。
+func (s *Service) aliasModels(scope pool.Scope, allow func(model string) bool, images []string) []listedAlias {
 	rules := s.aliases.list()
 	out := []listedAlias{}
 	seen := map[string]bool{}
@@ -127,7 +128,7 @@ func (s *Service) aliasModels(scope pool.Scope, allow func(model string) bool) [
 			continue
 		}
 		key := strings.ToLower(name)
-		if seen[key] || !s.relay.HasModel(scope, res.Target) || !allow(res.Target) {
+		if seen[key] || !(s.relay.HasModel(scope, res.Target) || slices.Contains(images, res.Target)) || !allow(res.Target) {
 			continue
 		}
 		seen[key] = true
@@ -136,7 +137,8 @@ func (s *Service) aliasModels(scope pool.Scope, allow func(model string) bool) [
 	return out
 }
 
-// publicModelView 是号池对外列出的一个模型（不管隐藏规则），管理端按它预览、点选要隐藏的模型。ID 和 /v1/models 里的一致。
+// publicModelView 是号池对外列出的一个模型（不管隐藏规则），管理端按它预览、点选要隐藏的模型。ID 和 /v1/models 里的一致
+// （图片模型只在 OpenAI 格式的列表里，见 imageModels）。
 type publicModelView struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -153,8 +155,15 @@ func (s *Service) adminGetModelList(w http.ResponseWriter, r *http.Request) {
 	for _, m := range listed {
 		models = append(models, publicModelView{ID: m.ID, Name: displayName(m.Name, m.ID)})
 	}
+	images := s.imageModels(nil)
+	for _, id := range images {
+		if !s.relay.HasModel(nil, id) {
+			e, _ := s.prices.Book().Official(id)
+			models = append(models, publicModelView{ID: id, Name: displayName(e.Name, id)})
+		}
+	}
 	// aliases 是能列出的自定义别名（按已保存的别名规则，不管开关），开关打开时管理端把它们也放进预览。
-	aliases := s.aliasModels(nil, func(string) bool { return true })
+	aliases := s.aliasModels(nil, func(string) bool { return true }, images)
 	writeJSON(w, http.StatusOK, map[string]any{"settings": v, "models": models, "aliases": aliases})
 }
 

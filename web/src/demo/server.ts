@@ -1048,9 +1048,15 @@ const listableAliases = () => {
 }
 // 对外模型列表的隐藏规则和列出别名的开关（演示站只存在内存里）；对外模型取模型目录。
 let modelListSettings = { hidden: '', list_aliases: false }
+// 模型列表预览：号池的模型，加上官方价格表里的图片模型（同 /v1/models 的 OpenAI 格式，号池里有付费账号）。
 const modelListView = () => ({
   settings: modelListSettings,
-  models: catalog.models.map((m) => ({ id: m.id, name: m.name })),
+  models: [
+    ...catalog.models.map((m) => ({ id: m.id, name: m.name })),
+    ...prices.models
+      .filter((r) => r.official?.price.image && !catalog.models.some((m) => m.id === r.model))
+      .map((r) => ({ id: r.model, name: r.official?.name || r.model })),
+  ],
   aliases: listableAliases(),
 })
 on('GET', '/settings/model-list', modelListView)

@@ -256,6 +256,20 @@ func (r *Relay) CanImage() bool {
 	return ok
 }
 
+// CanImageIn 报告 scope 里有没有能生图的启用账号（只查内存）。下游模型列表据此决定列不列图片模型。
+func (r *Relay) CanImageIn(scope pool.Scope) bool {
+	im, ok := r.up.(upstream.Imager)
+	return ok && r.pool.Any(scope, func(a *pool.Account) bool { return im.CanImage(a.Plan) })
+}
+
+// ImageModel 返回客户端没填模型时用的生图模型（见 upstream.Imager），上游不能生图时为空。
+func (r *Relay) ImageModel() string {
+	if im, ok := r.up.(upstream.Imager); ok {
+		return im.ImageModel()
+	}
+	return ""
+}
+
 // refreshCatalogs 重新拉取各账号的模型目录，落库并刷新号池，返回目录是否可能有变化。
 // 最多每 catalogRefreshInterval 刷新一次；并发请求共用一次刷新：等锁期间别人刚刷新完的，直接用新目录。
 // 不随请求取消，避免刷新到一半被打断。

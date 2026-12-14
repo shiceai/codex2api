@@ -374,6 +374,10 @@ func (s *Service) serveWSRequest(ctx context.Context, r *http.Request, c *wsClie
 		return false
 	}
 	model := s.resolveModel(requested)
+	if msg := s.imageOnly(model); msg != "" {
+		c.sendError(ctx, http.StatusBadRequest, msg, 0)
+		return false
+	}
 	req := inboundRequest(r, requested, true)
 	req.Body, req.Model, req.Reasoning, req.ClientWebSocket = raw, model, in.Get("reasoning.effort").String(), true
 	withServiceTier(&req)

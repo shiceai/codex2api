@@ -279,6 +279,8 @@ type ProxySpecifier interface {
 type Imager interface {
 	// CanImage 报告账号能不能生图（plan 是快照里的套餐名，见 Snapshot.Plan）：不能的账号不派生图请求。
 	CanImage(plan string) bool
+	// ImageModel 返回客户端没填模型时用的生图模型。
+	ImageModel() string
 	// SendImage 发一个生图或改图请求（req.Op）。拿到上游响应（含非 2xx）就返回，Call.Body 是响应体（2xx 时是 Images 的
 	// JSON，用量见 ImageUsage），Stream 为 nil；连不上时同 Upstream.Send。非 2xx 交给 Upstream.Classify 分类。
 	SendImage(ctx context.Context, hc *http.Client, a Account, token string, req *Request) (*Call, error)
