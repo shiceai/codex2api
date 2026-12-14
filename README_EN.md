@@ -52,7 +52,8 @@ ships with an admin console. It belongs to the same family as [AGY2API](https://
 - **Quota and subscriptions**: shows each account's quota windows and reset times, updated from the quota sent with each
   response; opens windows after a reset or on a schedule so the allowance starts counting earlier; shows the subscription expiry
   and reminds you before it lapses; shows each account's usage limit reset credits, which you can redeem from the quota dialog or
-  have used automatically when the long-period quota runs out or a credit is about to expire
+  have used automatically when the long-period quota runs out or a credit is about to expire; estimates how many tokens, and how
+  much cost, an account can handle per week and per month from its quota usage and the gateway's own usage
 - **Lower risk**: optional warm-up for new accounts (gradual ramp-up) and ban protection (pauses the whole pool for a while after
   an account is suspended); a fixed egress proxy per account (http, https, socks5), with egress and latency-to-upstream tests;
   the time zone reported by Codex clients is rewritten to the account's egress (detected for each proxy, or set by hand)

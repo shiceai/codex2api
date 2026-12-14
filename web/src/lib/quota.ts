@@ -19,6 +19,11 @@ export function fmtPercent(remaining: number): string {
   return `${Math.floor(remaining * 100)}%`
 }
 
+// forecastable 判断账号能不能做容量预测：有账号级（不分模型）、至少 7 天、知道重置时间的额度窗口（同服务端）。
+export function forecastable(windows: QuotaWindow[] | null | undefined): boolean {
+  return !!windows?.some((w) => !w.models?.length && (w.period_ms ?? 0) >= 7 * 86400_000 && !!w.reset_at)
+}
+
 // tightest 返回剩余最少的窗口（号池按适用窗口里最紧的避让），没有窗口时为 null。
 export function tightest(windows: QuotaWindow[] | null | undefined): QuotaWindow | null {
   if (!windows?.length) return null

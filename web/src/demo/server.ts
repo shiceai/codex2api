@@ -51,6 +51,7 @@ import type {
   Proxy,
   ProxyAddResult,
   ProxyScheme,
+  QuotaForecast,
   QuotaWindow,
   RetentionSettings,
   RetentionView,
@@ -1086,6 +1087,24 @@ on('POST', '/accounts/(\\d+)/sync', (m) => {
   const a = findAccount(Number(m[1]))
   a.synced_at = a.models_refreshed_at = Date.now()
   return { account: accountView(a) }
+})
+// 容量预测：按套餐给一个每周容量（Pro 档约 6 倍），已用比例取每周窗口；已用不到 5% 的没法预测，不到 10% 标初步；
+// 每月按每周 × 30/7 折算。费用按每百万 Token 约 $2.7。
+on('GET', '/accounts/(\\d+)/quota-forecast', (m) => {
+  const a = findAccount(Number(m[1]))
+  const w = (a.quota ?? []).find((x) => !x.models?.length && (x.period_ms ?? 0) >= 7 * DAY && x.reset_at)
+  const weekly = (a.tier === 'ultra' ? 420e6 : 68e6) * (0.9 + (a.id % 5) / 20)
+  const used = w ? 1 - w.remaining : 0
+  const reason = !w ? '没有每周或更长的额度窗口' : used < 0.05 ? '已用不到 5%，暂时没法预测' : ''
+  const source = w && {
+    name: w.name, period_ms: w.period_ms ?? 0, used, reset_at: w.reset_at ?? 0, observed_at: a.quota_refreshed_at,
+    tokens: Math.round(weekly * used), cost_nanos: Math.round(weekly * used * 2700),
+  }
+  const one = (period: QuotaForecast['period'], days: number, factor: number): QuotaForecast => ({
+    period, days, extrapolated: factor !== 1, source: source || null, tokens: reason ? 0 : Math.round(weekly * factor),
+    cost_nanos: reason ? null : Math.round(weekly * factor * 2700), cost_incomplete: false, preliminary: !reason && used < 0.1, reason,
+  })
+  return { forecasts: [one('week', 7, 1), one('month', 30, 30 / 7)] }
 })
 on('GET', '/accounts/(\\d+)/reset-credits', (m) => {
   const a = findAccount(Number(m[1]))

@@ -264,6 +264,29 @@ export interface ResetCreditList {
   credits: ResetCredit[]
   available: number
 }
+// QuotaForecast 是一个周期的容量预测（GET /api/admin/accounts/{id}/quota-forecast）：tokens、cost_nanos 是预计整个
+// 周期的 Token 和费用，reason 不为空时没法预测；extrapolated 表示没有同长度的窗口，按 source 的窗口折算。
+export interface QuotaForecast {
+  period: 'week' | 'month'
+  days: number
+  extrapolated: boolean
+  source: QuotaForecastSource | null
+  tokens: number
+  cost_nanos: number | null
+  cost_incomplete: boolean
+  preliminary: boolean
+  reason: string
+}
+// QuotaForecastSource 是预测依据的额度窗口：已用比例（0～1）和本周期网关记下的用量（账号加入之后的）。
+export interface QuotaForecastSource {
+  name: string
+  period_ms: number
+  used: number
+  reset_at: number
+  observed_at: number
+  tokens: number
+  cost_nanos: number | null
+}
 // ResetOutcome 是用卡的结果（POST /api/admin/accounts/{id}/reset-credits/use）：reset 额度已重置；already_redeemed
 // 这张卡或这个请求已经用过（重试时说明上次已重置）；nothing_to_reset 额度没用掉、卡没扣；no_credit 这张卡已不能用。
 export type ResetOutcome = 'reset' | 'already_redeemed' | 'nothing_to_reset' | 'no_credit'

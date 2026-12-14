@@ -69,6 +69,7 @@ func (r *Relay) noteQuotaHeader(ctx context.Context, a *pool.Account, h http.Hea
 		return
 	}
 	r.pool.SetQuota(a.ID, windows)
+	r.noteQuotaSamples(ctx, a.ID, windows, now, true)
 	if !r.quotaHeaders.due(a.ID, now) {
 		return
 	}

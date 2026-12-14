@@ -68,6 +68,8 @@ type Relay struct {
 	tokens    *tokenCache // 各账号的访问令牌（见 token.go）
 	// quotaHeaders 是响应头里的额度落库的限频和后台写（见 quotaheader.go）。
 	quotaHeaders *quotaHeaders
+	// samples 是额度预测用的额度读数（见 quotasample.go）。
+	samples *quotaSamples
 	// catalogTags 是按生成响应里的目录版本标记刷新模型目录（见 catalogtag.go）。
 	catalogTags *catalogTags
 
@@ -105,7 +107,7 @@ func (r *Relay) SetPricing(p *pricing.Service) {
 func New(up upstream.Upstream, routes *outbound.Routes, st *store.Store, enc store.Encryptor) *Relay {
 	r := &Relay{up: up, upKinds: adapterKinds(up), routes: routes, pool: pool.New(st, enc), store: st, enc: enc, usage: newUsageWriter(st),
 		capture: newCapturer(st), affinity: newAffinityStore(affinityLimit), keyLimits: newKeyLimiter(), tokens: newTokenCache(),
-		quotaHeaders: newQuotaHeaders(), catalogTags: newCatalogTags()}
+		quotaHeaders: newQuotaHeaders(), samples: newQuotaSamples(), catalogTags: newCatalogTags()}
 	r.cfg.Store(&runtimeConfig{})
 	r.SetPolicy(DefaultPolicy())
 	r.startCatalogTags()
@@ -150,6 +152,7 @@ func (r *Relay) Close(ctx context.Context) error {
 	r.stopCatalogTags(ctx)
 	r.stopPauseTimer()
 	r.quotaHeaders.close(ctx)
+	r.samples.close(ctx)
 	err := r.usage.Close(ctx)
 	if cerr := r.capture.close(ctx); err == nil {
 		err = cerr
@@ -328,6 +331,9 @@ func (r *Relay) refreshAccount(ctx context.Context, a *store.Account, what upstr
 	}
 	if err := r.store.UpdateAccountSnapshot(ctx, a.ID, rec, synced); err != nil {
 		return snap, false, fmt.Errorf("保存失败：%w", err)
+	}
+	if snap.Quota != nil {
+		r.noteQuotaSamples(ctx, a.ID, snap.Quota, time.Now(), false)
 	}
 	// 启用的账号从付费套餐降成 Free：订阅到期没续上。a 是刷新前的账号，降级后库里已是 Free，只报这一次。
 	if a.Enabled() && a.Tier != "" && a.Tier != upstream.TierFree && snap.Tier == upstream.TierFree {
