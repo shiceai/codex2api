@@ -30,10 +30,12 @@ type wsBackend struct {
 	handshakeStatus int
 	compress        bool
 	maxMsg          string
-	// drop 为真时收到帧后直接断开；limit 为真时回连接数已满的错误；rejectPrev 为真时带 previous_response_id 的帧回 400。
+	// drop 为真时收到帧后直接断开；limit 为真时回连接数已满的错误；rejectPrev 为真时带 previous_response_id 的帧回 400
+	// （错误代码是 rejectCode，为空时是找不到上一个响应）。
 	drop       bool
 	limit      bool
 	rejectPrev bool
+	rejectCode string
 	setCookie  string
 	// postTurnState 非空时 HTTP 的回复带上这个轮次状态。
 	postTurnState string
@@ -95,8 +97,11 @@ func (f *wsBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.frames = append(f.frames, frame)
 		n := len(f.frames)
-		drop, limit, rejectPrev := f.drop, f.limit, f.rejectPrev
+		drop, limit, rejectPrev, rejectCode := f.drop, f.limit, f.rejectPrev, f.rejectCode
 		f.mu.Unlock()
+		if rejectCode == "" {
+			rejectCode = "previous_response_not_found"
+		}
 		// 和上游一样只认第一帧声明的联网搜索：之后的帧再声明时不回事件、正常关闭连接（真号实测）。
 		declares := strings.Contains(string(data), `"type":"web_search"`)
 		if !opened {
@@ -112,7 +117,8 @@ func (f *wsBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case limit:
 			events = []string{`{"type":"error","status":400,"error":{"type":"invalid_request_error","code":"websocket_connection_limit_reached","message":"limit"}}`}
 		case rejectPrev && frame["previous_response_id"] != nil:
-			events = []string{`{"type":"error","status":400,"error":{"type":"invalid_request_error","code":"previous_response_not_found","message":"no such response"}}`}
+			events = []string{`{"type":"error","status":400,"error":{"type":"invalid_request_error","code":"` + rejectCode +
+				`","message":"rejected"}}`}
 		default:
 			events = wsEvents(n)
 		}
@@ -412,6 +418,27 @@ func TestSendWebSocketFallback(t *testing.T) {
 		run(t, f, a, hc, wsRequest("c", "["+user1+","+echo1+","+user2+"]", nil))
 		if len(f.posts) != 1 || len(f.frames) != 2 || f.frames[1]["previous_response_id"] != "resp_1" {
 			t.Fatalf("续接被拒后应带完整历史走 HTTP：posts=%d frames=%d", len(f.posts), len(f.frames))
+		}
+	})
+
+	// 增量续接的请求内容被拦、上下文超长：和续接无关，不改走 HTTP 重发，错误照常交给执行层。
+	t.Run("continuation flagged", func(t *testing.T) {
+		for _, code := range []string{"cyber_policy", "context_length_exceeded"} {
+			f := &wsBackend{rejectPrev: true, rejectCode: code}
+			a, hc := newWSAdapter(t, f)
+			run(t, f, a, hc, wsRequest("c", "["+user1+"]", nil))
+			call, err := a.Send(ctx, hc, wsAccount, "at", wsRequest("c", "["+user1+","+echo1+","+user2+"]", nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = io.ReadAll(call.Stream)
+			var se *upstream.StreamError
+			if !errors.As(err, &se) || se.Kind != upstream.KindClientError || se.Status != http.StatusBadRequest || se.Reason != code {
+				t.Fatalf("%s：应把错误交给执行层：%v", code, err)
+			}
+			if len(f.posts) != 0 || len(f.frames) != 2 {
+				t.Fatalf("%s：不应改走 HTTP 重发：posts=%d frames=%d", code, len(f.posts), len(f.frames))
+			}
 		}
 	})
 

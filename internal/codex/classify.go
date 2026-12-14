@@ -114,6 +114,9 @@ func (a *Adapter) Classify(status int, h http.Header, body []byte, now time.Time
 			msg = http.StatusText(status)
 		}
 	}
+	if requestRejected(e.Code) {
+		status = http.StatusBadRequest
+	}
 	f := upstream.NewFailure(status, classify(status, e, string(body), false), msg, body)
 	f.Reason, f.Type = e.Code, e.Type
 	if f.Reason == "" {
@@ -150,6 +153,9 @@ func (a *Adapter) classifyEvent(data []byte) upstream.Failure {
 		e = mergeError(e, *v.Response.Error)
 	}
 	status, kind, msg := max(v.Status, v.StatusCode), upstream.Kind(""), e.Message
+	if requestRejected(e.Code) {
+		status = http.StatusBadRequest
+	}
 	if status >= 400 && status <= 599 {
 		kind = classify(status, e, string(data), false)
 		if msg == "" {
@@ -208,6 +214,8 @@ func classify(status int, e apiError, body string, stream bool) upstream.Kind {
 	msg := strings.ToLower(e.Message)
 	body = strings.ToLower(body)
 	switch {
+	case requestRejected(code):
+		return upstream.KindClientError
 	case isCapacity(code, typ, msg):
 		// 容量不足可能是 400、429、503，只认结构化字段。
 		return upstream.KindModelCapacity
@@ -286,6 +294,18 @@ func isCapacity(code, typ, msg string) bool {
 	return typ == "server_is_overloaded" || typ == "slow_down" || msg == "server_is_overloaded" || msg == "slow_down" ||
 		strings.Contains(msg, "selected model is at capacity") || strings.Contains(msg, "server is overloaded") ||
 		strings.Contains(msg, "server_overloaded")
+}
+
+// requestRejected 报告错误代码是不是上游对这次请求内容的最终拒绝：内容策略拦截（网络安全、生物风险、错位行为、
+// 内容政策）和上下文超长。换号、重试都一样被拒（换号还会把被拦的内容发给更多账号），所以算请求本身的问题、状态码
+// 按 400，错误代码原样告诉客户端：官方 CLI 按它提示拦截原因、上下文超长。代码取自官方 CLI 0.177.1 认的错误代码；
+// 上游在 HTTP、事件流、WebSocket 上的错误形态未实抓核对，不管带不带状态码、错误类型都认。
+func requestRejected(code string) bool {
+	switch strings.ToLower(strings.TrimSpace(code)) {
+	case "cyber_policy", "bio_policy", "misalignment_policy_violation", "content_policy_violation", "context_length_exceeded":
+		return true
+	}
+	return false
 }
 
 func isVerification(v string) bool {

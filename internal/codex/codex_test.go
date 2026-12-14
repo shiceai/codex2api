@@ -510,6 +510,10 @@ func TestClassify(t *testing.T) {
 		{"模型不可用", 404, nil, `{"error":{"code":"model_not_found","message":"The model does not exist"}}`, KindModelUnsupported, time.Time{}},
 		{"参数不支持", 400, nil, `{"error":{"type":"invalid_request_error","code":"unsupported_parameter","message":"Unsupported parameter: foo"}}`,
 			upstream.KindClientError, time.Time{}},
+		{"网络安全拦截", 400, nil, `{"error":{"type":"invalid_request_error","code":"cyber_policy","message":"flagged"}}`,
+			upstream.KindClientError, time.Time{}},
+		{"内容拦截不是 400", 403, nil, `{"error":{"code":"bio_policy","message":"flagged"}}`, upstream.KindClientError, time.Time{}},
+		{"上下文超长", 400, nil, `{"error":{"code":"context_length_exceeded","message":"too long"}}`, upstream.KindClientError, time.Time{}},
 		{"其它 403", 403, nil, `{"error":{"message":"forbidden"}}`, upstream.KindForbidden, time.Time{}},
 		{"5xx", 502, nil, `bad gateway`, upstream.KindServerError, time.Time{}},
 	}
@@ -518,6 +522,10 @@ func TestClassify(t *testing.T) {
 			f := a.Classify(c.status, c.header, []byte(c.body), now)
 			if f.Kind != c.kind || !f.ResetAt.Equal(c.reset) {
 				t.Fatalf("got kind=%s reset=%v，应为 %s %v（%+v）", f.Kind, f.ResetAt, c.kind, c.reset, f)
+			}
+			// 内容被拦、上下文超长一律按 400（403 会被当成暂时不可用告诉客户端），错误代码留着。
+			if requestRejected(f.Reason) && (f.Status != http.StatusBadRequest || f.Advice != nil) {
+				t.Fatalf("内容被拦应是 400、不带建议：%+v", f)
 			}
 			if (f.Kind == KindModelUnsupported || f.Kind == KindVerification || f.Kind == KindChallenge || f.Kind == upstream.KindModelCapacity) != (f.Advice != nil) {
 				t.Fatalf("特有分类和过载才带建议：%+v", f)
@@ -538,6 +546,11 @@ func TestClassifyEvent(t *testing.T) {
 		{`{"type":"error","error":{"type":"invalid_request_error","code":"invalid_prompt","message":"bad"}}`, upstream.KindClientError, 400},
 		{`{"type":"error","code":"server_is_overloaded","message":"busy"}`, upstream.KindModelCapacity, 503},
 		{`{"type":"response.failed","response":{"error":{"code":"server_error","message":"oops"}}}`, upstream.KindServerError, 502},
+		// 内容被拦、上下文超长：没带错误类型和状态码，或状态码不是 400，都是请求本身的问题、按 400。
+		{`{"type":"response.failed","response":{"error":{"code":"cyber_policy","message":"flagged"}}}`, upstream.KindClientError, 400},
+		{`{"type":"error","status":403,"error":{"code":"misalignment_policy_violation","message":"flagged"}}`, upstream.KindClientError, 400},
+		{`{"type":"response.failed","response":{"error":{"code":"context_length_exceeded","message":"too long"}}}`, upstream.KindClientError, 400},
+		{`{"type":"error","error":{"code":"content_policy_violation","message":"flagged"}}`, upstream.KindClientError, 400},
 	} {
 		f := a.classifyEvent([]byte(c.data))
 		if f.Kind != c.kind || f.Status != c.status {

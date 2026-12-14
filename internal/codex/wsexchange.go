@@ -104,7 +104,8 @@ func (a *Adapter) sendWS(ctx context.Context, hc *http.Client, acc upstream.Acco
 			log.DebugContext(ctx, "上游不让在这条 WebSocket 连接上再开请求，这次走 HTTP")
 			return nil, false, nil
 		case continued && (typ == "error" || typ == "response.failed"):
-			if f := a.classifyEvent(m); f.Kind == upstream.KindClientError {
+			// 内容被拦、上下文超长和续接无关，带完整历史重发也一样被拒，照常交给执行层。
+			if f := a.classifyEvent(m); f.Kind == upstream.KindClientError && !requestRejected(f.Reason) {
 				a.ws.discard(conn)
 				log.DebugContext(ctx, "上游拒绝了增量续接，这次带完整历史走 HTTP", "reason", f.Reason)
 				return nil, false, nil
