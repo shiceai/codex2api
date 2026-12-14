@@ -197,7 +197,7 @@ func (a *Adapter) snapshot(ctx context.Context, hc *http.Client, c *credential, 
 		if err != nil {
 			return snap, err
 		}
-		snap.Quota = u.windows(snap.Models)
+		snap.Quota, snap.ResetCredits = u.windows(snap.Models), u.resetCredits()
 		if u.PlanType != "" {
 			plan = u.PlanType
 		}

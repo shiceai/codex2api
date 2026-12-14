@@ -99,7 +99,10 @@ func modelsTag(v string) string {
 //	 "rate_limit":{"allowed":true,"limit_reached":false,
 //	   "primary_window":{"used_percent":25,"limit_window_seconds":18000,"reset_after_seconds":3600,"reset_at":1800000000},
 //	   "secondary_window":{…}},
-//	 "additional_rate_limits":[{"limit_name":"GPT-5.3-Codex-Spark","rate_limit":{…}}]}
+//	 "additional_rate_limits":[{"limit_name":"GPT-5.3-Codex-Spark","rate_limit":{…}}],
+//	 "rate_limit_reset_credits":{"available_count":2}}
+//
+// rate_limit_reset_credits 是可用的额度重置卡张数（见 resetcredit.go，照 CLI 0.177.1 源码），没有时当 0 张。
 type usageResponse struct {
 	PlanType             string     `json:"plan_type"`
 	RateLimit            *rateLimit `json:"rate_limit"`
@@ -107,7 +110,19 @@ type usageResponse struct {
 		LimitName string     `json:"limit_name"`
 		RateLimit *rateLimit `json:"rate_limit"`
 	} `json:"additional_rate_limits"`
+	ResetCredits *struct {
+		AvailableCount int `json:"available_count"`
+	} `json:"rate_limit_reset_credits"`
 	now time.Time
+}
+
+// resetCredits 是可用的额度重置卡张数，额度接口没给时为 0。
+func (u *usageResponse) resetCredits() *int {
+	n := 0
+	if u.ResetCredits != nil {
+		n = max(u.ResetCredits.AvailableCount, 0)
+	}
+	return &n
 }
 
 type rateLimit struct {

@@ -61,6 +61,12 @@ type fakeBackend struct {
 	tokenHeader  http.Header
 	tokenBody    string // 最近一次 /oauth/token 请求的原始请求体
 	whoamiHeader http.Header
+	// resetHeader、resetBody 是最近一次用卡请求的请求头和原始请求体，resetCode 是用卡回的结果（空时回 reset），
+	// resetStatus 非 0 时用卡回这个状态码。
+	resetHeader http.Header
+	resetBody   string
+	resetCode   string
+	resetStatus int
 }
 
 func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -145,7 +151,28 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"primary_window":{"used_percent":25,"limit_window_seconds":18000,"reset_at":1900000000},
 			"secondary_window":{"used_percent":60,"limit_window_seconds":604800,"reset_after_seconds":3600}},
 			"additional_rate_limits":[{"limit_name":"GPT-5.3-Codex-Spark","rate_limit":{"primary_window":{"used_percent":100,"limit_window_seconds":604800,"reset_at":1900000100}}},
-			{"limit_name":"unknown-model","rate_limit":{"primary_window":{"used_percent":5}}}]}`)
+			{"limit_name":"unknown-model","rate_limit":{"primary_window":{"used_percent":5}}}],
+			"rate_limit_reset_credits":{"available_count":2}}`)
+	case "/backend-api/wham/rate-limit-reset-credits":
+		f.lastHeader = r.Header.Clone()
+		_, _ = io.WriteString(w, `{"credits":[{"id":"c1","reset_type":"codex_rate_limits","status":"available","granted_at":"2026-12-01T00:00:00Z",
+			"expires_at":"2027-01-01T08:00:00.5+08:00","title":"Usage limit reset","description":"Resets your Codex usage limits"},
+			{"id":"c2","reset_type":"codex_rate_limits","status":"redeemed","granted_at":"2026-11-01T00:00:00Z","expires_at":null,"title":null,"description":null}],
+			"available_count":1}`)
+	case "/backend-api/wham/rate-limit-reset-credits/consume":
+		f.resetHeader = r.Header.Clone()
+		raw, _ := io.ReadAll(r.Body)
+		f.resetBody = string(raw)
+		if f.resetStatus != 0 {
+			w.WriteHeader(f.resetStatus)
+			_, _ = io.WriteString(w, `{"detail":"Unauthorized"}`)
+			return
+		}
+		code := f.resetCode
+		if code == "" {
+			code = "reset"
+		}
+		_, _ = io.WriteString(w, `{"code":"`+code+`","windows_reset":2}`)
 	case "/backend-api/codex/responses":
 		f.lastHeader = r.Header.Clone()
 		zr, err := zstd.NewReader(r.Body)
