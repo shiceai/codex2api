@@ -67,6 +67,9 @@ type fakeBackend struct {
 	resetBody   string
 	resetCode   string
 	resetStatus int
+	// imagePath、imageBody 是最近一次生图、改图请求的路径和原始请求体（请求头在 lastHeader）。
+	imagePath string
+	imageBody string
 }
 
 func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -173,6 +176,13 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			code = "reset"
 		}
 		_, _ = io.WriteString(w, `{"code":"`+code+`","windows_reset":2}`)
+	case "/backend-api/codex/images/generations", "/backend-api/codex/images/edits":
+		f.lastHeader = r.Header.Clone()
+		raw, _ := io.ReadAll(r.Body)
+		f.imagePath, f.imageBody = r.URL.Path, string(raw)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Add("Set-Cookie", "__cf_bm=img1; Path=/; Max-Age=3600")
+		_, _ = io.WriteString(w, `{"created":1,"data":[{"b64_json":"AAAA"}],"usage":{"input_tokens":12,"output_tokens":1056}}`)
 	case "/backend-api/codex/responses":
 		f.lastHeader = r.Header.Clone()
 		zr, err := zstd.NewReader(r.Body)

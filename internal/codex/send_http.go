@@ -31,10 +31,15 @@ var httpGenHeaderOrder = []string{
 	"originator", "user-agent", "accept-encoding", "cookie",
 }
 
-// postGeneration 发生成请求的 HTTP 部分。有出口时自己写 HTTP/1.1（照实抓的请求头顺序），响应按 Content-Encoding 解压；
-// 没出口时回落到 net/http（它自己处理 gzip）。返回的响应体已解压。
+// postGeneration 发生成请求的 HTTP 部分（见 postOrdered）。
 func (a *Adapter) postGeneration(ctx context.Context, hc *http.Client, req *upstream.Request, body []byte, h http.Header) (*http.Response, outbound.ConnInfo, error) {
-	u := a.backendURL(responsesPath)
+	return a.postOrdered(ctx, hc, req, responsesPath, httpGenHeaderOrder, body, h)
+}
+
+// postOrdered 向后端的 path 发 POST。有出口时自己写 HTTP/1.1（请求头按 order 的顺序，见 orderedHeaders），响应按
+// Content-Encoding 解压；没出口时回落到 net/http（它自己处理 gzip）。返回的响应体已解压。
+func (a *Adapter) postOrdered(ctx context.Context, hc *http.Client, req *upstream.Request, path string, order []string, body []byte, h http.Header) (*http.Response, outbound.ConnInfo, error) {
+	u := a.backendURL(path)
 	if req.Route == nil {
 		return outbound.PostConn(ctx, hc, u, body, func(rh http.Header) {
 			for k, v := range h {
@@ -47,7 +52,7 @@ func (a *Adapter) postGeneration(ctx context.Context, hc *http.Client, req *upst
 	if pu, err := url.Parse(u); err == nil {
 		host = pu.Host
 	}
-	resp, conn, err := req.Route.PostOrdered(ctx, http.MethodPost, u, body, orderedGenHeaders(h, host, len(body)))
+	resp, conn, err := req.Route.PostOrdered(ctx, http.MethodPost, u, body, orderedHeaders(h, order, host, len(body)))
 	if err != nil {
 		return nil, conn, err
 	}
@@ -60,12 +65,17 @@ func (a *Adapter) postGeneration(ctx context.Context, hc *http.Client, req *upst
 	return resp, conn, nil
 }
 
-// orderedGenHeaders 把 h 整理成 HTTP 生成请求的有序请求头：先按 httpGenHeaderOrder 的顺序取存在的头，再把其余转发的头
-// （如 x-openai-subagent）按名字排在 host 前，最后补 host、content-length。名字一律小写。
+// orderedGenHeaders 把 h 整理成 HTTP 生成请求的有序请求头（见 orderedHeaders）。
 func orderedGenHeaders(h http.Header, host string, bodyLen int) []outbound.Header {
+	return orderedHeaders(h, httpGenHeaderOrder, host, bodyLen)
+}
+
+// orderedHeaders 把 h 整理成有序请求头：先按 order 的顺序取存在的头，再把其余转发的头（如 x-openai-subagent）按名字
+// 排在 host 前，最后补 host、content-length。名字一律小写。
+func orderedHeaders(h http.Header, order []string, host string, bodyLen int) []outbound.Header {
 	placed := map[string]bool{"host": true, "content-length": true}
 	out := make([]outbound.Header, 0, len(h)+2)
-	for _, name := range httpGenHeaderOrder {
+	for _, name := range order {
 		placed[name] = true
 		if v := h.Get(name); v != "" {
 			out = append(out, outbound.Header{Name: name, Value: v})
