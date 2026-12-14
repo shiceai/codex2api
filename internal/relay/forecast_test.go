@@ -184,7 +184,7 @@ func TestForecastReasons(t *testing.T) {
 		{"中途加入", start.Add(day), func(f *forecastEnv) {
 			f.usage(start.Add(2*day), 3000, 0)
 			f.reading(now.Add(-time.Hour), window("每周", 0.60, reset, week))
-		}, "账号在本周期中途加入，再用掉 5% 后能预测"},
+		}, "本周期中途加入，再用掉 5% 后能预测"},
 		{"额度回落", start.Add(-day), func(f *forecastEnv) {
 			f.usage(start.Add(day), 40000, 0)
 			f.reading(now.Add(-3*time.Hour), window("每周", 0.60, reset, week))

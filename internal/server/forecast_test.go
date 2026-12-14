@@ -28,7 +28,7 @@ func TestQuotaForecastAPI(t *testing.T) {
 	if w.Period != "week" || w.Days != 7 || w.Extrapolated || w.Source == nil || w.Source.Name != "每周" || w.Source.Used != 0.25 {
 		t.Fatalf("weekly = %+v source %+v", w, w.Source)
 	}
-	if w.Reason != "账号在本周期中途加入，再用掉 5% 后能预测" || w.Tokens != 0 || w.CostNanos != nil || w.Source.CostNanos != nil {
+	if w.Reason != "本周期中途加入，再用掉 5% 后能预测" || w.Tokens != 0 || w.CostNanos != nil || w.Source.CostNanos != nil {
 		t.Fatalf("weekly = %+v", w)
 	}
 	if m.Period != "month" || m.Days != 30 || !m.Extrapolated || m.Reason != w.Reason {

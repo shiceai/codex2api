@@ -164,7 +164,7 @@ func (r *Relay) forecastBase(ctx context.Context, a *store.Account, w upstream.Q
 	case broken:
 		b.reason = "额度回落过（如用了重置卡），再用掉 5% 后能预测"
 	case joined.After(start):
-		b.reason = "账号在本周期中途加入，再用掉 5% 后能预测"
+		b.reason = "本周期中途加入，再用掉 5% 后能预测"
 	case used < forecastBlock-1e-9:
 		b.reason = "已用不到 5%，暂时没法预测"
 	default:

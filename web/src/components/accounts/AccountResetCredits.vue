@@ -9,13 +9,14 @@ const lists = new Map<number, ResetCreditList>()
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
-import { LoaderCircle, RefreshCw } from '@lucide/vue'
+import { ChevronDown, LoaderCircle, RefreshCw } from '@lucide/vue'
 import { api, type Account, type AutoReset, type ResetCredit, type ResetCreditList, type ResetOutcome } from '@/api/client'
 import { fmtTime } from '@/lib/utils'
 import { accountLabel } from '@/lib/plan'
 import { useConfirm } from '@/lib/confirm'
 import { toastError } from '@/lib/toast'
 import { Button } from '@/components/ui/button'
+import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from '@/components/ui/popover'
 import { Skeleton } from '@/components/ui/skeleton'
 import DotBadge from '@/components/DotBadge.vue'
 import IconAction from '@/components/IconAction.vue'
@@ -26,7 +27,8 @@ import SegmentedControl from '@/components/SegmentedControl.vue'
 // 到期时间），列出可用和使用中的卡，可用的能直接使用；没有可用的卡时不查，刷新按钮手动再查。第一次查的时候按张数
 // 画同样高的占位行，查到后弹窗高度不变（弹窗居中，高度一变整个弹窗会跳）。用完、刷新后张数和列表上的不一样时
 // 触发 changed，由账号页刷新列表（额度窗口、张数跟着更新）。
-// 下面是账号的自动使用设置（跟随全局、开、关），切换即保存；autoGlobal 是全局开关，跟随全局时显示。
+// 标题行右边的"自动使用：开/关"写这个账号实际生效的自动使用，点开浮层改（跟随全局、开、关），切换即保存；autoGlobal 是
+// 全局开关。
 const props = defineProps<{ account: Account; autoGlobal: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
 const confirm = useConfirm()
@@ -96,14 +98,16 @@ const autoOptions: { value: AutoChoice; label: string }[] = [
 const autoSaved = computed<AutoChoice>(() => props.account.auto_reset_credits || 'follow')
 const autoChoice = ref<AutoChoice>(autoSaved.value)
 watch(autoSaved, (v) => (autoChoice.value = v))
+// autoOn 是实际生效的开关，autoHint 说明它从哪来。
+const autoOn = computed(() => (autoChoice.value === 'follow' ? props.autoGlobal : autoChoice.value === 'on'))
 const autoHint = computed(() => {
   switch (autoChoice.value) {
     case 'on':
-      return '满足条件时自动用'
+      return '这个账号单独开着'
     case 'off':
-      return '只手动使用'
+      return '这个账号单独关了，只能手动使用'
     default:
-      return `跟随全局：${props.autoGlobal ? '开' : '关'}`
+      return `跟随全局，全局现在${props.autoGlobal ? '开' : '关'}着`
   }
 })
 async function saveAuto(v: AutoChoice) {
@@ -178,7 +182,22 @@ async function use(c: ResetCredit) {
         </InfoPopover>
       </h3>
       <DotBadge :tone="available ? 'success' : 'muted'" class="tabular-nums">可用 {{ available }} 张</DotBadge>
-      <IconAction label="刷新" size="xs" class="ml-auto" :disabled="loading || !!using" @click="refresh">
+      <Popover>
+        <PopoverTrigger as-child>
+          <Button variant="ghost" size="xs" :class="['ml-auto', !autoOn && 'text-muted-foreground']">
+            自动使用：{{ autoOn ? '开' : '关' }}<ChevronDown />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="end" class="w-72 gap-3">
+          <PopoverHeader>
+            <PopoverTitle>自动使用重置卡</PopoverTitle>
+            <PopoverDescription>长周期额度用完或卡快到期时，自动用最早到期的一张</PopoverDescription>
+          </PopoverHeader>
+          <SegmentedControl :model-value="autoChoice" :options="autoOptions" label="自动使用" hide-label @update:model-value="saveAuto" />
+          <p class="text-xs text-muted-foreground">{{ autoHint }}。阈值在"设置 → 账号调度 → 重置卡"里改。</p>
+        </PopoverContent>
+      </Popover>
+      <IconAction label="刷新" size="xs" :disabled="loading || !!using" @click="refresh">
         <RefreshCw :class="loading && 'animate-spin'" />
       </IconAction>
     </div>
@@ -213,19 +232,5 @@ async function use(c: ResetCredit) {
         </Button>
       </li>
     </ul>
-    <!-- 自动使用：名称和生效情况在左，分段控件在右，放不下时控件折到下一行 -->
-    <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-1 text-sm">
-      <div class="min-w-0">
-        <div class="inline-flex items-center gap-0.5">
-          自动使用
-          <InfoPopover label="自动使用">
-            <p>长周期额度（如每周）用完，或有卡快到期、额度用过时，自动用掉最早到期的一张。</p>
-            <p>阈值和提前量在"设置 → 账号调度 → 重置卡"里改，所有账号共用。</p>
-          </InfoPopover>
-        </div>
-        <p class="text-xs text-muted-foreground">{{ autoHint }}</p>
-      </div>
-      <SegmentedControl :model-value="autoChoice" :options="autoOptions" label="自动使用" hide-label @update:model-value="saveAuto" />
-    </div>
   </section>
 </template>
