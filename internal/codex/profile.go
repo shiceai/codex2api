@@ -1,7 +1,7 @@
 package codex
 
-// 客户端画像：对上游呈现的官方 Codex CLI 跑在哪个系统上。要骗过上游的指纹核对，TLS 握手（JA3、JA4）和 User-Agent 的
-// 系统段必须同一个系统一致，所以画像把两者绑在一起：HTTP 走各系统的系统 TLS 栈（Windows SChannel、Linux OpenSSL、
+// 客户端画像：对上游呈现的官方 Codex CLI 跑在哪个系统上。官方 CLI 的 TLS 握手（JA3、JA4）和 User-Agent 的系统段
+// 总是出自同一个系统，所以画像把两者绑在一起：HTTP 走各系统的系统 TLS 栈（Windows SChannel、Linux OpenSSL、
 // macOS SecureTransport），WebSocket 走 rustls（和系统无关，三系统逐字节相同）。客户端身份都是 CLI（codex_exec）。
 //
 // 数据都是官方 Codex CLI 0.177.1 的直连实抓（2026-12-11，见内部文档的实抓记录）。直连指抓包工具只透传、不解密：设
