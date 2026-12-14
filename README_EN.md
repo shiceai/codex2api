@@ -29,7 +29,28 @@ ships with an admin console. It belongs to the same family as [AGY2API](https://
 > **Risk notice**: this project reaches OpenAI's Codex APIs through ChatGPT accounts. This may violate OpenAI's terms of
 > service, and accounts may be restricted or banned. For learning and technical research only; use at your own risk.
 
+## Highlights
+
+- **Requests that match the official Codex CLI**: the TLS handshake replays the raw ClientHello captured from the official CLI
+  on Linux, Windows and macOS, with the same JA4 as the CLI, pinned by offline regression tests; request header names, case and
+  order on HTTP/1.1, the WebSocket handshake, body compression and cookies follow the captures too, and connections are used the
+  way the CLI uses them; the client version follows official releases. Details and how to verify are in the
+  [request shape](docs/api.md#请求形态) section (in Chinese)
+- **The Codex CLI runs as is**: WebSocket on both the client and the upstream side, sending only the new part of the
+  conversation; prewarming, the model catalog, the image tool and subagents all work, and subagents stay on their main
+  conversation's account
+- **A pool that acts on why a request failed**: same-account backoff when the upstream is overloaded, cooldowns until recovery
+  for rate limits and exhausted quota, a forced token refresh before an account is treated as invalid, and policy refusals and
+  context overflows returned to the client without switching accounts; a conversation stays on its account, and accounts close
+  to a quota limit step aside
+- **Three APIs plus images**: OpenAI Responses, Chat Completions, Anthropic Messages and OpenAI Images share one pool
+- **Every call is visible**: per-stage timings, the upstream connection (new or reused, full conversation or only the new part),
+  cost at official prices and the failure reason; alerts when an account has a problem or runs low on quota, and one-click
+  upgrades from the admin console
+
 ## Features
+
+### APIs
 
 - **OpenAI Responses**: `/v1/responses` (streaming and non-streaming), also over WebSocket (the Codex CLI's
   `supports_websockets`) with prewarming and incremental continuation; the Codex CLI can read the gateway's model catalog
@@ -40,14 +61,15 @@ ships with an admin console. It belongs to the same family as [AGY2API](https://
 - **Image generation**: `/v1/images/generations` and `/v1/images/edits` (JSON or multipart form), sent only to paid accounts
   that can generate images, with the official image models in the model list; the Codex CLI's image tool works through the
   gateway, and its images stay on the conversation's account
+
+### Accounts and scheduling
+
 - **Accounts**: add an account by signing in with ChatGPT in the admin console (and re-authorize later), or paste `auth.json`,
   tokens or account files exported from other gateways to import in bulk, binding the proxies named in those files; tokens are
   refreshed before they expire
-- **Close to the official client**: requests are sent the way the official Codex CLI sends them (the client identity follows
-  official releases), over a reused WebSocket connection that sends only the new part of the conversation by default; session
-  identifiers are replaced with per-account values, so accounts in the pool are not linked through a shared session; the client
-  profile (the CLI on Linux, Windows or macOS, which sets the TLS handshake and request headers) has a default and can be chosen
-  per account
+- **Client profiles and session identifiers**: the profile is the official CLI on Linux, Windows or macOS (which sets the TLS
+  handshake and `User-Agent`), with a default that can be overridden per account; session identifiers are replaced with
+  per-account values, so accounts in the pool are not linked through a shared session
 - **Scheduling**: round robin, smart scoring or reset-first selection, automatic failover, and same-account backoff retries when
   the upstream is overloaded; accounts close to the limit of a quota window (5-hour, weekly) are avoided, and each window can have
   a usage cap; a conversation stays on the same account (recognizes session headers and `prompt_cache_key`, otherwise the opening
@@ -61,6 +83,9 @@ ships with an admin console. It belongs to the same family as [AGY2API](https://
   an account is suspended); a fixed egress proxy per account (http, https, socks5), with egress and latency-to-upstream tests;
   the time zone reported by Codex clients is rewritten to the account's egress (detected for each proxy, or set by hand)
 - **API keys**: expiry, token cap, concurrency and requests per minute, allowed models, allowed account groups
+
+### Usage and operations
+
 - **Overview**: today's requests, tokens and cost with day-over-day change; hourly request, token and latency trends, pool status,
   and usage by account and by model
 - **Usage and cost**: requests, tokens and cost for a time range (today, yesterday, the last few days) and filters; per-call
