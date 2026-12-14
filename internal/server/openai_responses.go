@@ -85,6 +85,7 @@ func (s *Service) handleResponses(w http.ResponseWriter, r *http.Request) {
 	req.Body, req.Model, req.Reasoning = body, model, in.Get("reasoning.effort").String()
 	withServiceTier(&req)
 	withPromptCacheKey(&req, in.Get("prompt_cache_key").String())
+	withCodexThread(&req, r.Header, in)
 	withContentAffinity(&req)
 	if !keyAllowsModel(apiKeyFromContext(r.Context()), model) {
 		s.relay.RecordRejected(r.Context(), req, start, http.StatusForbidden,

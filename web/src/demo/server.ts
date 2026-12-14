@@ -478,10 +478,10 @@ function fakeRecord(at: number): UsageRecord {
   const searches = ok && client === 'codex' && rand() < 0.1 ? between(1, 3) : 0
   const price = ok ? priceOf(m.id, serviceTier) : null
   const cost = price ? demoCost(price, { ...tokens, searches }) : undefined
-  // 会话粘性的依据：Claude Code 带会话头（部分是子代理），Codex 在 prompt_cache_key 里带会话 ID，SDK 部分带 X-Session-Id
+  // 会话粘性的依据：Claude Code 带会话头（部分是子代理），Codex 在 prompt_cache_key 里带会话 ID（部分是子代理，跟着主对话），SDK 部分带 X-Session-Id
   // 或 prompt_cache_key；其余没有会话标识，按对话开头的内容粘（不算对话，上游不走 WebSocket）
   const sessionSource = client === 'claude_code' ? (rand() < 0.2 ? 'claude_code_agent' as const : 'claude_code' as const)
-    : client === 'codex' ? 'prompt_cache_key' as const
+    : client === 'codex' ? (rand() < 0.15 ? 'codex_subagent' as const : 'prompt_cache_key' as const)
     : client === 'sdk' && rand() < 0.4 ? 'header' as const : client === 'openai' && rand() < 0.5 ? 'prompt_cache_key' as const : undefined
   const affinitySource = sessionSource ?? ('content' as const)
   const reasoning = client === 'claude_code' ? (m === demoModels.small ? '' : m === demoModels.large ? 'high' : 'medium')

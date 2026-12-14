@@ -101,6 +101,7 @@ const (
 	SessionHeader          = "header"            // 请求头 X-Session-Id
 	SessionPromptCacheKey  = "prompt_cache_key"  // OpenAI 请求体的 prompt_cache_key
 	SessionCodexTurn       = "codex_turn"        // 请求头 X-Codex-Turn-Metadata 里的 session_id（Codex CLI 生图时带）
+	SessionCodexSubagent   = "codex_subagent"    // Codex CLI 子线程（子代理、审查等）带的主对话会话 ID，跟着主对话的账号
 	SessionContent         = "content"           // 没有会话标识时按对话开头的内容（只用来选号，见 relay.Request.ContentKey）
 )
 

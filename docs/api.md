@@ -146,7 +146,7 @@ Responses 是上游的格式，请求体基本原样发出，只按 Codex 的要
   客户端收不到（OpenAI SDK 的流式助手遇到不认识的事件会报错）；Chat、Anthropic 接口忽略这个事件。事件里带的响应头去掉
   凭据、Cookie、账号身份、逐跳头和上游的模型目录版本 `x-models-etag`（网关的目录经过筛选、不带版本，CLI 拿到上游的
   版本会以为目录变了，每个响应后都重新下载一次目录）。
-- **会话**：`prompt_cache_key` 当作会话标识（Codex 填会话 ID）。
+- **会话**：`prompt_cache_key` 当作会话标识（Codex 填会话 ID）；子代理、审查跟着主对话的账号，见[会话粘性](#会话粘性)。
 - **Codex 请求头**：客户端带的 Codex 协议头转给上游：`session-id`、`thread-id`、`x-client-request-id`、`x-codex-` 开头的
   （窗口 ID、turn metadata、轮次状态、测试功能、要省略的字段等），以及 `x-openai-internal-codex-responses-lite`、
   `x-openai-subagent`、`x-openai-memgen-request`、`x-responsesapi-include-timing-metrics`。其他请求头（SDK、浏览器、
@@ -344,6 +344,10 @@ Plus、Team 等为 5，Pro、Business、Enterprise 为 10（设置里分别是 F
 都没有时按对话开头的内容认：instructions、第一条用户消息之前的 system 和 developer 消息、第一条用户消息的文字都相同的
 请求认作一个对话，后面的消息和工具不算。开头一字不差的不同对话也会认成一个，所以这样认的对话只用来选号：即使方式是严格也按
 "优先"处理，不当上游的对话标识（不走上游 WebSocket、不增量续接）。没有带文字的用户消息时不粘。
+
+官方 Codex CLI 的子代理、审查等子线程带着主对话的会话 ID 和自己的线程 ID（`session-id`、`thread-id` 请求头或 turn metadata
+里的两个 ID 不同）。子线程按主对话的会话认，不分模型（子代理可以用别的模型），跟着主对话的账号：主对话还没有绑定时由子线程
+绑上，已有的绑定子线程只借用、不改。发给上游时各线程是各自的对话，用自己的连接和增量续接。
 
 Anthropic Messages 和 Chat Completions 的请求体里没有 `prompt_cache_key` 时，请求头的会话标识也作为上游的缓存路由键发出去。
 

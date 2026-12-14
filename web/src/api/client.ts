@@ -570,13 +570,13 @@ export interface UsageRequestSummary {
 }
 // UsageAffinity 是会话粘性的结果：hit 沿用绑定的账号，diverted 原账号暂时接不了、临时借了别的账号（绑定不变），
 // switched 原账号恢复不了、换号并改绑（reason 是原账号这次不能接的原因，from_account 是原账号），new 新对话。
-// source 是按什么认的对话（Claude Code 会话头、X-Session-Id、prompt_cache_key，都没有时 content 按对话开头的内容）。
+// source 是按什么认的对话（Claude Code 会话头、X-Session-Id、prompt_cache_key，Codex 子代理按主对话的会话，都没有时 content 按对话开头的内容）。
 export interface UsageAffinity {
   result: 'hit' | 'diverted' | 'switched' | 'new'
   reason?: string
   from_account_id?: number
   from_account?: string
-  source?: 'claude_code' | 'claude_code_agent' | 'header' | 'prompt_cache_key' | 'codex_turn' | 'content'
+  source?: 'claude_code' | 'claude_code_agent' | 'header' | 'prompt_cache_key' | 'codex_turn' | 'codex_subagent' | 'content'
 }
 // UsageCost 是一条用量的费用和算法：nanos 是费用（十亿分之一美元）；input、cache_read、output 是用的单价
 // （百万分之一美元每百万 token），model、source 是价格对应的型号和来源；band 是计价档位（标准档没有），long 表示

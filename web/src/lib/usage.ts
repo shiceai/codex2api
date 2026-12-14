@@ -168,6 +168,7 @@ const affinitySources: Record<string, string> = {
   header: '按 X-Session-Id',
   prompt_cache_key: '按 prompt_cache_key',
   codex_turn: '按 Codex 生图的会话',
+  codex_subagent: '按 Codex 子代理的主对话',
   content: '按对话开头的内容',
 }
 

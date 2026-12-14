@@ -425,6 +425,10 @@ type Request struct {
 	// SessionSource 是它的来源（store.SessionClaudeCode 等），记进用量详情。
 	Session       string
 	SessionSource string
+	// Thread 是会话里子线程自己的标识（如 Codex CLI 的子代理、审查，入站认出，见 server.withCodexThread），为空时不是子线程。
+	// 子线程跟着 Session 这个会话的账号走：不分模型，会话还没有绑定时由它绑上，已有的绑定不改（只有主对话自己会改绑）；
+	// 交给上游的对话标识按 Thread 算，各自用自己的连接和续接。
+	Thread string
 	// ContentKey 是没有会话标识时按对话开头的内容算的指纹（入站给，见 server.contentKey）：会话粘性按它认对话，但开头
 	// 一字不差的不同对话也会认成一个，所以只按优先粘（见 waitPrefer），也不当对话标识交给上游（不影响续接）。
 	ContentKey string
@@ -647,7 +651,7 @@ func (r *Relay) generate(ctx context.Context, req Request, cfg *runtimeConfig, t
 		}
 		tried[lease.Account.ID] = true
 		if stickyKey != "" {
-			tr.affinity = r.affinityDetail(scope, prefer, lease, stickySource, need, req.Op.Image())
+			tr.affinity = r.affinityDetail(scope, prefer, lease, stickySource, need, req.Op.Image() || req.Thread != "")
 		}
 		log := slog.With("account_id", lease.Account.ID, "model", model, "stream", req.Stream, "try", n)
 		log.DebugContext(ctx, "选号", "affinity", lease.Affinity)
@@ -1027,7 +1031,7 @@ func (r *Relay) callAccount(ctx context.Context, cfg *runtimeConfig, lease *pool
 			return nil, errors.New("upstream cannot generate images")
 		}
 		up, err = im.SendImage(callCtx, rt.Data, acc, tok, &upstream.Request{Op: req.Op, Model: lease.Model, Body: req.Body,
-			Header: req.Header, Conversation: conversationID(req.APIKeyID, req.Session), WebSocket: cfg.policy.UpstreamWebSocket,
+			Header: req.Header, Conversation: req.conversation(), WebSocket: cfg.policy.UpstreamWebSocket,
 			Route: rt})
 	} else {
 		var native json.RawMessage
@@ -1035,7 +1039,7 @@ func (r *Relay) callAccount(ctx context.Context, cfg *runtimeConfig, lease *pool
 			native = m.Native
 		}
 		up, err = r.up.Send(callCtx, rt.Data, acc, tok, &upstream.Request{Model: lease.Model, Body: req.Body, Native: native, Header: req.Header,
-			Conversation: conversationID(req.APIKeyID, req.Session), WebSocket: cfg.policy.UpstreamWebSocket,
+			Conversation: req.conversation(), WebSocket: cfg.policy.UpstreamWebSocket,
 			WebSocketWait: cfg.policy.UpstreamWebSocketWait, ClientWebSocket: req.ClientWebSocket, Route: rt,
 			Timezone: requestTimezone(cfg.policy, account.Account)})
 	}

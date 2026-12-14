@@ -51,7 +51,7 @@ ships with an admin console. It belongs to the same family as [AGY2API](https://
 - **Scheduling**: round robin, smart scoring or reset-first selection, automatic failover, and same-account backoff retries when
   the upstream is overloaded; accounts close to the limit of a quota window (5-hour, weekly) are avoided, and each window can have
   a usage cap; a conversation stays on the same account (recognizes session headers and `prompt_cache_key`, otherwise the opening
-  of the conversation); a per-account concurrency limit (defaults by plan tier)
+  of the conversation; Codex subagents follow their main conversation); a per-account concurrency limit (defaults by plan tier)
 - **Quota and subscriptions**: shows each account's quota windows and reset times, updated from the quota sent with each
   response; opens windows after a reset or on a schedule so the allowance starts counting earlier; shows the subscription expiry
   and reminds you before it lapses; shows each account's usage limit reset credits, which you can redeem from the quota dialog or

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/shiceai/codex2api/internal/logx"
+	"github.com/shiceai/codex2api/internal/mockupstream"
 	"github.com/shiceai/codex2api/internal/pool"
 	"github.com/shiceai/codex2api/internal/store"
 )
@@ -249,5 +250,59 @@ func TestContentAffinity(t *testing.T) {
 	// 内容指纹不当对话标识。
 	if conversationID(7, byContent("x").Session) != "" {
 		t.Fatal("content key leaked into the conversation id")
+	}
+}
+
+// subThread 是对话 session 里子线程 thread 的一轮请求（模型 model）：会话标识是主对话的（Codex CLI 的子代理、审查）。
+func subThread(session, thread, model string) Request {
+	return Request{Body: reqBody(model), Model: model, Session: session, SessionSource: store.SessionCodexSubagent, Thread: thread}
+}
+
+// 子线程不分模型跟着主对话的账号，交给上游的对话标识按它自己的线程算（各用各的连接）；主对话的账号接不了时临时借号，
+// 主对话的绑定不变。
+func TestSubThreadFollowsConversation(t *testing.T) {
+	e := stickyEnv(t, "a", "b", "c")
+	_, _, owner, err := e.generateTurn("conv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if _, _, got, err := e.generateReq(context.Background(), subThread("conv", "child-1", "m2")); err != nil || got != owner {
+			t.Fatalf("子线程应跟着主对话用 %s，实际 %s %v", owner, got, err)
+		}
+	}
+	if got := e.up.LastHeader(owner).Get(mockupstream.ConversationHeader); got != conversationID(0, "child-1") ||
+		got == conversationID(0, "conv") {
+		t.Fatalf("子线程交给上游的对话标识应按自己的线程算：%q", got)
+	}
+
+	// 主对话的账号长冷却（主对话自己来会改绑）：子线程只临时借号，不改主对话的绑定。
+	e.relay.pool.Cooldown(withRequestID("x"), e.ids[owner], time.Now().Add(time.Hour), "quota_exhausted", "m2")
+	if _, _, got, err := e.generateReq(withRequestID("sub-borrow"), subThread("conv", "child-1", "m2")); err != nil || got == owner {
+		t.Fatalf("主对话的账号接不了这个模型时应借号，实际 %s %v", got, err)
+	}
+	if got := e.relay.affinity.get(conversationKey(turn("conv")), time.Now(), time.Hour); got != e.ids[owner] {
+		t.Fatalf("子线程不应改主对话的绑定：%d", got)
+	}
+	if _, _, got, err := e.generateTurn("conv"); err != nil || got != owner {
+		t.Fatalf("主对话应仍在 %s，实际 %s %v", owner, got, err)
+	}
+	_, d := e.usageByRequest("sub-borrow")
+	if d.Affinity == nil || d.Affinity.Result != AffinityDiverted || d.Affinity.Source != store.SessionCodexSubagent {
+		t.Fatalf("子线程借号应记临时借号、按子代理的主对话认：%+v", d.Affinity)
+	}
+}
+
+// 主对话自己还没发过请求（如 codex exec review 只有审查线程发请求）：第一个子线程请求绑上，同一会话后面的子线程跟着它。
+func TestSubThreadBindsNewConversation(t *testing.T) {
+	e := stickyEnv(t, "a", "b", "c")
+	_, _, first, err := e.generateReq(context.Background(), subThread("review", "child-1", "m1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		if _, _, got, err := e.generateReq(context.Background(), subThread("review", fmt.Sprint("child-", i), "m2")); err != nil || got != first {
+			t.Fatalf("同一会话的子线程应跟着 %s，实际 %s %v", first, got, err)
+		}
 	}
 }
