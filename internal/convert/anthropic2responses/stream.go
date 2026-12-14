@@ -215,8 +215,8 @@ func (s *Streamer) finish(resp *convert.Response) {
 // Finish 在流正常结束时调用。Messages 的流没有结束标记，message_stop 已在 finish 里发过。
 func (s *Streamer) Finish() {}
 
-// Error 在流中途出错时调用（状态码已经发出去了）：写一个 error 事件。
-func (s *Streamer) Error(status int, message string) {
+// Error 在流中途出错时调用（状态码已经发出去了）：写一个 error 事件。Messages 的错误没有错误代码字段，code 不用。
+func (s *Streamer) Error(status int, _, message string) {
 	s.event("error", anthropic.ErrorBody(status, message))
 }
 

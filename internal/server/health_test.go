@@ -53,8 +53,9 @@ func TestUpstreamErrorsRewritten(t *testing.T) {
 			429, "rate_limit_error", "reached the limit", true},
 		{"账号被封", 403, `{"error":{"code":"account_banned","message":"Your account is banned. We have locked your account."}}`, nil,
 			503, "server_error", "locked your account", false},
-		{"请求格式错误", 400, `{"error":{"code":"SECRET_REASON","message":"Improperly formed request."}}`, nil,
-			400, "Improperly formed request.", "SECRET_REASON", false},
+		// 请求本身的问题带上上游的错误代码（客户端靠它处理），其余原文不转发。
+		{"请求格式错误", 400, `{"error":{"code":"invalid_request","message":"Improperly formed request.","param":"SECRET_PARAM"}}`, nil,
+			400, `"code":"invalid_request","message":"Improperly formed request."`, "SECRET_PARAM", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -376,6 +377,49 @@ func TestStreamClientLeftRecordsCanceled(t *testing.T) {
 			t.Fatal("没等到用量记录")
 		}
 		time.Sleep(30 * time.Millisecond)
+	}
+}
+
+// 上游说请求本身有问题（如上下文超长、内容被拦）：回给客户端的错误带上游的错误代码和说明，客户端按它处理；账号不冷却。
+// 还没输出时是 400 的错误体，流式中途是补发的 response.failed、Chat 的错误块。
+func TestUpstreamClientErrorKeepsCode(t *testing.T) {
+	up := mockupstream.NewServer()
+	svc, _ := newTestServiceWith(t, up)
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	auth := importAndKey(t, srv)
+
+	up.Script(testToken, mockupstream.BadRequest)
+	resp := doReq(t, srv, http.MethodPost, "/v1/responses", auth, responsesBody("hi"))
+	var e struct {
+		Error struct{ Message, Type, Code string } `json:"error"`
+	}
+	decode(t, resp, &e)
+	if resp.StatusCode != http.StatusBadRequest || e.Error.Code != "invalid_request" || e.Error.Type != "invalid_request_error" ||
+		e.Error.Message != "Improperly formed request." {
+		t.Fatalf("还没输出时：%d %+v", resp.StatusCode, e.Error)
+	}
+
+	svc2, _ := newTestServiceWith(t, streamUpstream(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("event: error\ndata: {\"type\":\"error\",\"code\":\"invalid_request\",\"message\":\"The request was rejected.\"}\n\n"))
+	}))
+	srv2 := httptest.NewServer(svc2.Router())
+	defer srv2.Close()
+	auth2 := importAndKey(t, srv2)
+	resp = doReq(t, srv2, http.MethodPost, "/v1/responses", auth2, streamBody())
+	body := readBody(resp)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "event: response.failed") ||
+		!strings.Contains(body, `"code":"invalid_request"`) || !strings.Contains(body, "The request was rejected.") {
+		t.Fatalf("Responses 流式中途：%d %q", resp.StatusCode, body)
+	}
+	resp = doReq(t, srv2, http.MethodPost, "/v1/chat/completions", auth2, `{"model":"mock-max","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+	if body := readBody(resp); !strings.Contains(body, `"code":"invalid_request"`) || !strings.Contains(body, "The request was rejected.") {
+		t.Fatalf("Chat 流式中途：%q", body)
+	}
+	for id, cds := range svc2.relay.Cooldowns() {
+		if len(cds) > 0 {
+			t.Fatalf("请求本身的问题不该冷却账号 %d：%+v", id, cds)
+		}
 	}
 }
 

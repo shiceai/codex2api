@@ -49,11 +49,16 @@ func inboundProtocol(r *http.Request) string {
 // inboundError 按入站接口的格式写错误（见 inboundProtocol）：Anthropic 的，或 OpenAI 的（Chat Completions、
 // Responses 同一种）。
 func inboundError(w http.ResponseWriter, r *http.Request, status int, msg string) {
+	inboundErrorCode(w, r, status, msg, "")
+}
+
+// inboundErrorCode 同 inboundError，OpenAI 格式另带上错误代码（code，为空时不带；Anthropic 格式没有这个字段）。
+func inboundErrorCode(w http.ResponseWriter, r *http.Request, status int, msg, code string) {
 	switch inboundProtocol(r) {
 	case store.ProtocolAnthropic:
 		writeJSON(w, status, anthropic.ErrorBody(status, msg))
 	default:
-		writeJSON(w, status, openai.ErrorBody(status, msg))
+		writeJSON(w, status, openai.ErrorBodyCode(status, msg, code))
 	}
 }
 
@@ -127,13 +132,13 @@ func clientIP(r *http.Request) string {
 }
 
 // writeRelayError 把生成失败按入站接口的格式写成错误响应：状态码、说明和 Retry-After 来自 relay 的类型化错误，
-// 上游原始错误体不转发。503 这类服务端问题的说明后面带上请求 ID，方便对照日志排查。
+// 上游原始错误体不转发，请求本身的问题带上上游的错误代码。503 这类服务端问题的说明后面带上请求 ID，方便对照日志排查。
 func writeRelayError(w http.ResponseWriter, r *http.Request, err error, model string, stream bool) {
 	re, msg := relayFailure(r.Context(), err, model, stream)
 	if re.RetryAfter > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(re.RetryAfter.Seconds()))))
 	}
-	inboundError(w, r, re.Status, msg)
+	inboundErrorCode(w, r, re.Status, msg, re.UpstreamCode)
 }
 
 // relayFailure 返回生成失败的类型化错误（不是的按 503）和给客户端的说明，内部原因只进日志。

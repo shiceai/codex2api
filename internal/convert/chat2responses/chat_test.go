@@ -294,9 +294,16 @@ func TestStreamerError(t *testing.T) {
 	var buf bytes.Buffer
 	s := NewStreamer(&buf, "m", false)
 	s.Event([]byte(`{"type":"response.output_text.delta","delta":"hi"}`))
-	s.Error(429, "slow down")
+	s.Error(429, "", "slow down")
 	got := chunks(t, buf.String())
-	if len(got) != 4 || got[3] != "[DONE]" || !strings.Contains(got[2], `"type":"rate_limit_error"`) {
+	if len(got) != 4 || got[3] != "[DONE]" || !strings.Contains(got[2], `"type":"rate_limit_error"`) || !strings.Contains(got[2], `"code":null`) {
+		t.Fatalf("got %v", got)
+	}
+	// 上游给了错误代码（请求本身的问题）时带上。
+	buf.Reset()
+	s = NewStreamer(&buf, "m", false)
+	s.Error(400, "context_length_exceeded", "too long")
+	if got := chunks(t, buf.String()); len(got) != 2 || !strings.Contains(got[0], `"code":"context_length_exceeded"`) {
 		t.Fatalf("got %v", got)
 	}
 }

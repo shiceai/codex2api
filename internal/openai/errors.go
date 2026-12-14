@@ -35,10 +35,12 @@ func ErrorBody(status int, message string) map[string]any {
 	return map[string]any{"error": map[string]any{"message": message, "type": ErrorType(status), "param": nil, "code": nil}}
 }
 
-// ErrorBodyCode 同 ErrorBody，带上错误代码（code）。
+// ErrorBodyCode 同 ErrorBody，带上错误代码（code，为空时同 ErrorBody）。
 func ErrorBodyCode(status int, message, code string) map[string]any {
 	body := ErrorBody(status, message)
-	body["error"].(map[string]any)["code"] = code
+	if code != "" {
+		body["error"].(map[string]any)["code"] = code
+	}
 	return body
 }
 
@@ -81,15 +83,19 @@ func ResponseID(chunk []byte) string {
 	return ""
 }
 
-// ResponseFailedEvent 是 Responses 流式中途出错时补发的 response.failed 事件，id 是响应 ID（不知道时为空）。
-func ResponseFailedEvent(id string, status int, message string) []byte {
-	return fmt.Appendf(nil, "event: response.failed\ndata: %s\n\n", ResponseFailed(id, status, message))
+// ResponseFailedEvent 是 Responses 流式中途出错时补发的 response.failed 事件，id 是响应 ID（不知道时为空），code 是
+// 上游给的错误代码（为空时按状态码给，见 failedCode）。
+func ResponseFailedEvent(id string, status int, code, message string) []byte {
+	return fmt.Appendf(nil, "event: response.failed\ndata: %s\n\n", ResponseFailed(id, status, code, message))
 }
 
 // ResponseFailed 是 response.failed 事件的 JSON（ResponseFailedEvent 的 data，WebSocket 上一条消息就是它）。
-func ResponseFailed(id string, status int, message string) []byte {
+func ResponseFailed(id string, status int, code, message string) []byte {
+	if code == "" {
+		code = failedCode(status)
+	}
 	resp := map[string]any{"id": id, "object": "response", "status": "failed",
-		"error": map[string]any{"code": failedCode(status), "message": message}}
+		"error": map[string]any{"code": code, "message": message}}
 	raw, _ := json.Marshal(map[string]any{"type": "response.failed", "response": resp})
 	return raw
 }

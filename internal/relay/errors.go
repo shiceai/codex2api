@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"time"
 
 	"github.com/shiceai/codex2api/internal/pool"
@@ -14,14 +15,17 @@ import (
 
 // Error 是生成失败时交给入站协议层的类型化错误。
 //
-// Status、Code、Message 可以直接返回给客户端，不含上游地址、账号、额度等内部细节；
+// Status、Code、UpstreamCode、Message 可以直接返回给客户端，不含上游地址、账号、额度等内部细节；
 // RetryAfter > 0 时应带 Retry-After 头；Err 是内部原因，只进日志。
 type Error struct {
-	Status     int
-	Code       string // 错误状态名（gRPC 风格），如 INVALID_ARGUMENT、RESOURCE_EXHAUSTED、UNAVAILABLE
-	Message    string
-	RetryAfter time.Duration
-	Err        error
+	Status int
+	Code   string // 错误状态名（gRPC 风格），如 INVALID_ARGUMENT、RESOURCE_EXHAUSTED、UNAVAILABLE
+	// UpstreamCode 是请求本身有问题时上游给的错误代码（如 context_length_exceeded），客户端靠它处理（提示拦截原因、
+	// 上下文超长），入站有错误代码字段时带上；没有时为空。
+	UpstreamCode string
+	Message      string
+	RetryAfter   time.Duration
+	Err          error
 }
 
 func (e *Error) Error() string {
@@ -59,7 +63,8 @@ func errRateLimited(retryAfter time.Duration, err error) *Error {
 
 // errFromUpstream 把不再换号的上游错误改写成给客户端的错误。
 // 403 改写成 503：客户端收到 403 常以为要重新登录，而这类问题对它来说只是暂时不可用。
-// 请求本身的问题（4xx）保留状态码和上游的错误说明，去掉其余细节；429（适配建议不换号的限流）带上上游给的恢复时间。
+// 请求本身的问题（4xx）保留状态码、上游的错误说明和错误代码，去掉其余细节；429（适配建议不换号的限流）带上上游给的
+// 恢复时间。
 func errFromUpstream(e upstream.Failure) *Error {
 	cause := upstreamCause(e)
 	if e.Status == http.StatusForbidden || e.Status >= 500 {
@@ -70,6 +75,10 @@ func errFromUpstream(e upstream.Failure) *Error {
 		msg = http.StatusText(e.Status)
 	}
 	err := &Error{Status: e.Status, Code: code, Message: msg, Err: cause}
+	// 适配没有错误代码时可能拿错误类型填 Reason，那不是错误代码；只带短的机器码，别的不转发。
+	if e.Kind == upstream.KindClientError && e.Reason != e.Type && errorCodePattern.MatchString(e.Reason) {
+		err.UpstreamCode = e.Reason
+	}
 	if e.Status == http.StatusTooManyRequests {
 		err.Code = "RESOURCE_EXHAUSTED"
 		if d := time.Until(e.ResetAt); !e.ResetAt.IsZero() && d > 0 {
@@ -78,6 +87,9 @@ func errFromUpstream(e upstream.Failure) *Error {
 	}
 	return err
 }
+
+// errorCodePattern 是能带给客户端的上游错误代码的样子（如 context_length_exceeded）。
+var errorCodePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 
 // upstreamCause 是上游错误的内部描述，只进日志。
 func upstreamCause(e upstream.Failure) error {

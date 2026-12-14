@@ -403,7 +403,7 @@ func (s *Service) serveWSRequest(ctx context.Context, r *http.Request, c *wsClie
 	resp, err := s.relay.Generate(ctx, req)
 	if err != nil {
 		re, msg := relayFailure(ctx, err, model, true)
-		c.sendError(ctx, re.Status, msg, re.RetryAfter)
+		c.sendErrorCode(ctx, re.Status, msg, re.UpstreamCode, re.RetryAfter)
 		return false
 	}
 	defer resp.Close()
@@ -522,7 +522,7 @@ func (c *wsClient) stream(ctx context.Context, body io.Reader) (out wsOutput, ok
 		}
 		if !errors.Is(err, io.EOF) {
 			if re := relay.StreamFailure(err); re != nil {
-				_ = c.conn.Write(ctx, websocket.MessageText, openai.ResponseFailed(out.id, re.Status, re.Message))
+				_ = c.conn.Write(ctx, websocket.MessageText, openai.ResponseFailed(out.id, re.Status, re.UpstreamCode, re.Message))
 			}
 			return out, false
 		}
@@ -543,7 +543,12 @@ func (c *wsClient) stream(ctx context.Context, body io.Reader) (out wsOutput, ok
 // sendError 发一个错误事件：Responses 的错误体加上状态码（Codex 客户端按 status 认 WebSocket 上的错误），
 // 要客户端等一会儿时带上 retry-after。
 func (c *wsClient) sendError(ctx context.Context, status int, msg string, retryAfter time.Duration) {
-	ev := openai.ErrorBody(status, msg)
+	c.sendErrorCode(ctx, status, msg, "", retryAfter)
+}
+
+// sendErrorCode 同 sendError，带上错误代码（code，为空时不带）。
+func (c *wsClient) sendErrorCode(ctx context.Context, status int, msg, code string, retryAfter time.Duration) {
+	ev := openai.ErrorBodyCode(status, msg, code)
 	ev["type"] = "error"
 	ev["status"] = status
 	if retryAfter > 0 {

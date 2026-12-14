@@ -152,9 +152,10 @@ func (s *Streamer) Finish() {
 	s.writeRaw([]byte("data: [DONE]\n\n"))
 }
 
-// Error 在流中途出错时调用（状态码已经发出去了）：写一个错误块，再写 data: [DONE]。
-func (s *Streamer) Error(status int, message string) {
-	s.write(openai.ErrorBody(status, message))
+// Error 在流中途出错时调用（状态码已经发出去了）：写一个错误块（code 是上游给的错误代码，为空时不带），
+// 再写 data: [DONE]。
+func (s *Streamer) Error(status int, code, message string) {
+	s.write(openai.ErrorBodyCode(status, message, code))
 	s.writeRaw([]byte("data: [DONE]\n\n"))
 }
 

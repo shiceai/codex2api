@@ -23,8 +23,9 @@ type streamConverter interface {
 	Event(data []byte)
 	// Finish 在流正常结束时调用。
 	Finish()
-	// Error 在流中途出错时调用（状态码已经发出去了，写一个错误事件）。
-	Error(status int, message string)
+	// Error 在流中途出错时调用（状态码已经发出去了，写一个错误事件）；code 是上游给的错误代码（见
+	// relay.Error.UpstreamCode），没有时为空。
+	Error(status int, code, message string)
 	// Err 返回写客户端时的错误（客户端断开等）。
 	Err() error
 }
@@ -93,7 +94,7 @@ func convertStream(body io.Reader, st streamConverter) {
 		if errors.Is(err, io.EOF) {
 			st.Finish()
 		} else if re := relay.StreamFailure(err); re != nil {
-			st.Error(re.Status, re.Message)
+			st.Error(re.Status, re.UpstreamCode, re.Message)
 		}
 		return
 	}

@@ -134,7 +134,7 @@ func streamResponses(w http.ResponseWriter, body io.Reader) {
 		}
 		if err != nil {
 			if re := relay.StreamFailure(err); re != nil {
-				_, _ = out.Write(openai.ResponseFailedEvent(id, re.Status, re.Message))
+				_, _ = out.Write(openai.ResponseFailedEvent(id, re.Status, re.UpstreamCode, re.Message))
 			}
 			return
 		}

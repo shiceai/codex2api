@@ -348,7 +348,7 @@ func TestStreamerNoThinkingAndError(t *testing.T) {
 	} {
 		s.Event([]byte(ev))
 	}
-	s.Error(529, "overloaded")
+	s.Error(529, "", "overloaded")
 	got := events(t, buf.String())
 	if len(got) != 4 || !strings.HasPrefix(got[1], "content_block_start") || !strings.Contains(got[1], `"type":"text"`) ||
 		got[3] != `error {"error":{"message":"overloaded","type":"overloaded_error"}}` {
