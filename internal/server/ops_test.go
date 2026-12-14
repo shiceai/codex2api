@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/shiceai/codex2api/internal/ops"
 	"github.com/shiceai/codex2api/internal/upgrade"
@@ -166,7 +167,15 @@ func TestDiskLowNotify(t *testing.T) {
 	svc, _ := newTestService(t)
 	srv := httptest.NewServer(svc.Router())
 	defer srv.Close()
-	hook := &hookServer{}
+	// 服务一启动就按本机真实磁盘采样：本机剩余空间也不足时，采样已经发过一条（占了当天的限频），这里测不了。
+	deadline := time.Now().Add(3 * time.Second)
+	for svc.sampler.LatestDisk() == nil && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if d := svc.sampler.LatestDisk(); diskLevel(d) != checkOK {
+		t.Skipf("本机磁盘剩余 %s，低于告警线", diskText(d))
+	}
+	hook := &hookServer{disk: true}
 	hookSrv := httptest.NewServer(hook)
 	defer hookSrv.Close()
 	if resp := doReq(t, srv, http.MethodPost, "/api/admin/notify/channels", nil, `{"name":"hook","type":"webhook","url":"`+hookSrv.URL+`"}`); resp.StatusCode != http.StatusOK {

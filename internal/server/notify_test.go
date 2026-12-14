@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/shiceai/codex2api/internal/mockupstream"
+	"github.com/shiceai/codex2api/internal/notify"
 )
 
 // hookServer 是记录收到的通知的假 Webhook。
@@ -20,6 +21,8 @@ type hookServer struct {
 	mu     sync.Mutex
 	bodies []map[string]any
 	fail   atomic.Bool
+	// disk 为真时也记磁盘空间不足的通知。服务按所在机器的真实磁盘采样，机器剩余空间少时会冒出这条，别的测试不算它。
+	disk bool
 }
 
 func (h *hookServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -30,6 +33,9 @@ func (h *hookServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(r.Body)
 	var b map[string]any
 	_ = json.Unmarshal(raw, &b)
+	if b["event"] == notify.EventDiskLow && !h.disk {
+		return
+	}
 	h.mu.Lock()
 	h.bodies = append(h.bodies, b)
 	h.mu.Unlock()
