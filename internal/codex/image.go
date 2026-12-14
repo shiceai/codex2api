@@ -34,6 +34,9 @@ func (a *Adapter) CanImage(plan string) bool {
 	return plan != planName("free")
 }
 
+// ImageModel 返回没填模型时用的生图模型：官方 CLI 的生图工具发的模型（实抓 0.177.1）。
+func (a *Adapter) ImageModel() string { return "gpt-image-2" }
+
 // SendImage 发生图（upstream.OpImageGeneration）或改图请求：请求体换上 req.Model、整理成紧凑 JSON，请求头是客户端身份、
 // 令牌和账号，客户端的 Codex 协议头（x-codex-image-turn-id、x-codex-turn-metadata，按账号映射，见 forwardHeaders），
 // 账号的 Cookie。拿到响应就返回，Body 是响应体（已解压）。
