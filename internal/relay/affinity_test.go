@@ -306,3 +306,50 @@ func TestSubThreadBindsNewConversation(t *testing.T) {
 		}
 	}
 }
+
+// turnModel 是对话 session 用模型 model 的一轮请求。
+func turnModel(session, model string) Request {
+	r := turn(session)
+	r.Model, r.Body = model, reqBody(model)
+	return r
+}
+
+// 主对话中途换模型：新模型还没有绑定时先用对话正在用的账号，记"沿用绑定的账号"，之后两个模型都绑在它上面。
+func TestStickyModelSwitchKeepsAccount(t *testing.T) {
+	e := stickyEnv(t, "a", "b", "c")
+	_, _, owner, err := e.generateTurn("conv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, got, err := e.generateReq(withRequestID("switch-model"), turnModel("conv", "m2")); err != nil || got != owner {
+		t.Fatalf("换模型后应仍用 %s，实际 %s %v", owner, got, err)
+	}
+	if _, d := e.usageByRequest("switch-model"); d.Affinity == nil || d.Affinity.Result != AffinityHit {
+		t.Fatalf("换模型沿用对话的账号应记沿用：%+v", d.Affinity)
+	}
+	if got := e.relay.affinity.get(keyOf(turnModel("conv", "m2")), time.Now(), time.Hour); got != e.ids[owner] {
+		t.Fatalf("新模型应绑到 %s：%d", owner, got)
+	}
+	for range 3 {
+		if _, _, got, err := e.generateReq(context.Background(), turnModel("conv", "m2")); err != nil || got != owner {
+			t.Fatalf("应一直用 %s，实际 %s %v", owner, got, err)
+		}
+	}
+}
+
+// 子线程先绑上对话（codex exec review 时审查线程的预热先到），主对话随后的请求用同一个账号，不再另选、改绑。
+func TestMainFollowsSubThreadBinding(t *testing.T) {
+	e := stickyEnv(t, "a", "b", "c")
+	_, _, first, err := e.generateReq(context.Background(), subThread("review", "child-1", "m1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if _, _, got, err := e.generateTurn("review"); err != nil || got != first {
+			t.Fatalf("主对话应跟着子线程绑的 %s，实际 %s %v", first, got, err)
+		}
+		if _, _, got, err := e.generateReq(context.Background(), subThread("review", "child-1", "m1")); err != nil || got != first {
+			t.Fatalf("子线程应仍用 %s，实际 %s %v", first, got, err)
+		}
+	}
+}

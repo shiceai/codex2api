@@ -572,7 +572,7 @@ func (r *Relay) generate(ctx context.Context, req Request, cfg *runtimeConfig, t
 	var prefer int64
 	if p.Sticky != StickyOff {
 		if stickyKey, stickySource = affinityKey(req); stickyKey != "" {
-			prefer = r.affinity.get(stickyKey, start, p.StickyTTL)
+			prefer = r.boundAccount(req, stickyKey, start, p.StickyTTL)
 		}
 	}
 	var last *failure

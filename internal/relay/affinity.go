@@ -24,7 +24,8 @@ import (
 // 严格方式下它只是并发已满时先等它的名额（最多 Policy.SlotWait），等不到再临时借号。
 //
 // 会话里的子线程（Request.Thread，如 Codex CLI 的子代理）不分模型跟着对话的账号走，同生图一样只借用：接不了时临时借号，
-// 不改对话的绑定；对话还没有绑定时由它绑上。
+// 不改对话的绑定；对话还没有绑定时由它绑上。主对话按模型记绑定，这个模型还没有绑定时（中途换了模型、子线程先发了请求）
+// 先用对话正在用的账号（见 boundAccount）。
 
 // 会话粘性的方式（Policy.Sticky）。
 const (
@@ -128,14 +129,26 @@ func affinityKey(req Request) (key, source string) {
 }
 
 // conversationKey 是不分模型和依据的对话键：生成成功时一起记下，生图、改图和子线程按它找对话正在用的账号（图片模型、
-// 子线程的模型可能和对话的不同；Codex CLI 生图时带的会话 ID 就是对话的 prompt_cache_key）。只认客户端给的会话标识，
-// 没有时返回空。
+// 子线程的模型可能和对话的不同；Codex CLI 生图时带的会话 ID 就是对话的 prompt_cache_key），主对话换了模型时也先看它。
+// 只认客户端给的会话标识，没有时返回空。
 func conversationKey(req Request) string {
 	if req.Session == "" {
 		return ""
 	}
 	sum := sha256.Sum256([]byte(fmt.Sprintf("conversation:%d", req.APIKeyID) + "\x00" + req.Session))
 	return hex.EncodeToString(sum[:16])
+}
+
+// boundAccount 返回对话绑定的账号（0 表示没有）：先看粘性键 key；主对话的这个模型还没有绑定时再看对话键
+// （见 conversationKey），沿用对话正在用的账号。按内容认的对话没有对话键。
+func (r *Relay) boundAccount(req Request, key string, now time.Time, ttl time.Duration) int64 {
+	if id := r.affinity.get(key, now, ttl); id != 0 {
+		return id
+	}
+	if conv := conversationKey(req); conv != "" && conv != key {
+		return r.affinity.get(conv, now, ttl)
+	}
+	return 0
 }
 
 // bindAffinity 在请求成功后记下对话用的账号：临时借号时绑定不变、只续期；其余（新对话、沿用、改绑）绑到这次的账号，
