@@ -76,10 +76,27 @@ func (s *affinityStore) get(key string, now time.Time, ttl time.Duration) int64 
 	return e.accountID
 }
 
-// set 记下对话这次用的账号。满了先清过期的，还满就清掉最久没用的十分之一。
+// set 记下对话这次用的账号。
 func (s *affinityStore) set(key string, accountID int64, now time.Time, ttl time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.put(key, accountID, now, ttl)
+}
+
+// add 只在对话还没有绑定（或已过期）时记下账号，已有的绑定只续期、账号不变。
+func (s *affinityStore) add(key string, accountID int64, now time.Time, ttl time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e, ok := s.entries[key]; ok && now.Sub(e.used) <= ttl {
+		e.used = now
+		s.entries[key] = e
+		return
+	}
+	s.put(key, accountID, now, ttl)
+}
+
+// put 写入绑定（调用方持锁）。满了先清过期的，还满就清掉最久没用的十分之一。
+func (s *affinityStore) put(key string, accountID int64, now time.Time, ttl time.Duration) {
 	if _, ok := s.entries[key]; !ok && len(s.entries) >= s.limit {
 		for k, e := range s.entries {
 			if now.Sub(e.used) > ttl {
@@ -153,7 +170,8 @@ func (r *Relay) boundAccount(req Request, key string, now time.Time, ttl time.Du
 
 // bindAffinity 在请求成功后记下对话用的账号：临时借号时绑定不变、只续期；其余（新对话、沿用、改绑）绑到这次的账号，
 // 生成还一起记下对话键（见 conversationKey）。生图、改图只是借用对话的账号，不动绑定。子线程只在对话还没有绑定时绑上
-// 对话键（这个会话后面的子线程请求都跟着它），已有的绑定只续期、不改。key 为空（不粘）时什么都不做。
+// 对话键（这个会话后面的请求都跟着它），已有的绑定只续期、不改；选号时没有、完成前别的请求（如同时发的主对话预热）
+// 绑上了的也不改。key 为空（不粘）时什么都不做。
 func (r *Relay) bindAffinity(req Request, key string, d *store.UsageAffinity, accountID int64, ttl time.Duration) {
 	if key == "" || req.Op.Image() {
 		return
@@ -161,7 +179,7 @@ func (r *Relay) bindAffinity(req Request, key string, d *store.UsageAffinity, ac
 	now := time.Now()
 	if req.Thread != "" {
 		if d != nil && d.Result == AffinityNew {
-			r.affinity.set(key, accountID, now, ttl)
+			r.affinity.add(key, accountID, now, ttl)
 		} else {
 			r.affinity.touch(key, now)
 		}

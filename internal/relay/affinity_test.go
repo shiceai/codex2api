@@ -353,3 +353,21 @@ func TestMainFollowsSubThreadBinding(t *testing.T) {
 		}
 	}
 }
+
+// 子线程和主对话同时发预热（codex exec review）：子线程选号时对话还没有绑定，完成前主对话先绑上了，子线程不覆盖。
+func TestSubThreadKeepsConcurrentBinding(t *testing.T) {
+	e := stickyEnv(t, "a", "b", "c")
+	_, _, owner, err := e.generateTurn("review")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := map[string]string{"a": "b", "b": "c", "c": "a"}[owner]
+	child := subThread("review", "child-1", "m1")
+	e.relay.bindAffinity(child, keyOf(child), &store.UsageAffinity{Result: AffinityNew}, e.ids[other], time.Hour)
+	if got := e.relay.affinity.get(keyOf(child), time.Now(), time.Hour); got != e.ids[owner] {
+		t.Fatalf("子线程不应覆盖主对话已绑的 %s：%d", owner, got)
+	}
+	if _, _, got, err := e.generateReq(context.Background(), child); err != nil || got != owner {
+		t.Fatalf("子线程应跟着 %s，实际 %s %v", owner, got, err)
+	}
+}
