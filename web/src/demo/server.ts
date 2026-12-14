@@ -1561,7 +1561,7 @@ on('PUT', '/settings/scheduling', (_m, _q, b): SchedulingResponse => {
 })
 
 // 客户端画像：和服务端一样是三系统的 CLI，内置默认 Linux；UA 的版本同运维页演示数据里的官方版本。
-const demoUA = (system: string) => `codex_exec/0.175.0 (${system}) xterm-256color (codex_exec; 0.175.0)`
+const demoUA = (system: string) => `codex_exec/0.177.4 (${system}) xterm-256color (codex_exec; 0.177.4)`
 const clientProfileList: ClientProfile[] = [
   { id: 'linux-cli', label: 'Linux · CLI', user_agent: demoUA('Debian 12.0.0; x86_64') },
   { id: 'windows-cli', label: 'Windows · CLI', user_agent: demoUA('Windows 10.0.22631; x86_64') },
@@ -1737,6 +1737,7 @@ function demoChecks(): OpsCheck[] {
         ? { id: 'proxies', level: 'warn', detail: `${failed.length} 个代理最近测试没通过：${failed.map((p) => p.name).join('、')}` }
         : { id: 'proxies', level: 'ok', detail: `${enabledProxies.length} 个启用的代理最近测试都通过了` },
     { id: 'tasks', level: 'ok', detail: '运行正常' },
+    { id: 'client_version', level: 'ok', detail: '请求声明 0.177.4，和官方最新一致' },
     notify,
     { id: 'admin_auth', level: 'ok', detail: '已设置管理口令' },
     { id: 'migrations', level: 'ok', detail: '数据库结构和当前程序一致' },
@@ -1837,7 +1838,7 @@ const demoTasks: OpsTask[] = [
   }),
   task({ name: 'update_check', interval_ms: DAY, last_at: start - MIN, last_duration_ms: 640, last_note: `最新版本 ${demoVersion}`, last_ok_at: start - MIN, next_at: start + DAY - MIN, runs: 1, can_run: true }),
   task({
-    name: 'hub_version', interval_ms: HOUR, last_at: start - 30_000, last_duration_ms: 420, last_note: '官方最新 0.175.0，请求声明 0.175.0',
+    name: 'hub_version', interval_ms: HOUR, last_at: start - 30_000, last_duration_ms: 420, last_note: '官方最新 0.177.4，请求声明 0.177.4',
     last_ok_at: start - 30_000, next_at: start + HOUR - 30_000, runs: 1, can_run: true,
   }),
 ]

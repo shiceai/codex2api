@@ -208,6 +208,9 @@ type VersionChecker interface {
 	ClientVersion() string
 	// UseVersion 换用落了库的版本（启动时）：适配自己判断，比现在声明的旧或认不出时不换。
 	UseVersion(version string)
+	// VersionLag 返回最近查到的官方最新版本，和它从什么时候起比声明的版本新（声明的跟上了或还没查到时 since 为零）。
+	// 运维页据此提示声明的版本落后官方太久。
+	VersionLag() (latest string, since time.Time)
 }
 
 // QuotaReporter 是适配可以另外实现的接口：上游在生成请求的响应头里带了额度时，从里面取出额度窗口，执行层顺带更新

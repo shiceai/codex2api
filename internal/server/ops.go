@@ -74,6 +74,9 @@ const (
 	// 这段时间内有用量写入失败时体检给警告（之后又写成功了也提示）。
 	usageFailWindow = 24 * time.Hour
 
+	// 请求声明的客户端版本落后官方这么久时体检给提示。
+	clientVersionLag = 3 * 24 * time.Hour
+
 	// 状态页的用量记录条数缓存这么久。
 	usageCountMaxAge = time.Minute
 )
@@ -175,17 +178,22 @@ func bytesText(n int64) string {
 
 // opsChecks 逐项体检。各项只读内存或小表（账号、代理、通知渠道），能在每次打开概览时跑。
 func (s *Service) opsChecks(ctx context.Context) []opsCheck {
-	return []opsCheck{
+	checks := []opsCheck{
 		s.checkOpsDatabase(ctx),
 		s.checkOpsDisk(),
 		s.checkOpsAccounts(ctx),
 		s.checkOpsPoolPause(),
 		s.checkOpsProxies(ctx),
 		s.checkOpsTasks(),
+	}
+	if s.versions != nil {
+		checks = append(checks, s.checkOpsClientVersion())
+	}
+	return append(checks,
 		s.checkOpsNotify(ctx),
 		s.checkOpsAdminAuth(),
 		s.checkOpsMigrations(),
-	}
+	)
 }
 
 func (s *Service) checkOpsDatabase(ctx context.Context) opsCheck {
@@ -325,6 +333,28 @@ func (s *Service) checkOpsTasks() opsCheck {
 		c.Level, c.Detail = checkWarn, strings.Join(warn, "；")
 	case len(info) > 0:
 		c.Level, c.Detail = checkInfo, strings.Join(info, "、")+"最近失败，不影响请求"
+	}
+	return c
+}
+
+// checkOpsClientVersion 看请求声明的客户端版本有没有落后官方太久（clientVersionLag）：适配换用新版本前要先核对，
+// 落后几个小时是常态，落后几天一般要等新版程序。
+func (s *Service) checkOpsClientVersion() opsCheck {
+	c := opsCheck{ID: "client_version", Level: checkOK}
+	cur := s.versions.ClientVersion()
+	latest, since := s.versions.VersionLag()
+	switch {
+	case cur == "":
+		c.Detail = "还没查过官方版本"
+	case latest == "":
+		c.Detail = "请求声明 " + cur
+	case since.IsZero():
+		c.Detail = "请求声明 " + cur + "，和官方最新一致"
+	case time.Since(since) >= clientVersionLag:
+		c.Level = checkInfo
+		c.Detail = fmt.Sprintf("官方最新 %s，请求还声明 %s，已落后 %d 天：有新版程序时在线升级", latest, cur, int(time.Since(since)/(24*time.Hour)))
+	default:
+		c.Detail = fmt.Sprintf("官方最新 %s，请求声明 %s，新版本还在核对", latest, cur)
 	}
 	return c
 }

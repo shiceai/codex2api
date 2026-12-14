@@ -11,6 +11,7 @@ export const opsChecks: Record<string, { label: string; to?: RouteLocationRaw }>
   pool_pause: { label: '号池暂停', to: '/' },
   proxies: { label: '代理', to: '/proxies' },
   tasks: { label: '后台任务', to: { path: '/ops', query: { tab: 'tasks' } } },
+  client_version: { label: '客户端版本' },
   notify: { label: '通知', to: { path: '/settings', query: { tab: 'notify' } } },
   admin_auth: { label: '管理口令' },
   migrations: { label: '数据库结构' },
@@ -34,7 +35,7 @@ export const opsTasks: Record<string, { label: string; description: string; to?:
   usage_purge: { label: '用量清理', description: '删除超过保留期的用量记录', to: { path: '/settings', query: { tab: 'data' } } },
   price_sync: { label: '价格同步', description: '从官方价格页同步模型价格', to: { path: '/settings', query: { tab: 'prices' } } },
   update_check: { label: '新版本检查', description: '查 GitHub 上的新版本' },
-  hub_version: { label: '官方版本检查', description: '查官方客户端的最新版本，请求跟着换用' },
+  hub_version: { label: '官方版本检查', description: '查官方客户端的新版本，请求换用核对过的版本' },
 }
 
 // diskColor 是磁盘用量条的颜色，阈值和服务端体检一样：剩余不到 2% 或 200 MB 红，不到 10% 或 1 GB 黄，其余状态绿。

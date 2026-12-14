@@ -71,8 +71,11 @@ func TestOpsAdmin(t *testing.T) {
 
 	var st opsStatusResp
 	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/ops/status", nil, ""), &st)
-	if len(st.Checks) != 9 || st.Service.DataDir == "" || st.Metrics.Process.Goroutines == 0 || st.Metrics.Process.Cores <= 0 || len(st.History) == 0 {
+	if len(st.Checks) != 10 || st.Service.DataDir == "" || st.Metrics.Process.Goroutines == 0 || st.Metrics.Process.Cores <= 0 || len(st.History) == 0 {
 		t.Fatalf("status: %+v", st)
+	}
+	if c := checkByID(st.Checks, "client_version"); c.Level != checkOK || c.Detail != "还没查过官方版本" {
+		t.Fatalf("client_version: %+v", c)
 	}
 	// 没有账号：错误；没开口令：警告；没配通知渠道、也没开封禁保护：提示。
 	if c := checkByID(st.Checks, "accounts"); c.Level != checkError {

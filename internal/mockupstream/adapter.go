@@ -147,6 +147,9 @@ func (a *Adapter) UseVersion(v string) {
 	}
 }
 
+// VersionLag 返回假上游的最新版本：声明的就是查到的，不会落后。
+func (a *Adapter) VersionLag() (string, time.Time) { return a.ClientVersion(), time.Time{} }
+
 // Kinds 列出假上游特有的失败分类。
 func (a *Adapter) Kinds() []upstream.Kind { return []upstream.Kind{KindUnsupported} }
 

@@ -92,9 +92,44 @@ func TestHubVersionCheckAbsent(t *testing.T) {
 	if svc.tasks.Get(taskHubVersion) != nil {
 		t.Fatal("hub version task registered without a VersionChecker")
 	}
+	if c := checkByID(svc.opsChecks(ctx), "client_version"); c.ID != "" {
+		t.Fatalf("client version check without a VersionChecker: %+v", c)
+	}
 	for _, v := range svc.tasks.Views() {
 		if v.Name == taskHubVersion {
 			t.Fatalf("tasks: %+v", svc.tasks.Views())
+		}
+	}
+}
+
+// lagVersions 是只给出声明的版本和落后情况的 VersionChecker。
+type lagVersions struct {
+	cur, latest string
+	since       time.Time
+}
+
+func (l lagVersions) CheckVersion(context.Context) (string, error) { return "", nil }
+func (l lagVersions) ClientVersion() string                        { return l.cur }
+func (l lagVersions) UseVersion(string)                            {}
+func (l lagVersions) VersionLag() (string, time.Time)              { return l.latest, l.since }
+
+// 体检的"客户端版本"：落后官方几个小时是常态（新版本在核对），落后 clientVersionLag 以上给提示。
+func TestOpsClientVersionCheck(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		v             lagVersions
+		level, detail string
+	}{
+		{lagVersions{}, checkOK, "还没查过官方版本"},
+		{lagVersions{cur: "1.0.0"}, checkOK, "请求声明 1.0.0"},
+		{lagVersions{cur: "1.0.0", latest: "1.0.0"}, checkOK, "请求声明 1.0.0，和官方最新一致"},
+		{lagVersions{cur: "1.0.0", latest: "1.0.1", since: now.Add(-time.Hour)}, checkOK, "官方最新 1.0.1，请求声明 1.0.0，新版本还在核对"},
+		{lagVersions{cur: "1.0.0", latest: "1.0.2", since: now.Add(-4*24*time.Hour - time.Minute)}, checkInfo,
+			"官方最新 1.0.2，请求还声明 1.0.0，已落后 4 天：有新版程序时在线升级"},
+	} {
+		got := (&Service{versions: c.v}).checkOpsClientVersion()
+		if got.ID != "client_version" || got.Level != c.level || got.Detail != c.detail {
+			t.Errorf("%+v: %+v", c.v, got)
 		}
 	}
 }
