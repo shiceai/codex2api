@@ -664,13 +664,10 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
               <TableCell v-else-if="key === 'group'" class="max-w-40 text-center" :class="dimmed(a)">
                 <AccountGroupPicker :account="a" :groups="groups" @changed="load" />
               </TableCell>
-              <!-- 额度：最紧的窗口；有可用的重置卡时下面一行写张数。点额度、张数打开额度弹窗 -->
+              <!-- 额度：最紧的窗口，点击打开额度弹窗（各窗口、重置卡） -->
               <TableCell v-else-if="key === 'quota'" class="py-1.5" :class="dimmed(a)">
-                <div class="flex flex-col items-center gap-0.5">
+                <div class="flex justify-center">
                   <QuotaSummary :account="a" :low-quota="lowQuota" :quota-refresh="quotaRefresh" clickable @open="quotaOf = a" />
-                  <button v-if="a.reset_credits" type="button" :class="['text-xs text-muted-foreground', emailLink]" title="查看和使用重置卡" @click="quotaOf = a">
-                    重置卡 {{ a.reset_credits }}
-                  </button>
                 </div>
               </TableCell>
               <!-- 模型：点数字打开模型弹窗；没有模型目录（没同步过）时不能点 -->
