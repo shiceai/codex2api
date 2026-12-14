@@ -2,6 +2,8 @@
 // pendingKeys 是结果没确认（超时、断线）的使用请求的幂等键，按"账号/卡"记，弹窗关了再开也在：再用这张卡时沿用，
 // 上游按同一个请求处理，不会多扣。
 const pendingKeys = new Map<string, string>()
+// lists 是各账号上次查到的卡：弹窗再打开时先显示它，同时在后台再查，不用等上游。
+const lists = new Map<number, ResetCreditList>()
 </script>
 
 <script setup lang="ts">
@@ -9,18 +11,20 @@ import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { LoaderCircle, RefreshCw } from '@lucide/vue'
 import { api, type Account, type ResetCredit, type ResetCreditList, type ResetOutcome } from '@/api/client'
-import { cn, fmtTime } from '@/lib/utils'
+import { fmtTime } from '@/lib/utils'
 import { accountLabel } from '@/lib/plan'
 import { useConfirm } from '@/lib/confirm'
 import { toastError } from '@/lib/toast'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import DotBadge from '@/components/DotBadge.vue'
 import IconAction from '@/components/IconAction.vue'
 import InfoPopover from '@/components/InfoPopover.vue'
 
 // 额度弹窗里的额度重置卡：上游发给账号的卡，用一张把账号的额度重置。有可用的卡时向上游查明细（每张卡的名称、
-// 到期时间），列出可用和使用中的卡，可用的能直接使用；没有可用的卡时不查，刷新按钮手动再查。用完、刷新后张数和
-// 列表上的不一样时触发 changed，由账号页刷新列表（额度窗口、张数跟着更新）。
+// 到期时间），列出可用和使用中的卡，可用的能直接使用；没有可用的卡时不查，刷新按钮手动再查。第一次查的时候按张数
+// 画同样高的占位行，查到后弹窗高度不变（弹窗居中，高度一变整个弹窗会跳）。用完、刷新后张数和列表上的不一样时
+// 触发 changed，由账号页刷新列表（额度窗口、张数跟着更新）。
 const props = defineProps<{ account: Account }>()
 const emit = defineEmits<{ changed: [] }>()
 const confirm = useConfirm()
@@ -36,6 +40,7 @@ async function load(id: number) {
   error.value = ''
   try {
     const res = await api.get<ResetCreditList>(`/api/admin/accounts/${id}/reset-credits`)
+    lists.set(id, res)
     if (props.account.id === id) list.value = res
   } catch (e) {
     if (props.account.id === id) error.value = (e as Error).message
@@ -44,15 +49,16 @@ async function load(id: number) {
   }
 }
 
-// 换账号时清空；可用张数和查到的不一样时（同步过、刚打开）重新查。
+// 打开（换账号）时先显示上次查到的，有卡就再查一次；之后可用张数和查到的不一样时（同步过、别处用过）重新查。
 watch(
-  () => [props.account.id, props.account.reset_credits] as const,
+  () => [props.account.id, props.account.reset_credits ?? 0] as const,
   ([id, n], old) => {
-    if (old?.[0] !== id) {
-      list.value = null
+    const opened = old?.[0] !== id
+    if (opened) {
+      list.value = lists.get(id) ?? null
       error.value = ''
     }
-    if (n && list.value?.available !== n) void load(id)
+    if (list.value ? opened || list.value.available !== n : n > 0) void load(id)
   },
   { immediate: true },
 )
@@ -143,11 +149,20 @@ async function use(c: ResetCredit) {
       </IconAction>
     </div>
     <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
-    <p v-else-if="!credits.length && (list || !account.reset_credits)" class="rounded-lg border px-4 py-3 text-sm text-muted-foreground">
+    <p v-if="!credits.length && (list || !account.reset_credits)" class="rounded-lg border px-4 py-3 text-sm text-muted-foreground">
       没有可用的重置卡
     </p>
-    <div v-else-if="!list" class="h-14 rounded-lg border" />
-    <ul v-else :class="cn('divide-y rounded-lg border text-sm transition-opacity duration-200', loading && 'opacity-60')">
+    <!-- 还没查到时按张数画占位行，行高和下面的卡行一样（两行字 20px + 2px + 16px，按钮不超过它） -->
+    <ul v-else-if="!list && !error" class="divide-y rounded-lg border text-sm" aria-hidden="true">
+      <li v-for="i in account.reset_credits ?? 0" :key="i" class="flex items-center gap-3 px-4 py-2.5">
+        <div class="flex-1 space-y-0.5">
+          <div class="flex h-5 items-center"><Skeleton class="h-3.5 w-36" /></div>
+          <div class="flex h-4 items-center"><Skeleton class="h-3 w-28" /></div>
+        </div>
+        <Skeleton class="h-8 w-14 shrink-0" />
+      </li>
+    </ul>
+    <ul v-else-if="list" class="divide-y rounded-lg border text-sm">
       <li v-for="c in credits" :key="c.id" class="flex items-center gap-3 px-4 py-2.5">
         <div class="min-w-0 flex-1 space-y-0.5">
           <div class="flex min-w-0 items-center gap-2">
