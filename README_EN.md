@@ -51,7 +51,7 @@ ships with an admin console. It belongs to the same family as [AGY2API](https://
   of the conversation); a per-account concurrency limit (defaults by plan tier)
 - **Quota and subscriptions**: shows each account's quota windows and reset times, updated from the quota sent with each
   response; opens windows after a reset or on a schedule so the allowance starts counting earlier; shows the subscription expiry
-  and reminds you before it lapses; shows each account's usage limit reset credits, which you can redeem from the account details
+  and reminds you before it lapses; shows each account's usage limit reset credits, which you can redeem from the quota dialog
 - **Lower risk**: optional warm-up for new accounts (gradual ramp-up) and ban protection (pauses the whole pool for a while after
   an account is suspended); a fixed egress proxy per account (http, https, socks5), with egress and latency-to-upstream tests;
   the time zone reported by Codex clients is rewritten to the account's egress (detected for each proxy, or set by hand)

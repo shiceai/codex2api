@@ -7,7 +7,7 @@ import BaseDialog from '@/components/BaseDialog.vue'
 import InfoPopover from '@/components/InfoPopover.vue'
 import AccountModels from './AccountModels.vue'
 
-// 账号能用的模型：账号列表的模型数、额度弹窗和账号详情底部的"全部模型"打开。account 为空时关闭。
+// 账号能用的模型：账号列表的模型数和账号详情额度下面的"全部模型"打开。account 为空时关闭。
 const account = defineModel<Account | null>('account', { required: true })
 
 // 关闭时保留最后显示的账号，淡出动画里不变空。

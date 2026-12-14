@@ -5,7 +5,7 @@ import { api, type Account, type AccountGroup, type AccountStats, type ClientPro
 import AccountGroupPicker from './AccountGroupPicker.vue'
 import AccountTagsPicker from './AccountTagsPicker.vue'
 import { cn, fmtAgo, fmtDuration, fmtNum, fmtShortTime, fmtSpan, fmtTime } from '@/lib/utils'
-import { fmtPercent, isLow, quotaStale } from '@/lib/quota'
+import { quotaStale } from '@/lib/quota'
 import { accountLabel, planExpiry, tierLabel } from '@/lib/plan'
 import { fmtCost } from '@/lib/cost'
 import { resultLabel } from '@/lib/usage'
@@ -15,7 +15,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import DotBadge from '@/components/DotBadge.vue'
 import HttpStatus from '@/components/HttpStatus.vue'
 import PlanBadge from '@/components/PlanBadge.vue'
-import QuotaMeter from '@/components/QuotaMeter.vue'
+import QuotaWindowList from '@/components/QuotaWindowList.vue'
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import CooldownList from '@/components/CooldownList.vue'
@@ -24,11 +24,10 @@ import ProbeDialog from './ProbeDialog.vue'
 import AccountProxyPicker from './AccountProxyPicker.vue'
 import AccountConcurrencyPicker from './AccountConcurrencyPicker.vue'
 import AccountProfilePicker from './AccountProfilePicker.vue'
-import AccountResetCredits from './AccountResetCredits.vue'
 
 // 账号详情：在账号列表点账号打开（右侧面板，手机上占满）。先是当前状态（额度窗口、冷却），再是所选时间范围内的
 // 调用情况（按每次上游尝试统计：次数、成功率、平均耗时、各模型明细、最近错误，错误可打开调用详情），最后是账号信息。
-// 能用的模型不在这里展开，额度下面的"全部模型"触发 models，由账号页打开模型弹窗。
+// 能用的模型不在这里展开，额度下面的"全部模型"触发 models，由账号页打开模型弹窗；"重置卡"触发 credits，由账号页打开额度弹窗。
 const account = defineModel<Account | null>('account', { required: true })
 // quotaRefresh 是后台刷新额度的间隔（秒）。groups 是账号分组，tagSuggestions 是所有账号上的标签（改标签时联想）。
 const props = defineProps<{
@@ -47,15 +46,11 @@ const props = defineProps<{
   clientProfiles: ClientProfiles
 }>()
 // changed：检测改变了账号状态（冷却、停用、启用），列表要刷新。
-const emit = defineEmits<{ sync: [id: number]; changed: []; models: []; quota: []; reauthorize: [] }>()
+const emit = defineEmits<{ sync: [id: number]; changed: []; models: []; quota: []; credits: []; reauthorize: [] }>()
 
 // 关闭时保留最后显示的账号，淡出动画里不变空。
 const shown = ref<Account | null>(null)
 watch(account, (a) => a && (shown.value = a), { immediate: true })
-// capOf 是窗口的调度上限（百分比），没设时为 0。
-const capOf = (name: string) => shown.value?.quota_settings?.[name]?.limit ?? 0
-// openOf 是窗口重置后开窗用的模型，没设时为空。
-const openOf = (name: string) => shown.value?.quota_settings?.[name]?.open_model ?? ''
 // expiry 是订阅快到期、已过期的提示（同账号列表的标签）。
 const expiry = computed(() => (shown.value ? planExpiry(shown.value) : null))
 // profileUA 是账号实际用的画像（单独指定的，否则全局默认）发出的 User-Agent。
@@ -153,35 +148,14 @@ const concurrencyText = computed(() =>
                 </span>
               </div>
               <div class="space-y-2.5 rounded-lg border px-4 py-3 text-sm">
-                <!-- 每个额度窗口一行：名称、剩余比例的进度条和百分比（低于避让阈值标红），下面是适用的模型和重置时间 -->
-                <div v-for="w in shown.quota" :key="w.name" class="space-y-1">
-                  <div class="flex items-center gap-3">
-                    <span class="w-16 shrink-0 truncate" :title="w.name">{{ w.name }}</span>
-                    <QuotaMeter :value="w.remaining" class="h-1.5 flex-1" />
-                    <span :class="['w-16 shrink-0 text-right tabular-nums', isLow(w.remaining, lowQuota) && 'text-destructive']">剩余 {{ fmtPercent(w.remaining) }}</span>
-                  </div>
-                  <div
-                    v-if="w.models?.length || w.reset_at || capOf(w.name) || openOf(w.name)"
-                    class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums"
-                  >
-                    <span v-if="w.models?.length">适用 {{ w.models.join('、') }}</span>
-                    <span v-if="w.reset_at">{{ fmtTime(w.reset_at) }} 重置</span>
-                    <span v-if="shown.quota_capped?.includes(w.name)" class="text-amber-600 dark:text-amber-400">到了调度上限 {{ capOf(w.name) }}%，暂停派发</span>
-                    <span v-else-if="capOf(w.name)">调度上限 {{ capOf(w.name) }}%</span>
-                    <span v-if="openOf(w.name) && !w.models?.length">重置后用 {{ openOf(w.name) }} 开窗</span>
-                  </div>
-                </div>
-                <p v-if="!shown.quota" class="text-muted-foreground">还没查到额度，同步后显示</p>
-                <p v-else-if="!shown.quota.length" class="text-muted-foreground">上游没有给出额度</p>
+                <QuotaWindowList :account="shown" :low-quota="lowQuota" />
                 <div class="flex gap-4">
                   <Button variant="link" size="xs" class="h-auto px-0" @click="emit('models')">全部模型（{{ shown.models?.length ?? 0 }}）</Button>
                   <Button variant="link" size="xs" class="h-auto px-0" @click="emit('quota')">额度设置</Button>
+                  <Button v-if="shown.reset_credits != null" variant="link" size="xs" class="h-auto px-0" @click="emit('credits')">重置卡（{{ shown.reset_credits }}）</Button>
                 </div>
               </div>
             </section>
-
-            <!-- 额度重置卡：上游有重置卡、查到过张数时显示 -->
-            <AccountResetCredits v-if="shown.reset_credits != null" :account="shown" @changed="emit('changed')" />
 
             <!-- 冷却中的模型 -->
             <section v-if="shown.cooldowns?.length" class="py-5">

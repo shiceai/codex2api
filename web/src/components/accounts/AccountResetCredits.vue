@@ -1,7 +1,13 @@
+<script lang="ts">
+// pendingKeys 是结果没确认（超时、断线）的使用请求的幂等键，按"账号/卡"记，弹窗关了再开也在：再用这张卡时沿用，
+// 上游按同一个请求处理，不会多扣。
+const pendingKeys = new Map<string, string>()
+</script>
+
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
-import { LoaderCircle } from '@lucide/vue'
+import { LoaderCircle, RefreshCw } from '@lucide/vue'
 import { api, type Account, type ResetCredit, type ResetCreditList, type ResetOutcome } from '@/api/client'
 import { cn, fmtTime } from '@/lib/utils'
 import { accountLabel } from '@/lib/plan'
@@ -9,9 +15,12 @@ import { useConfirm } from '@/lib/confirm'
 import { toastError } from '@/lib/toast'
 import { Button } from '@/components/ui/button'
 import DotBadge from '@/components/DotBadge.vue'
+import IconAction from '@/components/IconAction.vue'
+import InfoPopover from '@/components/InfoPopover.vue'
 
-// 账号详情里的额度重置卡：上游发给账号的卡，用一张把账号的额度重置。有可用的卡时向上游查明细（每张卡的名称、状态、
-// 到期时间），可用的卡能直接使用；没有可用的卡时不查。用完刷新额度和账号列表（changed）。
+// 额度弹窗里的额度重置卡：上游发给账号的卡，用一张把账号的额度重置。有可用的卡时向上游查明细（每张卡的名称、
+// 到期时间），列出可用和使用中的卡，可用的能直接使用；没有可用的卡时不查，刷新按钮手动再查。用完、刷新后张数和
+// 列表上的不一样时触发 changed，由账号页刷新列表（额度窗口、张数跟着更新）。
 const props = defineProps<{ account: Account }>()
 const emit = defineEmits<{ changed: [] }>()
 const confirm = useConfirm()
@@ -19,9 +28,8 @@ const confirm = useConfirm()
 const list = ref<ResetCreditList | null>(null)
 const loading = ref(false)
 const error = ref('')
-// using 是正在使用的卡。pendingKeys 是结果没确认（超时、断线）的请求的幂等键，按卡记：再用这张卡时沿用，上游不会多扣。
+// using 是正在使用的卡。
 const using = ref('')
-const pendingKeys = new Map<string, string>()
 
 async function load(id: number) {
   loading.value = true
@@ -43,27 +51,29 @@ watch(
     if (old?.[0] !== id) {
       list.value = null
       error.value = ''
-      pendingKeys.clear()
     }
     if (n && list.value?.available !== n) void load(id)
   },
   { immediate: true },
 )
 
-const available = computed(() => list.value?.available ?? props.account.reset_credits ?? 0)
-// 可用的在前、按到期时间先后（不过期的排后），再是使用中、已用的。
-const order: Record<string, number> = { available: 0, redeeming: 1, redeemed: 2 }
-const credits = computed(() =>
-  [...(list.value?.credits ?? [])].sort(
-    (a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3) || (a.expires_at || Infinity) - (b.expires_at || Infinity),
-  ),
-)
-const statuses: Record<string, { label: string; tone: 'success' | 'warning' | 'muted' }> = {
-  available: { label: '可用', tone: 'success' },
-  redeeming: { label: '使用中', tone: 'warning' },
-  redeemed: { label: '已用', tone: 'muted' },
+// refresh 手动向上游再查一次；查到的张数后端会存下，和列表上的不一样时让账号页刷新。
+async function refresh() {
+  const id = props.account.id
+  await load(id)
+  if (list.value && props.account.id === id && list.value.available !== (props.account.reset_credits ?? 0)) emit('changed')
 }
-const statusOf = (c: ResetCredit) => statuses[c.status] ?? { label: c.status, tone: 'muted' as const }
+
+const available = computed(() => list.value?.available ?? props.account.reset_credits ?? 0)
+// 可用的在前、按到期时间先后（不过期的排后），再是使用中的；已用掉的不列。
+const credits = computed(() =>
+  (list.value?.credits ?? [])
+    .filter((c) => c.status !== 'redeemed')
+    .sort(
+      (a, b) =>
+        Number(a.status !== 'available') - Number(b.status !== 'available') || (a.expires_at || Infinity) - (b.expires_at || Infinity),
+    ),
+)
 // soon：3 天内到期的可用卡，到期时间标橙。
 const soon = (c: ResetCredit) => c.status === 'available' && c.expires_at > 0 && c.expires_at - Date.now() < 3 * 86400_000
 const nameOf = (c: ResetCredit) => c.title || '额度重置卡'
@@ -86,12 +96,13 @@ async function use(c: ResetCredit) {
   })
   if (!ok) return
   const id = props.account.id
-  const key = pendingKeys.get(c.id) ?? newKey()
-  pendingKeys.set(c.id, key)
+  const slot = `${id}/${c.id}`
+  const key = pendingKeys.get(slot) ?? newKey()
+  pendingKeys.set(slot, key)
   using.value = c.id
   try {
     const res = await api.post<{ outcome: ResetOutcome }>(`/api/admin/accounts/${id}/reset-credits/use`, { key, credit_id: c.id })
-    pendingKeys.delete(c.id)
+    pendingKeys.delete(slot)
     switch (res.outcome) {
       case 'reset':
         toast.success(`已重置 ${label} 的额度`)
@@ -117,24 +128,34 @@ async function use(c: ResetCredit) {
 </script>
 
 <template>
-  <section class="py-5">
-    <div class="mb-2 flex items-baseline justify-between gap-3">
-      <h3 class="text-sm font-semibold">重置卡</h3>
-      <span class="text-xs text-muted-foreground tabular-nums">可用 {{ available }} 张</span>
+  <section class="space-y-2">
+    <div class="flex items-center gap-2">
+      <h3 class="inline-flex items-center gap-0.5 text-sm font-semibold">
+        重置卡
+        <InfoPopover label="重置卡">
+          <p>上游发给账号的卡，用掉一张，账号用过的额度窗口重新补满。</p>
+          <p>有效期由上游决定，过期作废。</p>
+        </InfoPopover>
+      </h3>
+      <DotBadge :tone="available ? 'success' : 'muted'" class="tabular-nums">可用 {{ available }} 张</DotBadge>
+      <IconAction label="刷新" size="xs" class="ml-auto" :disabled="loading || !!using" @click="refresh">
+        <RefreshCw :class="loading && 'animate-spin'" />
+      </IconAction>
     </div>
     <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
-    <p v-else-if="!account.reset_credits && !credits.length" class="rounded-lg border px-4 py-3 text-sm text-muted-foreground">没有可用的重置卡</p>
+    <p v-else-if="!credits.length && (list || !account.reset_credits)" class="rounded-lg border px-4 py-3 text-sm text-muted-foreground">
+      没有可用的重置卡
+    </p>
     <div v-else-if="!list" class="h-14 rounded-lg border" />
     <ul v-else :class="cn('divide-y rounded-lg border text-sm transition-opacity duration-200', loading && 'opacity-60')">
       <li v-for="c in credits" :key="c.id" class="flex items-center gap-3 px-4 py-2.5">
         <div class="min-w-0 flex-1 space-y-0.5">
           <div class="flex min-w-0 items-center gap-2">
             <span class="truncate" :title="c.description || undefined">{{ nameOf(c) }}</span>
-            <DotBadge :tone="statusOf(c).tone" class="shrink-0">{{ statusOf(c).label }}</DotBadge>
+            <DotBadge v-if="c.status !== 'available'" tone="warning" class="shrink-0">使用中</DotBadge>
           </div>
           <p class="text-xs text-muted-foreground tabular-nums">
-            <template v-if="c.status === 'redeemed'">{{ fmtTime(c.granted_at) }} 发放</template>
-            <span v-else-if="c.expires_at" :class="soon(c) && 'text-amber-600 dark:text-amber-400'">{{ fmtTime(c.expires_at) }} 到期</span>
+            <span v-if="c.expires_at" :class="soon(c) && 'text-amber-600 dark:text-amber-400'">{{ fmtTime(c.expires_at) }} 到期</span>
             <template v-else>不过期</template>
           </p>
         </div>

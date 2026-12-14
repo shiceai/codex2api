@@ -49,6 +49,7 @@ import QuotaSummary from '@/components/QuotaSummary.vue'
 import AddAccountDialog from '@/components/accounts/AddAccountDialog.vue'
 import AccountSheet from '@/components/accounts/AccountSheet.vue'
 import AccountModelsDialog from '@/components/accounts/AccountModelsDialog.vue'
+import AccountQuotaDialog from '@/components/accounts/AccountQuotaDialog.vue'
 import AccountProxyPicker from '@/components/accounts/AccountProxyPicker.vue'
 import AccountConcurrencyPicker from '@/components/accounts/AccountConcurrencyPicker.vue'
 import ProbeDialog from '@/components/accounts/ProbeDialog.vue'
@@ -212,7 +213,7 @@ function openProbe(a: Account) {
 const showGroups = ref(false)
 const showSetGroup = ref(false)
 const showTags = ref(false)
-// 额度设置：从详情打开时是这一个账号，从选择栏打开时是勾选的账号。
+// 额度设置：从详情、额度弹窗打开时是这一个账号，从选择栏打开时是勾选的账号。
 const showQuota = ref(false)
 const quotaFor = ref<Account[]>([])
 function openQuota(list: Account[]) {
@@ -234,8 +235,10 @@ function revokedToast(e: unknown, a?: Account): ExternalToast {
 }
 // 详情面板里的账号；列表刷新后换成新数据，账号被删除时关闭。点邮箱打开，邮箱悬停出下划线。
 const detail = ref<Account | null>(null)
-// 模型弹窗里的账号：点模型数、额度弹窗或详情里的"全部模型"打开；列表刷新后换成新数据，账号被删除时关闭。
+// 模型弹窗里的账号：点模型数或详情里的"全部模型"打开；列表刷新后换成新数据，账号被删除时关闭。
 const modelsOf = ref<Account | null>(null)
+// 额度弹窗里的账号：点额度、重置卡张数或详情里的"重置卡"打开；列表刷新后换成新数据，账号被删除时关闭。
+const quotaOf = ref<Account | null>(null)
 const emailLink =
   'cursor-pointer rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/50'
 // 停用的账号：除勾选框、状态和操作外整体变淡，一眼和启用的分开。
@@ -281,6 +284,7 @@ async function load() {
     selected.value = new Set([...selected.value].filter((id) => ids.has(id)))
     if (detail.value) detail.value = accounts.value.find((a) => a.id === detail.value?.id) ?? null
     if (modelsOf.value) modelsOf.value = accounts.value.find((a) => a.id === modelsOf.value?.id) ?? null
+    if (quotaOf.value) quotaOf.value = accounts.value.find((a) => a.id === quotaOf.value?.id) ?? null
   } catch (e) {
     loadError.value = errorMessage(e)
   }
@@ -566,7 +570,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
             <span class="inline-flex min-w-0 items-center gap-0.5"><span v-if="a.group_id" class="shrink-0">分组</span><AccountGroupPicker :account="a" :groups="groups" @changed="load" /></span>
             <button v-if="a.models?.length" type="button" :class="emailLink" @click="modelsOf = a">{{ modelCount(a.models) }} 个模型</button>
             <span v-else>0 个模型</span>
-            <button v-if="a.reset_credits" type="button" :class="emailLink" @click="detail = a">重置卡 {{ a.reset_credits }}</button>
+            <button v-if="a.reset_credits" type="button" :class="emailLink" @click="quotaOf = a">重置卡 {{ a.reset_credits }}</button>
             <span class="inline-flex items-center gap-0.5">
               <span class="shrink-0">并发</span>
               <AccountConcurrencyPicker
@@ -586,7 +590,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
             <span class="inline-flex min-w-0 items-center gap-0.5"><span class="shrink-0">代理</span><AccountProxyPicker :account="a" :proxies="proxies" @changed="load" /></span>
           </div>
           <div :class="dimmed(a)">
-            <QuotaSummary :account="a" :low-quota="lowQuota" :quota-refresh="quotaRefresh" row />
+            <QuotaSummary :account="a" :low-quota="lowQuota" :quota-refresh="quotaRefresh" row clickable @open="quotaOf = a" />
           </div>
           <!-- 手机上没有悬停，停用原因直接显示（不变淡） -->
           <div v-if="a.status !== 'enabled' && a.disabled_reason" class="text-xs text-muted-foreground">停用原因：{{ a.disabled_reason }}</div>
@@ -660,11 +664,11 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
               <TableCell v-else-if="key === 'group'" class="max-w-40 text-center" :class="dimmed(a)">
                 <AccountGroupPicker :account="a" :groups="groups" @changed="load" />
               </TableCell>
-              <!-- 额度：最紧的窗口；有可用的重置卡时下面一行写张数，点开详情使用 -->
+              <!-- 额度：最紧的窗口；有可用的重置卡时下面一行写张数。点额度、张数打开额度弹窗 -->
               <TableCell v-else-if="key === 'quota'" class="py-1.5" :class="dimmed(a)">
                 <div class="flex flex-col items-center gap-0.5">
-                  <QuotaSummary :account="a" :low-quota="lowQuota" :quota-refresh="quotaRefresh" />
-                  <button v-if="a.reset_credits" type="button" :class="['text-xs text-muted-foreground', emailLink]" title="在账号详情里使用" @click="detail = a">
+                  <QuotaSummary :account="a" :low-quota="lowQuota" :quota-refresh="quotaRefresh" clickable @open="quotaOf = a" />
+                  <button v-if="a.reset_credits" type="button" :class="['text-xs text-muted-foreground', emailLink]" title="查看和使用重置卡" @click="quotaOf = a">
                     重置卡 {{ a.reset_credits }}
                   </button>
                 </div>
@@ -799,9 +803,17 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
       @changed="load"
       @models="modelsOf = detail"
       @quota="detail && openQuota([detail])"
+      @credits="quotaOf = detail"
       @reauthorize="detail && reauthorize(detail)"
     />
     <AccountModelsDialog v-model:account="modelsOf" />
+    <AccountQuotaDialog
+      v-model:account="quotaOf"
+      :low-quota="lowQuota"
+      :quota-refresh="quotaRefresh"
+      @changed="load"
+      @settings="quotaOf && openQuota([quotaOf])"
+    />
     <QuotaSettingsDialog v-model:open="showQuota" :accounts="quotaFor" @done="load" />
   </div>
 </template>
