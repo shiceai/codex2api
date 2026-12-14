@@ -46,6 +46,12 @@ type Config struct {
 	// UpdateAPI 换查新版本用的 GitHub API 地址，只用于测试，只能是本机地址；留空用 https://api.github.com。
 	UpdateAPI string
 
+	// ClientVersions 开启后台从仓库拉取客户端版本的核对表（流水线核对过请求形态的官方 CLI 版本），请求声明的版本跟着
+	// 换用，不用等发版；关了只用程序内置的核对表。环境变量默认开启；直接构造 Config 时（测试）为关闭。
+	ClientVersions bool
+	// ClientVersionsURL 换核对表的地址（如自建的镜像），留空用仓库 main 分支上的文件。
+	ClientVersionsURL string
+
 	// EmbedMock 在同进程启动模拟上游并接上它的适配（不连 Codex），仅用于本机开发。
 	EmbedMock bool
 	// MockAddr 是内置模拟上游的监听地址。
@@ -55,19 +61,21 @@ type Config struct {
 // Load 读取环境变量构造 Config。
 func Load() Config {
 	return Config{
-		Addrs:            listenAddrs(os.Getenv("CODEX2API_ADDR")),
-		DataDir:          env("CODEX2API_DATA_DIR", "./data"),
-		AdminPassword:    os.Getenv("CODEX2API_ADMIN_PASSWORD"),
-		AllowNoAdminAuth: boolEnv("CODEX2API_ALLOW_NO_ADMIN_AUTH"),
-		EncryptionKey:    os.Getenv("CODEX2API_ENCRYPTION_KEY"),
-		LogLevel:         env("CODEX2API_LOG_LEVEL", "info"),
-		TrustedProxies:   listEnv("CODEX2API_TRUSTED_PROXIES", DefaultTrustedProxies),
-		AdminAllow:       listEnv("CODEX2API_ADMIN_ALLOW", ""),
-		PriceSync:        !offEnv("CODEX2API_PRICE_SYNC"),
-		Update:           !offEnv("CODEX2API_UPDATE"),
-		UpdateAPI:        env("CODEX2API_UPDATE_API", ""),
-		EmbedMock:        boolEnv("CODEX2API_EMBED_MOCK"),
-		MockAddr:         env("CODEX2API_MOCK_ADDR", "127.0.0.1:8099"),
+		Addrs:             listenAddrs(os.Getenv("CODEX2API_ADDR")),
+		DataDir:           env("CODEX2API_DATA_DIR", "./data"),
+		AdminPassword:     os.Getenv("CODEX2API_ADMIN_PASSWORD"),
+		AllowNoAdminAuth:  boolEnv("CODEX2API_ALLOW_NO_ADMIN_AUTH"),
+		EncryptionKey:     os.Getenv("CODEX2API_ENCRYPTION_KEY"),
+		LogLevel:          env("CODEX2API_LOG_LEVEL", "info"),
+		TrustedProxies:    listEnv("CODEX2API_TRUSTED_PROXIES", DefaultTrustedProxies),
+		AdminAllow:        listEnv("CODEX2API_ADMIN_ALLOW", ""),
+		PriceSync:         !offEnv("CODEX2API_PRICE_SYNC"),
+		Update:            !offEnv("CODEX2API_UPDATE"),
+		UpdateAPI:         env("CODEX2API_UPDATE_API", ""),
+		ClientVersions:    !offEnv("CODEX2API_CLIENT_VERSIONS"),
+		ClientVersionsURL: env("CODEX2API_CLIENT_VERSIONS_URL", ""),
+		EmbedMock:         boolEnv("CODEX2API_EMBED_MOCK"),
+		MockAddr:          env("CODEX2API_MOCK_ADDR", "127.0.0.1:8099"),
 	}
 }
 

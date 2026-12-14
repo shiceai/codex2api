@@ -2,38 +2,82 @@ package codex
 
 import (
 	"context"
-	"encoding/json"
+	_ "embed"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
-	"strconv"
-	"strings"
 	"time"
+
+	"github.com/shiceai/codex2api/internal/codex/clientshape"
 )
 
-// 客户端版本跟随：通用层每小时调一次 CheckVersion（运维页"官方版本检查"），查 npm 上 @openai/codex 的 latest，
-// 是完整的正式发布、又比现在声明的新时换用；生成、模型目录（client_version）、令牌刷新等请求的版本和 UA 都跟着变。
-// 查不到时保留现在的，只升不降，最低是内置的 baseClientVersion。查到的版本由通用层落库，启动时经 UseVersion 恢复。
+// 客户端版本：对上游声明的官方 CLI 版本只用请求形态核对过的。流水线（.github/workflows/client-versions.yml）发现 npm
+// 上有新的正式版时，在断网的容器里离线实抓一遍（scripts/clientcheck），和基准（client-shape.json）一致才把这个版本记进
+// 核对表（client-versions.json，每条记着核对时的形态摘要）。程序内置一份核对表；通用层每小时调一次 CheckVersion（运维页
+// "官方版本检查"），从仓库拉最新的核对表，换用形态摘要和本程序一致的最新版本，只升不降，拉不到时保留现在的。官方改了请求
+// 形态时新版本进不了表，声明的版本停在核对过的最后一个，等改了基准和代码的新程序发布后在线升级。生成、模型目录
+// （client_version）、令牌刷新等请求的版本和 UA 都跟着它。
+//
+// 同时查 npm 上的正式版，只用来显示和提示落后（见 VersionLag），不直接换用。
 
 const (
 	npmLatestURL = "https://registry.npmjs.org/@openai%2Fcodex/latest"
-	npmPackage   = "@openai/codex"
 	// npmBodyLimit 是 latest 文档读取的上限，npmTimeout 是一次查询最多多久。
 	npmBodyLimit = 256 << 10
 	npmTimeout   = 30 * time.Second
-	// versionPartMax 是版本号每一段的上限，防止异常的大版本号把声明的版本顶上去后再也降不回来。
-	versionPartMax = 999
+	// DefaultVersionTableURL 是核对表的默认地址：仓库 main 分支上的文件，流水线核对过新版本后提交到这里。
+	DefaultVersionTableURL = "https://raw.githubusercontent.com/shiceai/codex2api/main/internal/codex/client-versions.json"
 )
 
-// npmPlatforms 是正式发布必须带齐的平台包：optionalDependencies 里 @openai/codex-<平台> 是
-// npm:@openai/codex@<版本>-<平台>。缺了或对不上说明不是同一次完整的官方发布，不跟。
-var npmPlatforms = []string{"darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64"}
-
-// npmClient 查 npm：不跟随跳转（只认官方地址的直接回答），走环境变量里的全局代理。
+// npmClient 查 npm 和核对表：不跟随跳转（只认地址的直接回答），走环境变量里的全局代理。
 var npmClient = &http.Client{
 	Timeout:       npmTimeout,
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+var (
+	//go:embed client-shape.json
+	clientShapeRaw []byte
+	//go:embed client-versions.json
+	clientVersionsRaw []byte
+
+	// shapeID 是本程序请求形态的摘要（基准的 clientshape.Shape.ID），核对表里只认这个摘要的版本。
+	shapeID = mustShape(clientShapeRaw).ID()
+	// builtinTable 是内置的核对表，builtinVersion 是其中和本程序形态一致的最新版本（声明的版本不低于它）。
+	builtinTable   = mustTable(clientVersionsRaw)
+	builtinVersion = mustNewest(builtinTable)
+)
+
+func mustShape(raw []byte) clientshape.Shape {
+	s, err := clientshape.Parse(raw)
+	if err != nil {
+		panic("codex: 内置的 client-shape.json 无效：" + err.Error())
+	}
+	return s
+}
+
+func mustTable(raw []byte) clientshape.Table {
+	t, err := clientshape.ParseTable(raw)
+	if err != nil {
+		panic("codex: 内置的 client-versions.json 无效：" + err.Error())
+	}
+	return t
+}
+
+func mustNewest(t clientshape.Table) string {
+	v := t.Newest(shapeID)
+	if v == "" {
+		panic("codex: 内置的 client-versions.json 里没有形态 " + shapeID + " 的版本")
+	}
+	return v
+}
+
+// officialVersion 是最近一次查到的 npm 正式版，和它从什么时候起比声明的版本新（跟上了为零）。
+type officialVersion struct {
+	version string
+	since   time.Time
 }
 
 // ClientVersion 是现在对上游声明的客户端版本。
@@ -41,36 +85,75 @@ func (a *Adapter) ClientVersion() string {
 	if v := a.version.Load(); v != nil {
 		return *v
 	}
-	return baseClientVersion
+	return builtinVersion
 }
 
-// CheckVersion 查一次 npm 上的正式版，比现在声明的新就换用。
+// CheckVersion 拉一次核对表，有形态一致的更新版本就换用；再查 npm 上的正式版，用来显示和提示落后。
 func (a *Adapter) CheckVersion(ctx context.Context) (string, error) {
+	var errs []error
+	if !a.VersionTableOff {
+		if t, err := a.fetchVersionTable(ctx); err != nil {
+			errs = append(errs, err)
+		} else if v := t.Newest(shapeID); v != "" {
+			if cur, changed := a.useVersion(v); changed {
+				slog.InfoContext(ctx, "换用核对过的官方 Codex CLI 版本", "version", cur)
+			}
+		}
+	}
 	latest, err := a.fetchLatestVersion(ctx)
 	if err != nil {
-		return "", err
+		errs = append(errs, err)
+	} else {
+		a.noteOfficial(latest)
 	}
-	cur, changed := a.useVersion(latest)
-	if changed {
-		slog.InfoContext(ctx, "跟进官方 Codex CLI 版本", "version", cur)
+	cur := a.ClientVersion()
+	note := "请求声明 " + cur
+	if latest != "" {
+		note = "官方最新 " + latest + "，请求声明 " + cur
+		if clientshape.Newer(latest, cur) {
+			note += "（新版本的请求形态还没核对）"
+		}
 	}
-	return "官方最新 " + latest + "，请求声明 " + cur, nil
+	return note, errors.Join(errs...)
 }
 
-// UseVersion 换用上次查到的版本（启动时从库里恢复）：比现在声明的旧或认不出时不换。
+// UseVersion 换用落了库的版本（启动时）：只认内置核对表里和本程序形态一致、又比现在新的。落库的版本可能出自换了
+// 请求形态之前的程序，内置表认不出的不换，等第一次 CheckVersion 拉到最新的核对表。
 func (a *Adapter) UseVersion(v string) {
-	a.useVersion(v)
+	if builtinTable.Has(v, shapeID) {
+		a.useVersion(v)
+	}
+}
+
+// VersionLag 返回最近查到的官方正式版，和它从什么时候起比声明的版本新（跟上了或还没查到时 since 为零）。
+func (a *Adapter) VersionLag() (latest string, since time.Time) {
+	if o := a.official.Load(); o != nil {
+		return o.version, o.since
+	}
+	return "", time.Time{}
+}
+
+// noteOfficial 记下查到的官方正式版：比声明的版本新时记下开始落后的时间（一直落后就沿用第一次的）。
+func (a *Adapter) noteOfficial(latest string) {
+	o := &officialVersion{version: latest}
+	if clientshape.Newer(latest, a.ClientVersion()) {
+		o.since = a.clock()
+		if old := a.official.Load(); old != nil && !old.since.IsZero() {
+			o.since = old.since
+		}
+	}
+	a.official.Store(o)
 }
 
 // useVersion 在 v 比现在声明的新时换用，返回换后声明的版本和是否换了。
 func (a *Adapter) useVersion(v string) (string, bool) {
 	for {
 		old := a.version.Load()
-		cur := baseClientVersion
+		cur := builtinVersion
 		if old != nil {
 			cur = *old
 		}
-		if !versionNewer(v, cur) {
+		if !clientshape.Newer(v, cur) {
 			return cur, false
 		}
 		if a.version.CompareAndSwap(old, &v) {
@@ -79,94 +162,61 @@ func (a *Adapter) useVersion(v string) (string, bool) {
 	}
 }
 
+// fetchVersionTable 拉核对表（VersionTableURL，空用 DefaultVersionTableURL）并校验。
+func (a *Adapter) fetchVersionTable(ctx context.Context) (clientshape.Table, error) {
+	u := a.VersionTableURL
+	if u == "" {
+		u = DefaultVersionTableURL
+	}
+	raw, err := getSmall(ctx, u, clientshape.TableBytes)
+	if err != nil {
+		return clientshape.Table{}, fmt.Errorf("codex: 核对表：%w", err)
+	}
+	t, err := clientshape.ParseTable(raw)
+	if err != nil {
+		return clientshape.Table{}, fmt.Errorf("codex: 核对表：%w", err)
+	}
+	return t, nil
+}
+
 // fetchLatestVersion 取 npm 上 @openai/codex 的 latest，校验后返回版本号。
 func (a *Adapter) fetchLatestVersion(ctx context.Context) (string, error) {
 	u := npmLatestURL
 	if a.registry != "" {
 		u = a.registry
 	}
+	raw, err := getSmall(ctx, u, npmBodyLimit)
+	if err != nil {
+		return "", fmt.Errorf("codex: npm: %w", err)
+	}
+	v, err := clientshape.ParseRelease(raw)
+	if err != nil {
+		return "", fmt.Errorf("codex: npm: %w", err)
+	}
+	return v, nil
+}
+
+// getSmall 取一个不超过 limit 字节的 JSON 文档。
+func getSmall(ctx context.Context, u string, limit int) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
 	resp, err := npmClient.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("codex: npm: %w", err)
+		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("codex: npm: HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, npmBodyLimit+1))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
 	if err != nil {
-		return "", fmt.Errorf("codex: npm: %w", err)
+		return nil, err
 	}
-	if len(raw) > npmBodyLimit {
-		return "", fmt.Errorf("codex: npm: response over %d bytes", npmBodyLimit)
+	if len(raw) > limit {
+		return nil, fmt.Errorf("response over %d bytes", limit)
 	}
-	return parseNPMRelease(raw)
-}
-
-// parseNPMRelease 从 latest 文档取版本号：包名对、版本是不超过 versionPartMax 的正式版（没有预发布、构建后缀）、
-// 各平台包指向同一个版本。
-func parseNPMRelease(raw []byte) (string, error) {
-	var doc struct {
-		Name     string            `json:"name"`
-		Version  string            `json:"version"`
-		Optional map[string]string `json:"optionalDependencies"`
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return "", fmt.Errorf("codex: npm: decode: %w", err)
-	}
-	if doc.Name != npmPackage {
-		return "", fmt.Errorf("codex: npm: package %q", doc.Name)
-	}
-	if _, ok := parseVersion(doc.Version); !ok {
-		return "", fmt.Errorf("codex: npm: version %q is not a plain release", doc.Version)
-	}
-	for _, p := range npmPlatforms {
-		if doc.Optional[npmPackage+"-"+p] != "npm:"+npmPackage+"@"+doc.Version+"-"+p {
-			return "", fmt.Errorf("codex: npm: platform package %s does not match %s", p, doc.Version)
-		}
-	}
-	return doc.Version, nil
-}
-
-// parseVersion 解析"主.次.修订"的正式版本号，每段是不带前导零、不超过 versionPartMax 的十进制数。
-func parseVersion(v string) ([3]int, bool) {
-	var out [3]int
-	parts := strings.Split(v, ".")
-	if len(parts) != 3 {
-		return out, false
-	}
-	for i, p := range parts {
-		if p == "" || len(p) > 1 && p[0] == '0' || strings.TrimLeft(p, "0123456789") != "" {
-			return out, false
-		}
-		n, err := strconv.Atoi(p)
-		if err != nil || n > versionPartMax {
-			return out, false
-		}
-		out[i] = n
-	}
-	return out, true
-}
-
-// versionNewer 判断 a 是否比 b 新；认不出的版本号不算新。
-func versionNewer(a, b string) bool {
-	va, ok := parseVersion(a)
-	if !ok {
-		return false
-	}
-	vb, ok := parseVersion(b)
-	if !ok {
-		return true
-	}
-	for i := range va {
-		if va[i] != vb[i] {
-			return va[i] > vb[i]
-		}
-	}
-	return false
+	return raw, nil
 }

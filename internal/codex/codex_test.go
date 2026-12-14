@@ -127,7 +127,7 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, body)
 	case "/backend-api/codex/models":
 		f.lastHeader = r.Header.Clone()
-		if r.URL.Query().Get("client_version") != baseClientVersion {
+		if r.URL.Query().Get("client_version") != builtinVersion {
 			f.t.Errorf("模型目录没带 client_version：%s", r.URL.RawQuery)
 		}
 		w.Header().Set("Etag", `W/"m1"`)
@@ -408,7 +408,7 @@ func TestSend(t *testing.T) {
 	}
 	h := f.lastHeader
 	for k, want := range map[string]string{"Authorization": "Bearer at-live", "Chatgpt-Account-Id": "acct-1", "Originator": clientOriginator,
-		"Version": "", "User-Agent": "codex_exec/" + baseClientVersion + " (Debian 12.0.0; x86_64) xterm-256color (codex_exec; " + baseClientVersion + ")", "Accept": "text/event-stream", "Content-Encoding": "zstd",
+		"Version": "", "User-Agent": "codex_exec/" + builtinVersion + " (Debian 12.0.0; x86_64) xterm-256color (codex_exec; " + builtinVersion + ")", "Accept": "text/event-stream", "Content-Encoding": "zstd",
 		"X-Codex-Installation-Id": "inst-1", "X-Codex-Routing-Hint": "model=gpt-5.5;tier=priority"} {
 		if got := h.Get(k); got != want {
 			t.Errorf("请求头 %s = %q，应为 %q", k, got, want)

@@ -34,7 +34,8 @@ ships with an admin console. It belongs to the same family as [AGY2API](https://
 - **Requests that match the official Codex CLI**: the TLS handshake replays the raw ClientHello captured from the official CLI
   on Linux, Windows and macOS, with the same JA4 as the CLI, pinned by offline regression tests; request header names, case and
   order on HTTP/1.1, the WebSocket handshake, body compression and cookies follow the captures too, and connections are used the
-  way the CLI uses them; the client version follows official releases. Details and how to verify are in the
+  way the CLI uses them; the client version follows official releases, switching only after a scheduled offline capture confirms
+  the new release sends requests of the same shape. Details and how to verify are in the
   [request shape](docs/api.md#请求形态) section (in Chinese)
 - **The Codex CLI runs as is**: WebSocket on both the client and the upstream side, sending only the new part of the
   conversation; prewarming, the model catalog, the image tool and subagents all work, and subagents stay on their main
@@ -239,7 +240,7 @@ Common environment variables, set in `.env`; the full list is in the [deployment
 | `CODEX2API_ADMIN_ALLOW` | Only these IPs may reach the admin console (IPs or CIDRs, comma-separated) | Unrestricted |
 | `CODEX2API_TRUSTED_PROXIES` | Trusted reverse proxies; client IPs are taken only from them | Loopback and private addresses |
 | `CODEX2API_LOG_LEVEL` | Log level: `debug`, `info`, `warn`, `error` | `info` |
-| `CODEX2API_UPDATE` | Online upgrades: checks for new versions daily and when the admin console opens; `off` disables it (no GitHub access) | On |
+| `CODEX2API_UPDATE` | Online upgrades: checks for new versions daily and when the admin console opens; `off` disables it | On |
 
 ## Building from source
 

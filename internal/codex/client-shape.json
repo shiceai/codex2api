@@ -1,0 +1,577 @@
+{
+  "tls": {
+    "http": {
+      "ja4": "t13d301100_1d37bd780c83_8e6e362c5eac",
+      "legacy_version": "0303",
+      "session_id_len": 32,
+      "ciphers": [
+        "1302",
+        "1303",
+        "1301",
+        "c02c",
+        "c030",
+        "009f",
+        "cca9",
+        "cca8",
+        "ccaa",
+        "c02b",
+        "c02f",
+        "009e",
+        "c024",
+        "c028",
+        "006b",
+        "c023",
+        "c027",
+        "0067",
+        "c00a",
+        "c014",
+        "0039",
+        "c009",
+        "c013",
+        "0033",
+        "009d",
+        "009c",
+        "003d",
+        "003c",
+        "0035",
+        "002f"
+      ],
+      "compression": "00",
+      "extensions": [
+        {
+          "type": "ff01 renegotiation_info",
+          "data": "00"
+        },
+        {
+          "type": "0000 server_name",
+          "data": "000e00000b636861746770742e636f6d"
+        },
+        {
+          "type": "000b ec_point_formats",
+          "data": "0100"
+        },
+        {
+          "type": "000a supported_groups",
+          "data": "001011ec001d0017001e0018001901000101"
+        },
+        {
+          "type": "0023 session_ticket",
+          "data": "len=0"
+        },
+        {
+          "type": "0016 encrypt_then_mac",
+          "data": ""
+        },
+        {
+          "type": "0017 extended_master_secret",
+          "data": ""
+        },
+        {
+          "type": "000d signature_algorithms",
+          "data": "003409050906090404030503060308070808081a081b081c0809080a080b080408050806040105010601030303010302040205020602"
+        },
+        {
+          "type": "002b supported_versions",
+          "data": "0403040303"
+        },
+        {
+          "type": "002d psk_key_exchange_modes",
+          "data": "0101"
+        },
+        {
+          "type": "0033 key_share",
+          "data": "shares=11ec/1216,001d/32"
+        }
+      ]
+    },
+    "ws": {
+      "ja4": "t13d101000_61a7ad8aa9b6_0d308c48d2a3",
+      "legacy_version": "0303",
+      "session_id_len": 32,
+      "ciphers": [
+        "1302",
+        "1301",
+        "1303",
+        "c02c",
+        "c02b",
+        "cca9",
+        "c030",
+        "c02f",
+        "cca8",
+        "00ff"
+      ],
+      "compression": "00",
+      "shuffled": true,
+      "extensions": [
+        {
+          "type": "0000 server_name",
+          "data": "000e00000b636861746770742e636f6d"
+        },
+        {
+          "type": "0005 status_request",
+          "data": "0100000000"
+        },
+        {
+          "type": "000a supported_groups",
+          "data": "000811ec001d00170018"
+        },
+        {
+          "type": "000b ec_point_formats",
+          "data": "0100"
+        },
+        {
+          "type": "000d signature_algorithms",
+          "data": "001a0503040306030807080608050804060105010401090409050906"
+        },
+        {
+          "type": "0017 extended_master_secret",
+          "data": ""
+        },
+        {
+          "type": "0023 session_ticket",
+          "data": "len=0"
+        },
+        {
+          "type": "002b supported_versions",
+          "data": "0403040303"
+        },
+        {
+          "type": "002d psk_key_exchange_modes",
+          "data": "0101"
+        },
+        {
+          "type": "0033 key_share",
+          "data": "shares=11ec/1216,001d/32"
+        }
+      ]
+    }
+  },
+  "requests": {
+    "models": {
+      "method": "GET",
+      "host": "chatgpt.com",
+      "path": "/backend-api/codex/models",
+      "query": [
+        "client_version"
+      ],
+      "headers": [
+        {
+          "name": "version",
+          "value": "{version}"
+        },
+        {
+          "name": "authorization",
+          "value": "*"
+        },
+        {
+          "name": "chatgpt-account-id",
+          "value": "*"
+        },
+        {
+          "name": "originator",
+          "value": "codex_exec"
+        },
+        {
+          "name": "user-agent",
+          "value": "codex_exec/{version} ({os}; {arch}) {terminal}"
+        },
+        {
+          "name": "accept",
+          "value": "*/*"
+        },
+        {
+          "name": "accept-encoding",
+          "value": "zstd,gzip"
+        },
+        {
+          "name": "host",
+          "value": "chatgpt.com"
+        }
+      ]
+    },
+    "refresh": {
+      "method": "POST",
+      "host": "auth.openai.com",
+      "path": "/oauth/token",
+      "headers": [
+        {
+          "name": "content-type",
+          "value": "application/json"
+        },
+        {
+          "name": "originator",
+          "value": "codex_exec"
+        },
+        {
+          "name": "user-agent",
+          "value": "codex_exec/{version} ({os}; {arch}) {terminal}"
+        },
+        {
+          "name": "accept",
+          "value": "*/*"
+        },
+        {
+          "name": "accept-encoding",
+          "value": "zstd,gzip"
+        },
+        {
+          "name": "host",
+          "value": "auth.openai.com"
+        },
+        {
+          "name": "content-length",
+          "value": "*"
+        }
+      ],
+      "body": [
+        "client_id",
+        "grant_type",
+        "refresh_reason",
+        "refresh_token"
+      ]
+    },
+    "responses": {
+      "method": "POST",
+      "host": "chatgpt.com",
+      "path": "/backend-api/codex/responses",
+      "headers": [
+        {
+          "name": "x-codex-exclude-stream-fields",
+          "value": "delta.sequence_number,reasoning.added.encrypted_content"
+        },
+        {
+          "name": "x-codex-exclude",
+          "value": "tools,usage.attribution"
+        },
+        {
+          "name": "x-codex-beta-features",
+          "value": "remote_compaction_v2"
+        },
+        {
+          "name": "x-codex-window-id",
+          "value": "*"
+        },
+        {
+          "name": "x-codex-turn-metadata",
+          "value": "*"
+        },
+        {
+          "name": "x-openai-internal-codex-responses-lite",
+          "value": "true"
+        },
+        {
+          "name": "x-codex-routing-hint",
+          "value": "*"
+        },
+        {
+          "name": "x-codex-installation-id",
+          "value": "*"
+        },
+        {
+          "name": "x-client-request-id",
+          "value": "*"
+        },
+        {
+          "name": "session-id",
+          "value": "*"
+        },
+        {
+          "name": "thread-id",
+          "value": "*"
+        },
+        {
+          "name": "accept",
+          "value": "text/event-stream"
+        },
+        {
+          "name": "content-encoding",
+          "value": "zstd"
+        },
+        {
+          "name": "content-type",
+          "value": "application/json"
+        },
+        {
+          "name": "authorization",
+          "value": "*"
+        },
+        {
+          "name": "chatgpt-account-id",
+          "value": "*"
+        },
+        {
+          "name": "originator",
+          "value": "codex_exec"
+        },
+        {
+          "name": "user-agent",
+          "value": "codex_exec/{version} ({os}; {arch}) {terminal} (codex_exec; {version})"
+        },
+        {
+          "name": "accept-encoding",
+          "value": "zstd,gzip"
+        },
+        {
+          "name": "cookie",
+          "value": "*"
+        },
+        {
+          "name": "host",
+          "value": "chatgpt.com"
+        },
+        {
+          "name": "content-length",
+          "value": "*"
+        }
+      ],
+      "body": [
+        "model",
+        "stream",
+        "input",
+        "tool_choice",
+        "parallel_tool_calls",
+        "reasoning",
+        "reasoning.context",
+        "reasoning.effort",
+        "store",
+        "include",
+        "prompt_cache_key",
+        "text",
+        "text.verbosity",
+        "client_metadata",
+        "client_metadata.guardian_credits_requested",
+        "client_metadata.root_turn_id",
+        "client_metadata.session_id",
+        "client_metadata.thread_id",
+        "client_metadata.turn_id",
+        "client_metadata.x-codex-installation-id",
+        "client_metadata.x-codex-turn-metadata",
+        "client_metadata.x-codex-window-id"
+      ],
+      "frame": "28b52ffd0058"
+    },
+    "responses_fallback": {
+      "method": "POST",
+      "host": "chatgpt.com",
+      "path": "/backend-api/codex/responses",
+      "headers": [
+        {
+          "name": "version",
+          "value": "{version}"
+        },
+        {
+          "name": "x-codex-exclude-stream-fields",
+          "value": "delta.sequence_number,reasoning.added.encrypted_content"
+        },
+        {
+          "name": "x-codex-exclude",
+          "value": "tools,usage.attribution"
+        },
+        {
+          "name": "x-codex-beta-features",
+          "value": "remote_compaction_v2"
+        },
+        {
+          "name": "x-codex-window-id",
+          "value": "*"
+        },
+        {
+          "name": "x-codex-turn-metadata",
+          "value": "*"
+        },
+        {
+          "name": "x-openai-internal-codex-responses-lite",
+          "value": "true"
+        },
+        {
+          "name": "x-codex-routing-hint",
+          "value": "*"
+        },
+        {
+          "name": "x-codex-installation-id",
+          "value": "*"
+        },
+        {
+          "name": "x-client-request-id",
+          "value": "*"
+        },
+        {
+          "name": "session-id",
+          "value": "*"
+        },
+        {
+          "name": "thread-id",
+          "value": "*"
+        },
+        {
+          "name": "accept",
+          "value": "text/event-stream"
+        },
+        {
+          "name": "content-encoding",
+          "value": "zstd"
+        },
+        {
+          "name": "content-type",
+          "value": "application/json"
+        },
+        {
+          "name": "authorization",
+          "value": "*"
+        },
+        {
+          "name": "chatgpt-account-id",
+          "value": "*"
+        },
+        {
+          "name": "originator",
+          "value": "codex_exec"
+        },
+        {
+          "name": "user-agent",
+          "value": "codex_exec/{version} ({os}; {arch}) {terminal} (codex_exec; {version})"
+        },
+        {
+          "name": "accept-encoding",
+          "value": "zstd,gzip"
+        },
+        {
+          "name": "cookie",
+          "value": "*"
+        },
+        {
+          "name": "host",
+          "value": "chatgpt.com"
+        },
+        {
+          "name": "content-length",
+          "value": "*"
+        }
+      ],
+      "body": [
+        "model",
+        "stream",
+        "input",
+        "tool_choice",
+        "parallel_tool_calls",
+        "reasoning",
+        "reasoning.context",
+        "reasoning.effort",
+        "store",
+        "include",
+        "prompt_cache_key",
+        "text",
+        "text.verbosity",
+        "client_metadata",
+        "client_metadata.guardian_credits_requested",
+        "client_metadata.root_turn_id",
+        "client_metadata.session_id",
+        "client_metadata.thread_id",
+        "client_metadata.turn_id",
+        "client_metadata.x-codex-installation-id",
+        "client_metadata.x-codex-turn-metadata",
+        "client_metadata.x-codex-window-id"
+      ],
+      "frame": "28b52ffd0058"
+    },
+    "responses_ws": {
+      "method": "GET",
+      "host": "chatgpt.com",
+      "path": "/backend-api/codex/responses",
+      "headers": [
+        {
+          "name": "Host",
+          "value": "chatgpt.com"
+        },
+        {
+          "name": "Connection",
+          "value": "Upgrade"
+        },
+        {
+          "name": "Upgrade",
+          "value": "websocket"
+        },
+        {
+          "name": "Sec-WebSocket-Version",
+          "value": "13"
+        },
+        {
+          "name": "Sec-WebSocket-Key",
+          "value": "*"
+        },
+        {
+          "name": "cookie",
+          "value": "*"
+        },
+        {
+          "name": "chatgpt-account-id",
+          "value": "*"
+        },
+        {
+          "name": "authorization",
+          "value": "*"
+        },
+        {
+          "name": "user-agent",
+          "value": "codex_exec/{version} ({os}; {arch}) {terminal} (codex_exec; {version})"
+        },
+        {
+          "name": "originator",
+          "value": "codex_exec"
+        },
+        {
+          "name": "version",
+          "value": "{version}"
+        },
+        {
+          "name": "x-codex-exclude-stream-fields",
+          "value": "delta.sequence_number,reasoning.added.encrypted_content"
+        },
+        {
+          "name": "x-codex-exclude",
+          "value": "tools,usage.attribution"
+        },
+        {
+          "name": "x-codex-beta-features",
+          "value": "remote_compaction_v2"
+        },
+        {
+          "name": "x-client-request-id",
+          "value": "*"
+        },
+        {
+          "name": "session-id",
+          "value": "*"
+        },
+        {
+          "name": "thread-id",
+          "value": "*"
+        },
+        {
+          "name": "x-codex-window-id",
+          "value": "*"
+        },
+        {
+          "name": "x-codex-turn-metadata",
+          "value": "*"
+        },
+        {
+          "name": "x-codex-routing-hint",
+          "value": "*"
+        },
+        {
+          "name": "openai-beta",
+          "value": "responses_websockets=2026-02-06"
+        },
+        {
+          "name": "x-codex-installation-id",
+          "value": "*"
+        },
+        {
+          "name": "sec-websocket-extensions",
+          "value": "permessage-deflate; client_max_window_bits"
+        }
+      ]
+    }
+  }
+}

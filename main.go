@@ -64,7 +64,7 @@ func main() {
 // run 启动服务，直到收到退出信号或需要重启（在线升级、撤销），关停后返回是否要重启。
 func run(cfg config.Config) (restart bool) {
 	// 上游默认是 Codex；开发联调时可以接内置模拟上游（同进程另起一个假上游，适配指向它）。
-	var up upstream.Upstream = &codex.Adapter{}
+	var up upstream.Upstream = &codex.Adapter{VersionTableURL: cfg.ClientVersionsURL, VersionTableOff: !cfg.ClientVersions}
 	if cfg.EmbedMock {
 		base := startMockUpstream(cfg.MockAddr)
 		up = &mockupstream.Adapter{Base: base}

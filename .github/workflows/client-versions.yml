@@ -1,0 +1,70 @@
+# 定时核对官方 Codex CLI 的新版本（见 scripts/refresh-client-versions.sh）：npm 上有新的正式版时，在断网的容器里用假凭据
+# 离线实抓请求形态，和基准（internal/codex/client-shape.json）一致就把版本记进核对表（internal/codex/client-versions.json）
+# 并提交到 main，运行中的实例每小时拉取这个文件，换用核对过的新版本。形态不同时实抓任务失败（GitHub 发邮件通知），
+# 运行摘要里是差异，核对表不动：改代码和基准后发版。
+# 运行 CLI 的实抓任务只有读权限；提交任务不运行 CLI，只拿版本号，到 npm 再核对一遍后记表。第三方 Action 按提交 SHA
+# 固定，注释里是对应版本。
+
+name: Client versions
+
+on:
+  schedule:
+    - cron: '41 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: client-versions
+  cancel-in-progress: false
+
+jobs:
+  capture:
+    name: 实抓核对
+    if: github.repository == 'shiceai/codex2api'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.capture.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: 有新版本就实抓
+        id: capture
+        run: bash scripts/refresh-client-versions.sh capture
+
+  record:
+    name: 记进核对表
+    needs: capture
+    if: needs.capture.outputs.version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: 记表
+        env:
+          VERSION: ${{ needs.capture.outputs.version }}
+        run: bash scripts/refresh-client-versions.sh record "$VERSION"
+      - name: 有变更则提交
+        env:
+          VERSION: ${{ needs.capture.outputs.version }}
+        run: |
+          if git diff --quiet -- internal/codex/client-versions.json; then
+            echo "无变更"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add internal/codex/client-versions.json
+          git commit -m "chore(codex): verify client version $VERSION"
+          git push

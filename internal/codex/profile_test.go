@@ -6,21 +6,18 @@ package codex
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/binary"
-	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"sort"
 	"strings"
 	"testing"
 	"time"
 
 	utls "github.com/refraction-networking/utls"
 
+	"github.com/shiceai/codex2api/internal/codex/clientshape"
 	"github.com/shiceai/codex2api/internal/outbound"
 	"github.com/shiceai/codex2api/internal/upstream"
 )
@@ -120,12 +117,12 @@ func TestCapturedUserAgent(t *testing.T) {
 // TestClientProfilesUserAgent 核对给管理端的画像列表带生成请求的 UA，版本跟着现在声明的客户端版本。
 func TestClientProfilesUserAgent(t *testing.T) {
 	a := &Adapter{}
-	a.UseVersion("0.177.1")
 	ps := a.ClientProfiles()
 	if len(ps) != len(clientProfiles) {
 		t.Fatalf("画像数 = %d，应为 %d", len(ps), len(clientProfiles))
 	}
-	want := "codex_exec/0.177.1 (Windows 10.0.22631; x86_64) xterm-256color (codex_exec; 0.177.1)"
+	v := a.ClientVersion()
+	want := "codex_exec/" + v + " (Windows 10.0.22631; x86_64) xterm-256color (codex_exec; " + v + ")"
 	for _, p := range ps {
 		if p.ID == "windows-cli" && p.UserAgent != want {
 			t.Errorf("windows-cli 的 UA = %q，应为 %q", p.UserAgent, want)
@@ -201,173 +198,13 @@ func TestAccountProfileRoundTrip(t *testing.T) {
 	}
 }
 
-// 以下是算 JA4 要用的最小 ClientHello 解析，照搬抓包工具里的实现（JA3、形状等这里用不上，省掉）。
-
-func isGREASE(v uint16) bool { return v&0x0f0f == 0x0a0a && v>>8 == v&0xff }
-
-func u16list(b []byte) []uint16 {
-	var out []uint16
-	for i := 0; i+1 < len(b); i += 2 {
-		out = append(out, binary.BigEndian.Uint16(b[i:]))
-	}
-	return out
-}
-
-type helloExt struct {
-	typ  uint16
-	data []byte
-}
-
-type clientHello struct {
-	legacyVersion uint16
-	ciphers       []uint16
-	exts          []helloExt
-	sni           string
-	alpn          []string
-	versions      []uint16
-	sigAlgs       []uint16
-}
-
-func parseClientHello(msg []byte) (*clientHello, error) {
-	bad := errors.New("malformed ClientHello")
-	if len(msg) < 4 {
-		return nil, bad
-	}
-	b := msg[4:]
-	if len(b) < 2+32+1 {
-		return nil, bad
-	}
-	h := &clientHello{legacyVersion: binary.BigEndian.Uint16(b)}
-	b = b[34:]
-	sidLen := int(b[0])
-	if len(b) < 1+sidLen+2 {
-		return nil, bad
-	}
-	b = b[1+sidLen:]
-	n := int(binary.BigEndian.Uint16(b))
-	if len(b) < 2+n+1 {
-		return nil, bad
-	}
-	for i := 0; i+1 < n; i += 2 {
-		h.ciphers = append(h.ciphers, binary.BigEndian.Uint16(b[2+i:]))
-	}
-	b = b[2+n:]
-	cn := int(b[0])
-	if len(b) < 1+cn {
-		return nil, bad
-	}
-	b = b[1+cn:]
-	if len(b) < 2 {
-		return h, nil
-	}
-	b = b[2:]
-	for len(b) >= 4 {
-		typ := binary.BigEndian.Uint16(b)
-		l := int(binary.BigEndian.Uint16(b[2:]))
-		if len(b) < 4+l {
-			return nil, bad
-		}
-		data := b[4 : 4+l]
-		h.exts = append(h.exts, helloExt{typ, data})
-		switch typ {
-		case 0: // server_name
-			if len(data) >= 5 {
-				sl := int(binary.BigEndian.Uint16(data[3:]))
-				if len(data) >= 5+sl {
-					h.sni = string(data[5 : 5+sl])
-				}
-			}
-		case 16: // ALPN
-			if len(data) >= 2 {
-				for p := data[2:]; len(p) > 0 && len(p) >= 1+int(p[0]); p = p[1+int(p[0]):] {
-					h.alpn = append(h.alpn, string(p[1:1+int(p[0])]))
-				}
-			}
-		case 43: // supported_versions
-			if len(data) >= 1 {
-				h.versions = u16list(data[1:])
-			}
-		case 13: // signature_algorithms
-			if len(data) >= 2 {
-				h.sigAlgs = u16list(data[2:])
-			}
-		}
-		b = b[4+l:]
-	}
-	return h, nil
-}
-
-func (h *clientHello) extTypes() []uint16 {
-	out := make([]uint16, len(h.exts))
-	for i, e := range h.exts {
-		out[i] = e.typ
-	}
-	return out
-}
-
-func hex4(vs []uint16, skip func(uint16) bool) []string {
-	var out []string
-	for _, v := range vs {
-		if isGREASE(v) || (skip != nil && skip(v)) {
-			continue
-		}
-		out = append(out, fmt.Sprintf("%04x", v))
-	}
-	return out
-}
-
-func isAlnum(c byte) bool {
-	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
-}
-
-// ja4 算 ClientHello 的 JA4（TCP）。msg 是握手消息（从 0x01 开头，不含 TLS 记录头）。
+// ja4 算 ClientHello 握手消息（从 0x01 开始，不含记录头）的 JA4，解析不了时返回说明（让比较失败）。
 func ja4(msg []byte) string {
-	h, err := parseClientHello(msg)
+	s, err := clientshape.JA4(msg)
 	if err != nil {
 		return "parse-error: " + err.Error()
 	}
-	ver := h.legacyVersion
-	for _, v := range h.versions {
-		if !isGREASE(v) && v > ver {
-			ver = v
-		}
-	}
-	vs := map[uint16]string{0x0304: "13", 0x0303: "12", 0x0302: "11", 0x0301: "10", 0x0300: "s3"}[ver]
-	if vs == "" {
-		vs = "00"
-	}
-	sni := "i"
-	if h.sni != "" {
-		sni = "d"
-	}
-	ciphers := hex4(h.ciphers, nil)
-	exts := hex4(h.extTypes(), nil)
-	alpn := "00"
-	if len(h.alpn) > 0 && h.alpn[0] != "" {
-		a := h.alpn[0]
-		first, last := a[0], a[len(a)-1]
-		if isAlnum(first) && isAlnum(last) {
-			alpn = string([]byte{first, last})
-		} else {
-			hx := hex.EncodeToString([]byte(a))
-			alpn = string([]byte{hx[0], hx[len(hx)-1]})
-		}
-	}
-	a := fmt.Sprintf("t%s%s%02d%02d%s", vs, sni, min(len(ciphers), 99), min(len(exts), 99), alpn)
-	sorted := func(s []string) []string { c := append([]string(nil), s...); sort.Strings(c); return c }
-	cb := strings.Join(sorted(ciphers), ",")
-	ec := strings.Join(sorted(hex4(h.extTypes(), func(v uint16) bool { return v == 0 || v == 16 })), ",")
-	if sa := hex4(h.sigAlgs, nil); len(sa) > 0 {
-		ec += "_" + strings.Join(sa, ",")
-	}
-	hash := func(s string) string {
-		if s == "" {
-			return "000000000000"
-		}
-		sum := sha256.Sum256([]byte(s))
-		return hex.EncodeToString(sum[:])[:12]
-	}
-	return a + "_" + hash(cb) + "_" + hash(ec)
+	return s
 }
 
 // WebSocket 的 rustls 指纹经出口真正拨号时，每条连接都换一个扩展顺序（和官方 rustls 一样），JA4 不变；HTTP 的 OpenSSL
@@ -416,11 +253,11 @@ func TestFingerprintOrderPerConnection(t *testing.T) {
 			if got := ja4(msg); got != want {
 				t.Fatalf("JA4 = %s，应为 %s", got, want)
 			}
-			h, err := parseClientHello(msg)
+			order, err := clientshape.ExtensionOrder(msg)
 			if err != nil {
 				t.Fatal(err)
 			}
-			seen[fmt.Sprint(h.extTypes())] = true
+			seen[fmt.Sprint(order)] = true
 		}
 		return len(seen)
 	}
@@ -468,7 +305,7 @@ func TestModelsRequestShape(t *testing.T) {
 	}
 	h := f.lastHeader
 	for k, want := range map[string]string{"Accept": "*/*", "Accept-Encoding": "zstd,gzip", "Originator": clientOriginator,
-		"Version": baseClientVersion, "Chatgpt-Account-Id": "acct"} {
+		"Version": builtinVersion, "Chatgpt-Account-Id": "acct"} {
 		if got := h.Get(k); got != want {
 			t.Errorf("%s = %q，应为 %q", k, got, want)
 		}
@@ -524,7 +361,7 @@ func TestTokenRequestShapes(t *testing.T) {
 	}
 	h := f.tokenHeader
 	for k, v := range map[string]string{"Content-Type": "application/json", "Originator": clientOriginator, "Accept": "*/*",
-		"Accept-Encoding": "zstd,gzip", "User-Agent": defaultProfile().userAgent(baseClientVersion, false),
+		"Accept-Encoding": "zstd,gzip", "User-Agent": defaultProfile().userAgent(builtinVersion, false),
 		"Authorization": "", "Chatgpt-Account-Id": ""} {
 		if got := h.Get(k); got != v {
 			t.Errorf("刷新请求头 %s = %q，应为 %q", k, got, v)

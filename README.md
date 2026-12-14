@@ -32,7 +32,8 @@ OpenAI SDK 等客户端可以直接接入；用量按 OpenAI 官方价估算费�
 
 - **和官方 Codex CLI 一致的请求**：TLS 握手按官方 CLI 在 Linux、Windows、macOS 上实抓的原始 ClientHello 复刻，JA4 和
   官方一致，有离线回归测试锁住；HTTP/1.1 请求头的名字、大小写和顺序，WebSocket 握手、请求体压缩和 Cookie 也照实抓，
-  连接的用法和官方相同；客户端版本跟着官方正式版走。细节和核对方法见[请求形态](docs/api.md#请求形态)
+  连接的用法和官方相同；客户端版本跟着官方正式版走，新版本先由定时任务离线实抓、核对请求形态没变才换用。细节和核对方法
+  见[请求形态](docs/api.md#请求形态)
 - **Codex CLI 原样接入**：客户端和上游两边都能走 WebSocket，只发新增的对话；预热、模型目录、生图工具、子代理都能用，
   子代理跟着主对话的账号
 - **按失败原因处理的号池**：过载时同号退避重试，限流和额度用完按恢复时间冷却，令牌被拒先刷新再判失效，内容被拦、
@@ -207,7 +208,7 @@ print(resp.output_text)
 | `CODEX2API_ADMIN_ALLOW` | 只允许这些 IP 访问管理端（IP 或 CIDR，逗号分隔） | 不限 |
 | `CODEX2API_TRUSTED_PROXIES` | 可信的反向代理，只认它们转发来的客户端 IP | 回环和内网地址 |
 | `CODEX2API_LOG_LEVEL` | 日志级别：`debug`、`info`、`warn`、`error` | `info` |
-| `CODEX2API_UPDATE` | 在线升级：每天和打开管理端时查新版本；`off` 关闭（不连 GitHub） | 开启 |
+| `CODEX2API_UPDATE` | 在线升级：每天和打开管理端时查新版本；`off` 关闭 | 开启 |
 
 ## 从源码构建
 

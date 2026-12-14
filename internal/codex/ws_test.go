@@ -230,7 +230,7 @@ func TestSendWebSocket(t *testing.T) {
 	}
 	h := f.handshakes[0]
 	for k, want := range map[string]string{"Authorization": "Bearer at-live", "Openai-Beta": wsBeta, "Sec-Websocket-Extensions": wsExtensions,
-		"Originator": clientOriginator, "Version": baseClientVersion, "X-Codex-Installation-Id": "inst-1", "X-Codex-Routing-Hint": "model=gpt-5.5"} {
+		"Originator": clientOriginator, "Version": builtinVersion, "X-Codex-Installation-Id": "inst-1", "X-Codex-Routing-Hint": "model=gpt-5.5"} {
 		if got := h.Get(k); got != want {
 			t.Errorf("握手头 %s = %q，应为 %q", k, got, want)
 		}
@@ -354,7 +354,7 @@ func TestSendWebSocketFallback(t *testing.T) {
 				t.Fatalf("应走 HTTP：posts=%d handshakes=%d", len(tc.f.posts), len(tc.f.handshakes))
 			}
 			// 开着 WebSocket 时改走 HTTP 也带 version，关了不带（实抓）。
-			want := baseClientVersion
+			want := builtinVersion
 			if !tc.req.WebSocket {
 				want = ""
 			}

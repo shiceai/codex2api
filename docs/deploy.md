@@ -238,7 +238,7 @@ CODEX2API_ADDR=127.0.0.1:8251,10.8.0.1:8251   # 10.8.0.1 换成本机的内网�
 - "撤销在线升级"删掉新程序，重启回到镜像或安装的程序的版本。新版本改过数据库结构时，旧版本可能不兼容；要完全回退，
   停服务后用 `backups/` 里的备份替换 `codex2api.db`（同时删掉 `codex2api.db-wal`、`codex2api.db-shm`）。
 - 支持 Linux、macOS 的 amd64、arm64。Windows 和自己编译的开发构建不支持，管理端会说明原因；Windows 上有新版本时给出下载链接。
-- `CODEX2API_UPDATE=off` 关闭：不连 GitHub，也不运行数据目录里在线升级的程序。连 GitHub 走 `HTTPS_PROXY`。
+- `CODEX2API_UPDATE=off` 关闭：不查新版本，也不运行数据目录里在线升级的程序。连 GitHub 走 `HTTPS_PROXY`。
 
 ## 卸载
 
@@ -282,7 +282,9 @@ Docker 是 `docker compose up -d`，`run.sh` 重新运行。
 | `CODEX2API_LOG_LEVEL` | 日志级别：`debug`、`info`、`warn`、`error`（debug 会记每次选号和上游响应） | `info` |
 | `CODEX2API_UPDATE` | 在线升级：每天和打开管理端时查新版本，管理端可以一键升级（见"在线升级"）；`off` 关闭 | 开启 |
 | `CODEX2API_PRICE_SYNC` | 每天从官方价格页同步模型价格，用来估算用量的费用；`off` 关闭（只用已同步的价格和手动设的价格） | 开启 |
-| `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` | 全局出口代理：没绑代理的账号、价格同步、官方版本检查和告警通知走它；账号单独绑的代理在管理端"代理"页配置 | 不设 |
+| `CODEX2API_CLIENT_VERSIONS` | 每小时从仓库拉客户端版本的核对表，请求声明的版本跟着换用，不用等发版（见[接口说明](api.md#请求形态)）；`off` 关闭（只用程序内置的核对表） | 开启 |
+| `CODEX2API_CLIENT_VERSIONS_URL` | 核对表的地址，连不上 GitHub 时可以换成自己的镜像 | 仓库 main 分支上的 `internal/codex/client-versions.json` |
+| `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` | 全局出口代理：没绑代理的账号、价格同步、官方版本检查（拉核对表、查 npm）和告警通知走它；账号单独绑的代理在管理端"代理"页配置 | 不设 |
 | `TZ` | 日志时区 | 系统时区（Docker 镜像里是 UTC） |
 | `CODEX2API_ALLOW_NO_ADMIN_AUTH` | 跳过管理端鉴权，只用于本机开发 | `false` |
 | `CODEX2API_UPDATE_API` | 查新版本用的 GitHub API 地址，只用于测试，只能是本机地址 | `https://api.github.com` |

@@ -42,7 +42,7 @@ func TestSendImage(t *testing.T) {
 	}
 	h := f.lastHeader
 	for k, v := range map[string]string{"Authorization": "Bearer at-live", "Chatgpt-Account-Id": "acct-1", "Originator": clientOriginator,
-		"Version": "", "User-Agent": "codex_exec/" + baseClientVersion + " (Debian 12.0.0; x86_64) xterm-256color (codex_exec; " + baseClientVersion + ")",
+		"Version": "", "User-Agent": "codex_exec/" + builtinVersion + " (Debian 12.0.0; x86_64) xterm-256color (codex_exec; " + builtinVersion + ")",
 		"Accept": "*/*", "Content-Type": "application/json", "Content-Encoding": "", "X-Codex-Image-Turn-Id": "turn-1",
 		"X-Openai-Actor-Authorization": "", "X-Codex-Installation-Id": "", "Cookie": ""} {
 		if got := h.Get(k); got != v {
@@ -65,7 +65,7 @@ func TestSendImage(t *testing.T) {
 	if f.imagePath != "/backend-api"+imageEditsPath || f.imageBody != strings.TrimSuffix(edit, "}")+`,"model":"gpt-image-2"}` {
 		t.Fatalf("改图请求：%s %s", f.imagePath, f.imageBody)
 	}
-	if f.lastHeader.Get("Version") != baseClientVersion || f.lastHeader.Get("Cookie") != "__cf_bm=img1" {
+	if f.lastHeader.Get("Version") != builtinVersion || f.lastHeader.Get("Cookie") != "__cf_bm=img1" {
 		t.Fatalf("改图请求头：version %q cookie %q", f.lastHeader.Get("Version"), f.lastHeader.Get("Cookie"))
 	}
 	if _, err := a.SendImage(context.Background(), hc, acc, "at-live", &upstream.Request{Op: upstream.OpImageGeneration,

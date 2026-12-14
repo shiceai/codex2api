@@ -13,7 +13,7 @@ Codex2API 把多个 Codex 账号（ChatGPT 账号的 Codex 额度）组成号池
 Anthropic Messages 接口，自带管理端。上游是官方 Codex CLI 使用的 ChatGPT 后端接口。
 
 **现状**：代码从 kiro2api v1.6.0 导入，Kiro 上游已拿掉，上游相关的部分收在 `internal/upstream` 接口后面。Codex 适配
-（`internal/codex`）已接上：导入、令牌刷新、模型目录、额度、HTTP 流式请求，请求形态还没用官方 CLI 实抓核对；
+（`internal/codex`）已接上：导入、令牌刷新、模型目录、额度、HTTP 和 WebSocket 请求，请求形态照官方 CLI 的实抓写，基准在 `internal/codex/client-shape.json`，代码和基准由测试绑定，新版本由流水线离线实抓核对；
 通用层的测试接内置的模拟上游（`internal/mockupstream`）。入站有 Responses、Chat Completions 和 Anthropic Messages，后两种经 `internal/convert` 转成 Responses；另有生图（OpenAI Images）。
 
 名称写法：界面（管理端、告警通知）和文档里指代产品时写 Codex2API；命令、路径、网址、仓库、程序、镜像、服务、文件名等标识符保持小写 codex2api。
@@ -56,15 +56,15 @@ Anthropic Messages 接口，自带管理端。上游是官方 Codex CLI 使用�
 | `internal/logx` | slog 初始化，按 ctx 自动附加请求 ID |
 | `internal/store` | SQLite 打开、迁移执行、DAO；数据库访问只在这里 |
 | `internal/outbound` | 对上游的出网：代理地址校验、按出口（直连或代理）复用连接的控制面和数据面客户端、代理故障和"请求没发出"的错误类型（没发出的可以安全换号重发） |
-| `internal/upstream` | 通用层看到的上游：适配实现的接口（凭据导入、取令牌、刷新模型目录和额度、发请求（带上客户端的请求头、对话标识、能否用 WebSocket 和最多等多久建连、客户端是不是 WebSocket，适配挑出要回给客户端的响应头）、失败分类，可选的登录添加（授权地址、换凭据）、凭据里指定的代理、测延迟地址、从生成响应头取额度、列出适配特有的失败分类、查官方客户端的最新版本、额度重置卡的列出和使用、生图和改图）、额度窗口、模型目录、通用失败分类和适配的处理建议（Advice）、Responses 事件流读取（错误事件、用量、首字时间、读取节奏）和非流式收集 |
-| `internal/codex` | Codex 上游适配：凭据导入（`auth.json`、token 三件套、单个令牌、PAT、别的网关导出的账号文件和里面指定的代理）、登录授权、令牌刷新和轮换、身份、套餐和订阅到期（令牌声明）、模型目录、额度窗口（含响应头里的主额度）、额度重置卡、生图和改图（Free 不能生图）、请求体改写和发请求（HTTP 是 zstd 压缩、SSE；WebSocket 按账号和对话复用连接、增量续接，用不了时改走 HTTP）、生成请求的 Cookie、失败分类、客户端版本（跟着 npm 上的正式版） |
+| `internal/upstream` | 通用层看到的上游：适配实现的接口（凭据导入、取令牌、刷新模型目录和额度、发请求（带上客户端的请求头、对话标识、能否用 WebSocket 和最多等多久建连、客户端是不是 WebSocket，适配挑出要回给客户端的响应头）、失败分类，可选的登录添加（授权地址、换凭据）、凭据里指定的代理、测延迟地址、从生成响应头取额度、列出适配特有的失败分类、查官方客户端的最新版本（和声明的版本落后多久）、额度重置卡的列出和使用、生图和改图）、额度窗口、模型目录、通用失败分类和适配的处理建议（Advice）、Responses 事件流读取（错误事件、用量、首字时间、读取节奏）和非流式收集 |
+| `internal/codex` | Codex 上游适配：凭据导入（`auth.json`、token 三件套、单个令牌、PAT、别的网关导出的账号文件和里面指定的代理）、登录授权、令牌刷新和轮换、身份、套餐和订阅到期（令牌声明）、模型目录、额度窗口（含响应头里的主额度）、额度重置卡、生图和改图（Free 不能生图）、请求体改写和发请求（HTTP 是 zstd 压缩、SSE；WebSocket 按账号和对话复用连接、增量续接，用不了时改走 HTTP）、生成请求的 Cookie、失败分类、客户端版本（只用核对表里请求形态和本程序一致的版本，核对表定时从仓库拉取；`clientshape` 是请求形态的归纳、基准和核对表的格式） |
 | `internal/relay` | 与入站协议无关的执行层：API Key 的并发和每分钟请求数（满了排队）、选号、会话粘性（客户端的子线程跟着主对话的账号）、经上游接口取令牌（按过期时间缓存，刷新后轮换的凭据落库，上游拒绝令牌时先强制刷新再判失效）和发请求、上游失败的处理决定（按通用分类和适配建议同号退避重试、冷却、换号、停用）、调度设置、类型化错误、用量记录、失败请求的结构摘要、后台额度和模型目录刷新、窗口开窗（重置后、按 cron 定时）、按生成响应头里的额度随请求更新、额度重置卡（列出、使用后刷新额度、长周期额度用完或卡快到期时自动使用）、额度预测（记下长周期额度窗口的读数，和用量配对估每周、每月的容量）、生图和改图（只派给能生图的账号，跟着对话的账号，额度用完只冷却生图）、账号检测、告警事件（账号被停用、Key 失效、没号可用、套餐降成 Free）、封禁后全池暂停 |
 | `internal/pricing` | 模型价格：同步并解析 OpenAI 官方价格页（服务档位、长上下文、两种缓存写入、联网搜索、图片模型的文字和图片单价）、按档位的手动价、内存价格表、算用量费用、补算 |
 | `internal/notify` | 告警通知：通知设置（事件开关、实例名称、时区）、消息渲染（邮箱打码）、各渠道发送（通用 Webhook、钉钉加签、飞书签名、企业微信、Telegram）、后台队列（限频、重试、记录结果） |
 | `internal/ops` | 运维页的数据来源：后台任务登记（各后台循环上报每次运行的结果）、进程和主机指标采样（Linux 读 `/proc` 和 cgroup，最近一小时留在内存里）、数据目录所在磁盘的容量 |
 | `internal/pool` | 内存号池：启用账号快照、选号（含会话粘性的优先账号、按额度窗口剩余比例避让、额度窗口用到调度上限时暂停到重置、只用绑定代理的账号）、账号×模型冷却（落库，额度窗口恢复后提前解除）、代理故障时暂停账号、按套餐档次的每账号并发名额、新号预热 |
 | `internal/convert` | 入站转换：公共部分读 Responses 的最终响应和流式事件、整理工具参数的 JSON Schema、缩短调用 ID；`chat2responses`（Chat Completions）、`anthropic2responses`（Anthropic Messages，含思考签名回放、长工具名缩短、count_tokens 估算）各自把请求转成 Responses、把结果（非流式、流式）转回 |
-| `internal/server` | HTTP：路由、中间件（客户端 IP 只认可信反代、管理端 IP 白名单、管理口令防爆破）、API Key 鉴权缓存（含到期、允许的模型、Token 上限检查）、OpenAI Responses 入站（`/v1/responses`，取模型、流式、推理强度和会话标识，请求体原样交给执行层；也能升级成 WebSocket：逐个处理请求，增量续接时拼回完整对话，空闲断开、记的对话限总量、关服务时收尾）、Chat Completions 和 Anthropic Messages 入站（经转换包转成 Responses，结果转回，流式补 ping）、OpenAI Images 入站（`/v1/images/generations`、`/v1/images/edits`，改图的 multipart 表单转成 JSON）、模型列表（`/v1/models`，按请求头分辨格式，OpenAI 格式另列官方的图片模型）、对话接口拒绝图片模型、按入站接口写错误、取客户端的会话标识（Claude Code 会话头、`X-Session-Id`、`prompt_cache_key`，都没有时按对话开头的内容算指纹；Codex CLI 的子代理、审查按主对话的会话认，带上自己的线程 ID）、模型别名和模型列表隐藏、管理接口（账号导入（按凭据里指定的代理绑定）、登录添加和重新授权、代理管理和测试、额度重置卡、额度预测、价格和用量口径、版本与在线升级、通知渠道和号池恢复）、额度告警（按账号最紧的额度窗口）、订阅快到期提醒、把 relay 事件和代理测试、新版本检查转成告警通知、用量记录清理、运维页（体检、存储占用、后台任务（含官方客户端版本检查）、磁盘空间告警）、前端嵌入；账号变更后通知 relay 重新加载号池 |
+| `internal/server` | HTTP：路由、中间件（客户端 IP 只认可信反代、管理端 IP 白名单、管理口令防爆破）、API Key 鉴权缓存（含到期、允许的模型、Token 上限检查）、OpenAI Responses 入站（`/v1/responses`，取模型、流式、推理强度和会话标识，请求体原样交给执行层；也能升级成 WebSocket：逐个处理请求，增量续接时拼回完整对话，空闲断开、记的对话限总量、关服务时收尾）、Chat Completions 和 Anthropic Messages 入站（经转换包转成 Responses，结果转回，流式补 ping）、OpenAI Images 入站（`/v1/images/generations`、`/v1/images/edits`，改图的 multipart 表单转成 JSON）、模型列表（`/v1/models`，按请求头分辨格式，OpenAI 格式另列官方的图片模型）、对话接口拒绝图片模型、按入站接口写错误、取客户端的会话标识（Claude Code 会话头、`X-Session-Id`、`prompt_cache_key`，都没有时按对话开头的内容算指纹；Codex CLI 的子代理、审查按主对话的会话认，带上自己的线程 ID）、模型别名和模型列表隐藏、管理接口（账号导入（按凭据里指定的代理绑定）、登录添加和重新授权、代理管理和测试、额度重置卡、额度预测、价格和用量口径、版本与在线升级、通知渠道和号池恢复）、额度告警（按账号最紧的额度窗口）、订阅快到期提醒、把 relay 事件和代理测试、新版本检查转成告警通知、用量记录清理、运维页（体检、存储占用、后台任务（含官方客户端版本检查）、客户端版本落后、磁盘空间告警）、前端嵌入；账号变更后通知 relay 重新加载号池 |
 | `internal/anthropic` | Anthropic 格式的错误响应和模型记录 |
 | `internal/openai` | OpenAI 格式的入站部分：错误响应、模型记录和列表、Responses 流式中途出错时补发的 response.failed 事件 |
 | `internal/upgrade` | 在线升级：查 GitHub Releases 的新版本，下载、校验、备份数据库后把新程序放进数据目录；启动时在自带的程序和数据目录里的新程序中选较新的运行，连续起不来时停用；原地重启（exec） |
@@ -73,8 +73,8 @@ Anthropic Messages 接口，自带管理端。上游是官方 Codex CLI 使用�
 | `web` | 管理端前端，构建输出到 `internal/server/webdist`；`web/src/demo` 是演示站的模拟后端 |
 | `docs` | 部署说明（`deploy.md`：安装、反代、备份升级、卸载、环境变量）、接口说明（`api.md`：接口、请求转换和限制、用量和费用、失败处理、会话粘性） |
 | `deploy` | 部署示例：systemd 服务、环境变量模板（Dockerfile、compose.yaml 在仓库根目录） |
-| `scripts` | 构建、提交前检查、一键安装（`install.sh`，随 Release 发布）、从 CHANGELOG 取发布说明、更新演示站的目录快照 |
-| `.github/workflows` | `ci.yml`：推送到 main 和 PR 时跑 `check.sh`、前端构建和镜像构建（只构建 amd64、不推送）；`release.yml`：推送 `v*` 标签时检查（调用 `ci.yml`）、推送镜像、构建二进制包、创建 Release；`demo.yml`：部署演示站 |
+| `scripts` | 构建、提交前检查、一键安装（`install.sh`，随 Release 发布）、从 CHANGELOG 取发布说明、更新演示站的目录快照、核对官方 CLI 新版本的请求形态（`refresh-client-versions.sh`，离线实抓工具在 `clientcheck`） |
+| `.github/workflows` | `ci.yml`：推送到 main 和 PR 时跑 `check.sh`、前端构建和镜像构建（只构建 amd64、不推送）；`release.yml`：推送 `v*` 标签时检查（调用 `ci.yml`）、推送镜像、构建二进制包、创建 Release；`demo.yml`：部署演示站；`client-versions.yml`：每 6 小时核对官方 CLI 的新版本，请求形态和基准一致就记进核对表并提交 |
 | `.github` | `dependabot.yml`：每周检查 Go、前端、Actions、镜像依赖的更新；`ISSUE_TEMPLATE`：问题反馈和功能建议表单（醒目提醒不要贴凭据）；安全策略在根目录 `SECURITY.md` |
 
 ## 开发流程
@@ -119,7 +119,7 @@ Anthropic Messages 接口，自带管理端。上游是官方 Codex CLI 使用�
   日志不输出令牌和 Key 明文，不记 URL 查询串。
 - 日志用 `log/slog`，请求链路上用带 ctx 的方法（`slog.InfoContext` 等），请求 ID 会自动带上。
 - 上游请求形态（端点、请求头、客户端身份、请求体字段、传输方式）只照官方 Codex CLI 的实抓写，没有实抓依据的写法不引入；
-  暂时没核对过的地方注释标"未实抓核对"。
+  暂时没核对过的地方注释标"未实抓核对"。照新的实抓改了请求形态时同步改基准 `internal/codex/client-shape.json`（取 `scripts/refresh-client-versions.sh` 实抓出的 `shape.json`），测试比对代码和基准。
 - 时间存 Unix 毫秒；防重复靠唯一约束加 `ON CONFLICT`，不"先查再插"。
 - 热路径不读库：选号、列模型走内存号池，API Key 鉴权走内存缓存；账号或 Key 变更落库后要重新加载对应快照。
 - Windows 命令行直接传中文请求体会按本地代码页编码，测试中文内容时用 UTF-8 文件作为请求体。

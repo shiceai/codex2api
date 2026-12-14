@@ -34,9 +34,7 @@ const (
 	oauthClientID = "app_EMoamEEZ73f0CkXaXp7hrann" // 设备码登录的实抓里也是它（0.174.0，2026-12-06）
 )
 
-// 客户端身份（originator、UA、TLS 指纹）按画像定，见 profile.go。客户端版本跟着 npm 上的正式版走（见 version.go），
-// baseClientVersion 是内置的最低版本（2026-12-09 实抓的版本）。
-const baseClientVersion = "0.175.0"
+// 客户端身份（originator、UA、TLS 指纹）按画像定，见 profile.go。客户端版本只用请求形态核对过的（见 version.go）。
 
 const (
 	// refreshMargin 是 access token 离过期不到这么久时提前刷新（同执行层的令牌缓存）。
@@ -47,6 +45,10 @@ const (
 
 // Adapter 是 Codex 上游适配，零值可用。
 type Adapter struct {
+	// VersionTableURL 是核对表的地址（见 version.go），空用 DefaultVersionTableURL；VersionTableOff 时不拉，只用内置的。
+	VersionTableURL string
+	VersionTableOff bool
+
 	// 测试替换：now 是当前时间（nil 用 time.Now），backend、token 是上游地址（空用 backendBase、tokenURL）。
 	now     func() time.Time
 	backend string
@@ -55,8 +57,10 @@ type Adapter struct {
 	registry string
 	// turns 记上游签发的轮次状态是哪个账号的（见 turnStates）。
 	turns turnStates
-	// version 是查到（或从库里恢复）的官方客户端版本，没有时为 nil（用 baseClientVersion），见 version.go。
-	version atomic.Pointer[string]
+	// version 是从核对表换用（或从库里恢复）的客户端版本，没有时为 nil（用内置核对表的 builtinVersion）；official 是
+	// 最近查到的 npm 正式版。见 version.go。
+	version  atomic.Pointer[string]
+	official atomic.Pointer[officialVersion]
 	// defProfile 是全局默认客户端画像（见 profile.go），没有时为 nil（用内置的 defaultProfileID）。启动时从设置恢复、
 	// 管理端可改；账号没单独覆盖画像时用它。
 	defProfile atomic.Pointer[clientProfile]
