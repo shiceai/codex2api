@@ -87,6 +87,9 @@ type Snapshot struct {
 	// 和它不同时，通用层刷新这个账号的目录。
 	ModelsTag string
 	Quota     []QuotaWindow
+	// ResetCredits 是可用的额度重置卡张数（见 ResetCrediter），随额度一起取；nil 表示这次没取额度或上游没有重置卡，
+	// 通用层保留旧的。
+	ResetCredits *int
 }
 
 // 套餐档次：通用层按档次取默认并发上限，适配把上游的套餐归到其中一档。
@@ -253,6 +256,48 @@ type ProxySpecifier interface {
 	// ErrInvalidCredential。
 	ImportProxy(raw string) (proxyURL string, ok bool, err error)
 }
+
+// ResetCrediter 是适配可以另外实现的接口：上游给账号发额度重置卡，用掉一张就把账号的额度窗口重置（剩余回满）。
+// 可用的张数随额度刷新放在 Snapshot.ResetCredits 里；通用层在管理端列出账号的卡、手动用卡，用完后刷新额度。
+type ResetCrediter interface {
+	// ResetCredits 列出账号的重置卡（含使用中、已用的）和可用的张数。上游拒绝时返回 *Failure。
+	ResetCredits(ctx context.Context, hc *http.Client, a Account, token string) (credits []ResetCredit, available int, err error)
+	// UseResetCredit 用一张卡，creditID 为空时由上游挑。key 是幂等键：结果不确定（超时、断线）时用同一个 key 重发，
+	// 上游不会重复扣卡。上游拒绝时返回 *Failure。
+	UseResetCredit(ctx context.Context, hc *http.Client, a Account, token, key, creditID string) (ResetOutcome, error)
+}
+
+// ResetCredit 是一张额度重置卡。
+type ResetCredit struct {
+	ID string
+	// Status 是卡的状态（ResetCreditAvailable 等），认不出的原样给。
+	Status             string
+	Title, Description string
+	GrantedAt          time.Time
+	// ExpiresAt 是到期时间，零值表示不过期。
+	ExpiresAt time.Time
+}
+
+// 重置卡的状态。
+const (
+	ResetCreditAvailable = "available" // 可用
+	ResetCreditRedeeming = "redeeming" // 使用中
+	ResetCreditRedeemed  = "redeemed"  // 已用
+)
+
+// ResetOutcome 是用卡的结果。
+type ResetOutcome string
+
+const (
+	// ResetDone 表示额度已重置。
+	ResetDone ResetOutcome = "reset"
+	// ResetNothing 表示额度没用掉、不用重置，卡没扣。
+	ResetNothing ResetOutcome = "nothing_to_reset"
+	// ResetNoCredit 表示没有可用的卡（指定的卡已经不能用）。
+	ResetNoCredit ResetOutcome = "no_credit"
+	// ResetAlreadyUsed 表示这个幂等键或这张卡已经用过：同一个键重发时说明上次已经重置了。
+	ResetAlreadyUsed ResetOutcome = "already_redeemed"
+)
 
 // ErrInvalidCredential 表示导入的凭据格式不对（没联网就发现了）。适配用 fmt.Errorf("%w：…", ErrInvalidCredential)
 // 带上说明，管理端原样显示。

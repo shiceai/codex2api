@@ -83,6 +83,9 @@ type Relay struct {
 	// catalogMu 串行化目录刷新，lastCatalogRefresh 用于限频。
 	catalogMu          sync.Mutex
 	lastCatalogRefresh time.Time
+
+	// resetting 是正在用额度重置卡的账号（见 resetcredit.go）：同一个账号一次只用一张。
+	resetting sync.Map
 }
 
 // SetUsageHook 设置每条用量记录排队落库前的回调，只能在开始服务前调用一次。回调在请求路径上同步执行，要快。
@@ -314,7 +317,7 @@ func (r *Relay) refreshAccount(ctx context.Context, a *store.Account, what upstr
 		return snap, false, err
 	}
 	rec := SnapshotRecord(snap)
-	if rec.Email == "" && rec.Plan == "" && rec.Tier == "" && rec.PlanExpiresAt == 0 && rec.ModelsJSON == "" && rec.QuotaJSON == "" && !synced {
+	if rec.Email == "" && rec.Plan == "" && rec.Tier == "" && rec.PlanExpiresAt == 0 && rec.ModelsJSON == "" && rec.QuotaJSON == "" && rec.ResetCredits == nil && !synced {
 		return snap, false, nil
 	}
 	if err := r.store.SaveModelNatives(ctx, rec.Natives); err != nil {
@@ -338,7 +341,7 @@ func (r *Relay) refreshAccount(ctx context.Context, a *store.Account, what upstr
 
 // SnapshotRecord 把上游快照换成落库的形态。空的模型目录不写：会让账号变成"放行任何模型"。
 func SnapshotRecord(s upstream.Snapshot) store.AccountSnapshot {
-	rec := store.AccountSnapshot{Email: s.Email, Plan: s.Plan, Tier: s.Tier}
+	rec := store.AccountSnapshot{Email: s.Email, Plan: s.Plan, Tier: s.Tier, ResetCredits: s.ResetCredits}
 	if !s.PlanExpires.IsZero() {
 		rec.PlanExpiresAt = s.PlanExpires.UnixMilli()
 	}

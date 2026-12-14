@@ -59,6 +59,8 @@ func (s *Service) Router() http.Handler {
 		r.Post("/accounts/{id}/sync", s.adminSyncAccount)
 		r.Get("/accounts/{id}/stats", s.adminAccountStats)
 		r.Post("/accounts/{id}/test", s.adminTestAccount)
+		r.Get("/accounts/{id}/reset-credits", s.adminResetCredits)
+		r.Post("/accounts/{id}/reset-credits/use", s.adminUseResetCredit)
 		r.Post("/accounts/{id}/enable", s.adminSetAccountStatus(store.StatusEnabled))
 		r.Post("/accounts/{id}/disable", s.adminSetAccountStatus(store.StatusDisabled))
 		r.Put("/accounts/{id}/settings", s.adminUpdateAccountSettings)

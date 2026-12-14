@@ -40,6 +40,7 @@ var (
 	_ upstream.Authorizer     = (*Adapter)(nil)
 	_ upstream.ProxySpecifier = (*Adapter)(nil)
 	_ upstream.VersionChecker = (*Adapter)(nil)
+	_ upstream.ResetCrediter  = (*Adapter)(nil)
 )
 
 // mockDocument 是带代理的凭据写法：{"token":"…","proxy":"http://…"}，proxy 为空串表示直连，没有这个字段表示没指定。
@@ -239,6 +240,7 @@ func (a *Adapter) Refresh(ctx context.Context, hc *http.Client, _ upstream.Accou
 			Tier    string                 `json:"tier"`
 			Expires int64                  `json:"expires_at"` // 订阅到期时间（Unix 毫秒），0 为不知道
 			Windows []upstream.QuotaWindow `json:"windows"`
+			Credits *int                   `json:"reset_credits"` // 可用的重置卡张数，账号没有重置卡时不给
 		}
 		if _, err := a.get(ctx, hc, token, "/v1/quota", &out); err != nil {
 			return snap, err
@@ -247,12 +249,63 @@ func (a *Adapter) Refresh(ctx context.Context, hc *http.Client, _ upstream.Accou
 		if out.Expires > 0 {
 			snap.PlanExpires = time.UnixMilli(out.Expires)
 		}
-		snap.Quota = out.Windows
+		snap.Quota, snap.ResetCredits = out.Windows, out.Credits
 		if snap.Quota == nil {
 			snap.Quota = []upstream.QuotaWindow{}
 		}
 	}
 	return snap, nil
+}
+
+// ResetCredits 列出账号的额度重置卡（/v1/reset-credits）。
+func (a *Adapter) ResetCredits(ctx context.Context, hc *http.Client, _ upstream.Account, token string) ([]upstream.ResetCredit, int, error) {
+	var out struct {
+		Credits []struct {
+			ID      string `json:"id"`
+			Status  string `json:"status"`
+			Title   string `json:"title"`
+			Granted int64  `json:"granted_at"`
+			Expires int64  `json:"expires_at"`
+		} `json:"credits"`
+		Available int `json:"available"`
+	}
+	if _, err := a.get(ctx, hc, token, "/v1/reset-credits", &out); err != nil {
+		return nil, 0, err
+	}
+	credits := make([]upstream.ResetCredit, 0, len(out.Credits))
+	for _, c := range out.Credits {
+		rc := upstream.ResetCredit{ID: c.ID, Status: c.Status, Title: c.Title, GrantedAt: time.UnixMilli(c.Granted)}
+		if c.Expires > 0 {
+			rc.ExpiresAt = time.UnixMilli(c.Expires)
+		}
+		credits = append(credits, rc)
+	}
+	return credits, out.Available, nil
+}
+
+// UseResetCredit 用一张额度重置卡（/v1/reset-credits/use）。
+func (a *Adapter) UseResetCredit(ctx context.Context, hc *http.Client, _ upstream.Account, token, key, creditID string) (upstream.ResetOutcome, error) {
+	body, _ := json.Marshal(map[string]string{"key": key, "credit_id": creditID})
+	resp, err := outbound.Post(ctx, hc, a.Base+"/v1/reset-credits/use", body, func(h http.Header) {
+		h.Set("Authorization", "Bearer "+token)
+		h.Set("Content-Type", "application/json")
+	})
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode/100 != 2 {
+		f := a.Classify(resp.StatusCode, resp.Header, raw, time.Now())
+		return "", &f
+	}
+	var out struct {
+		Outcome upstream.ResetOutcome `json:"outcome"`
+	}
+	if json.Unmarshal(raw, &out) != nil || out.Outcome == "" {
+		return "", fmt.Errorf("mock: reset credit response has no outcome")
+	}
+	return out.Outcome, nil
 }
 
 // get 发一个控制面 GET，2xx 时把正文解到 out；非 2xx 返回分好类的 *upstream.Failure。

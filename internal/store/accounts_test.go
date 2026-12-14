@@ -76,3 +76,57 @@ func TestAccountCredentialAndSnapshot(t *testing.T) {
 		t.Fatalf("账号不存在时应返回 ErrNotFound，实际 %v", err)
 	}
 }
+
+// 额度重置卡张数：新建时没有为 nil；快照给了才写（0 也写），没给的不改；列卡时单独记。
+func TestAccountResetCredits(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	enc := fakeEncryptor{}
+	two := 2
+	a := &Account{Identity: "u1", Credential: "tok_1"}
+	b := &Account{Identity: "u2", Credential: "tok_2", ResetCredits: &two}
+	for _, x := range []*Account{a, b} {
+		if err := s.CreateAccount(ctx, enc, x); err != nil {
+			t.Fatal(err)
+		}
+	}
+	credits := func(id int64) *int {
+		got, err := s.GetAccount(ctx, enc, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.ResetCredits
+	}
+	if n := credits(a.ID); n != nil {
+		t.Fatalf("没查过时应为 nil，实际 %d", *n)
+	}
+	if n := credits(b.ID); n == nil || *n != 2 {
+		t.Fatalf("导入时给的张数应写入，实际 %v", n)
+	}
+	zero := 0
+	if err := s.UpdateAccountSnapshot(ctx, b.ID, AccountSnapshot{ResetCredits: &zero}, false); err != nil {
+		t.Fatal(err)
+	}
+	if n := credits(b.ID); n == nil || *n != 0 {
+		t.Fatalf("快照给了 0 应写入，实际 %v", n)
+	}
+	if err := s.UpdateAccountSnapshot(ctx, b.ID, AccountSnapshot{QuotaJSON: "[]"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if n := credits(b.ID); n == nil || *n != 0 {
+		t.Fatalf("快照没给时不改，实际 %v", n)
+	}
+	if err := s.SetAccountResetCredits(ctx, a.ID, 3); err != nil {
+		t.Fatal(err)
+	}
+	if n := credits(a.ID); n == nil || *n != 3 {
+		t.Fatalf("列卡后应记下张数，实际 %v", n)
+	}
+	if err := s.SetAccountResetCredits(ctx, 999, 1); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("账号不存在时应返回 ErrNotFound，实际 %v", err)
+	}
+}

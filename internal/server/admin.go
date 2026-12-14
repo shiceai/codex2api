@@ -49,6 +49,8 @@ type accountView struct {
 	// Quota 是额度窗口，还没查过额度的账号为 null；QuotaRefreshedAt 是上次查询的 Unix 毫秒。
 	Quota            []upstream.QuotaWindow `json:"quota"`
 	QuotaRefreshedAt int64                  `json:"quota_refreshed_at"`
+	// ResetCredits 是可用的额度重置卡张数（随额度刷新），还没查到或上游没有重置卡时为 null。
+	ResetCredits *int `json:"reset_credits"`
 	// QuotaSettings 是按额度窗口名的设置（调度上限），QuotaCapped 是此刻用到了调度上限的窗口名（到重置为止不派新请求）。
 	QuotaSettings map[string]store.QuotaSetting `json:"quota_settings"`
 	QuotaCapped   []string                      `json:"quota_capped"`
@@ -160,6 +162,7 @@ func (s *Service) toAccountViewWith(a *store.Account, snap accountSnapshot) acco
 		ModelsRefreshedAt: a.ModelsRefreshedAt,
 		Quota:             upstream.UnmarshalQuota(a.QuotaJSON),
 		QuotaRefreshedAt:  a.QuotaRefreshedAt,
+		ResetCredits:      a.ResetCredits,
 		QuotaSettings:     a.QuotaSettings,
 		QuotaCapped:       quotaCappedNames(a, time.Now()),
 		SyncedAt:          a.SyncedAt,

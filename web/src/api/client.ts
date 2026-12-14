@@ -234,6 +234,8 @@ export interface Account {
   // quota 是额度窗口，还没查过额度的账号为 null（查过但上游没给时是空数组）；quota_refreshed_at 是上次查询的 Unix 毫秒。
   quota: QuotaWindow[] | null
   quota_refreshed_at: number
+  // reset_credits 是可用的额度重置卡张数（随额度刷新），还没查到或上游没有重置卡时为 null。
+  reset_credits: number | null
   // quota_settings 是按额度窗口名的设置（limit 是调度上限，已用百分比）；quota_capped 是此刻用到了调度上限的窗口名，
   // 这些窗口管的模型到重置为止不派新请求。
   quota_settings: Record<string, QuotaSetting>
@@ -246,6 +248,23 @@ export interface Account {
   // profile 是账号单独覆盖的客户端画像 ID，空串表示跟随全局默认（见 ClientProfiles）。
   profile: string
 }
+// ResetCredit 是一张额度重置卡（GET /api/admin/accounts/{id}/reset-credits）：上游发的，用一张把账号的额度重置。
+// status 是 available（可用）、redeeming（使用中）、redeemed（已用）；时间是 Unix 毫秒，expires_at 为 0 表示不过期。
+export interface ResetCredit {
+  id: string
+  status: string
+  title: string
+  description: string
+  granted_at: number
+  expires_at: number
+}
+export interface ResetCreditList {
+  credits: ResetCredit[]
+  available: number
+}
+// ResetOutcome 是用卡的结果（POST /api/admin/accounts/{id}/reset-credits/use）：reset 额度已重置；already_redeemed
+// 这张卡或这个请求已经用过（重试时说明上次已重置）；nothing_to_reset 额度没用掉、卡没扣；no_credit 这张卡已不能用。
+export type ResetOutcome = 'reset' | 'already_redeemed' | 'nothing_to_reset' | 'no_credit'
 // ClientProfile 是一个客户端画像：对上游呈现的官方客户端身份（跑在哪个系统上，决定 TLS 握手和 UA）。
 export interface ClientProfile {
   id: string

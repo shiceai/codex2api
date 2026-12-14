@@ -24,6 +24,7 @@ import ProbeDialog from './ProbeDialog.vue'
 import AccountProxyPicker from './AccountProxyPicker.vue'
 import AccountConcurrencyPicker from './AccountConcurrencyPicker.vue'
 import AccountProfilePicker from './AccountProfilePicker.vue'
+import AccountResetCredits from './AccountResetCredits.vue'
 
 // 账号详情：在账号列表点账号打开（右侧面板，手机上占满）。先是当前状态（额度窗口、冷却），再是所选时间范围内的
 // 调用情况（按每次上游尝试统计：次数、成功率、平均耗时、各模型明细、最近错误，错误可打开调用详情），最后是账号信息。
@@ -178,6 +179,9 @@ const concurrencyText = computed(() =>
                 </div>
               </div>
             </section>
+
+            <!-- 额度重置卡：上游有重置卡、查到过张数时显示 -->
+            <AccountResetCredits v-if="shown.reset_credits != null" :account="shown" @changed="emit('changed')" />
 
             <!-- 冷却中的模型 -->
             <section v-if="shown.cooldowns?.length" class="py-5">

@@ -91,8 +91,19 @@ type Server struct {
 	seq       int
 	// clientVersion 是官方客户端的最新版本（/v1/client-version），空时这个接口回 503（见 SetClientVersion）。
 	clientVersion string
+	// credits 是账号的额度重置卡（见 SetResetCredits），没设的账号没有重置卡；redeemed 是用过的幂等键（令牌 + 键）
+	// 和它用掉的卡。
+	credits  map[string][]ResetCredit
+	redeemed map[string]string
 	// ControlDelay 是控制面请求（额度、模型目录）回复前先等的时间，测并发刷新用。
 	ControlDelay time.Duration
+}
+
+// ResetCredit 是假上游的一张额度重置卡：Status 是 available、redeeming、redeemed（同 upstream.ResetCredit*），
+// Expires 零值为不过期。
+type ResetCredit struct {
+	ID, Status, Title string
+	Granted, Expires  time.Time
 }
 
 // NewServer 构造假上游。
@@ -101,7 +112,7 @@ func NewServer() *Server {
 		headerQuota: map[string][]Window{},
 		plans:       map[string]Plan{}, gen: map[string]int{}, control: map[string]int{}, bodies: map[string]map[string]any{},
 		headers: map[string]http.Header{}, failCtl: map[string]int{}, revoked: map[string]bool{}, codes: map[string]oauthCode{},
-		clientVersion: DefaultClientVersion}
+		clientVersion: DefaultClientVersion, credits: map[string][]ResetCredit{}, redeemed: map[string]string{}}
 }
 
 // DefaultClientVersion 是假上游默认给的官方客户端最新版本。带 mock- 前缀，开发库换接真实上游时不会被当成官方版本。
@@ -199,6 +210,25 @@ func (s *Server) SetPlan(token string, p Plan) {
 	s.plans[token] = p
 }
 
+// SetResetCredits 设置账号的额度重置卡：额度接口报可用张数，重置卡接口列出它们、能用掉一张（把额度窗口都回满）。
+// 不设时账号没有重置卡（额度接口不报张数）。
+func (s *Server) SetResetCredits(token string, credits ...ResetCredit) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.credits[token] = credits
+}
+
+// availableCredits 是账号可用的重置卡张数，没设重置卡时 ok 为 false。调用方持有 s.mu。
+func (s *Server) availableCredits(token string) (n int, ok bool) {
+	credits, ok := s.credits[token]
+	for _, c := range credits {
+		if c.Status == "available" {
+			n++
+		}
+	}
+	return n, ok
+}
+
 // FailControl 让账号的控制面请求（额度、模型目录）都返回这个错误（HTTP 状态码或上面的特殊值），0 恢复正常。
 func (s *Server) FailControl(token string, status int) {
 	s.mu.Lock()
@@ -243,6 +273,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.exchangeCode(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/client-version":
 		s.latestClientVersion(w)
+	case r.Method == http.MethodGet && r.URL.Path == "/v1/reset-credits":
+		s.listResetCredits(w, r)
+	case r.Method == http.MethodPost && r.URL.Path == "/v1/reset-credits/use":
+		s.useResetCredit(w, r)
 	default:
 		http.NotFound(w, r)
 	}
@@ -273,6 +307,7 @@ func (s *Server) quotaInfo(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	windows, ok := s.quota[token]
 	plan, hasPlan := s.plans[token]
+	credits, hasCredits := s.availableCredits(token)
 	s.mu.Unlock()
 	if !ok {
 		windows = DefaultQuota(time.Now())
@@ -284,8 +319,93 @@ func (s *Server) quotaInfo(w http.ResponseWriter, r *http.Request) {
 	if !plan.Expires.IsZero() {
 		expires = plan.Expires.UnixMilli()
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"email": token + "@example.com", "plan": plan.Name, "tier": plan.Tier,
-		"expires_at": expires, "windows": windowList(windows)})
+	out := map[string]any{"email": token + "@example.com", "plan": plan.Name, "tier": plan.Tier,
+		"expires_at": expires, "windows": windowList(windows)}
+	if hasCredits {
+		out["reset_credits"] = credits
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// listResetCredits 列出账号的额度重置卡：{"credits":[{id,status,title,granted_at,expires_at}],"available":n}，
+// 时间是 Unix 毫秒（0 为没有）。
+func (s *Server) listResetCredits(w http.ResponseWriter, r *http.Request) {
+	token := bearer(r)
+	if fail := s.controlCall(token); fail != 0 {
+		writeError(w, fail)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := make([]map[string]any, 0, len(s.credits[token]))
+	for _, c := range s.credits[token] {
+		item := map[string]any{"id": c.ID, "status": c.Status, "title": c.Title, "granted_at": c.Granted.UnixMilli(), "expires_at": int64(0)}
+		if !c.Expires.IsZero() {
+			item["expires_at"] = c.Expires.UnixMilli()
+		}
+		list = append(list, item)
+	}
+	n, _ := s.availableCredits(token)
+	writeJSON(w, http.StatusOK, map[string]any{"credits": list, "available": n})
+}
+
+// useResetCredit 用一张卡（请求体 {"key","credit_id"}，credit_id 为空时用第一张可用的），回 {"outcome":…}：
+// 同一个键用过的回 already_redeemed；额度窗口都是满的回 nothing_to_reset（卡不扣）；没有可用的（或指定的卡不可用）
+// 回 no_credit；否则卡记成已用、额度窗口都回满，回 reset。
+func (s *Server) useResetCredit(w http.ResponseWriter, r *http.Request) {
+	token := bearer(r)
+	if fail := s.controlCall(token); fail != 0 {
+		writeError(w, fail)
+		return
+	}
+	var req struct {
+		Key      string `json:"key"`
+		CreditID string `json:"credit_id"`
+	}
+	if json.NewDecoder(r.Body).Decode(&req) != nil || req.Key == "" {
+		writeError(w, BadRequest)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	outcome := func(v string) { writeJSON(w, http.StatusOK, map[string]string{"outcome": v}) }
+	if _, used := s.redeemed[token+"\x00"+req.Key]; used {
+		outcome("already_redeemed")
+		return
+	}
+	credits := s.credits[token]
+	i := -1
+	for j, c := range credits {
+		if c.Status == "available" && (req.CreditID == "" || c.ID == req.CreditID) {
+			i = j
+			break
+		}
+	}
+	if i < 0 {
+		outcome("no_credit")
+		return
+	}
+	windows, ok := s.quota[token]
+	if !ok {
+		windows = DefaultQuota(time.Now())
+	}
+	used := false
+	for _, win := range windows {
+		used = used || win.Remaining < 1
+	}
+	if !used {
+		outcome("nothing_to_reset")
+		return
+	}
+	full := make([]Window, len(windows))
+	for j, win := range windows {
+		win.Remaining = 1
+		full[j] = win
+	}
+	s.quota[token] = full
+	credits[i].Status = "redeemed"
+	s.redeemed[token+"\x00"+req.Key] = credits[i].ID
+	outcome("reset")
 }
 
 // windowList 是额度窗口在额度接口和 X-Mock-Quota 里的形态（同 upstream.QuotaWindow 的 JSON）。

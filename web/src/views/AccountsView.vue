@@ -566,6 +566,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
             <span class="inline-flex min-w-0 items-center gap-0.5"><span v-if="a.group_id" class="shrink-0">分组</span><AccountGroupPicker :account="a" :groups="groups" @changed="load" /></span>
             <button v-if="a.models?.length" type="button" :class="emailLink" @click="modelsOf = a">{{ modelCount(a.models) }} 个模型</button>
             <span v-else>0 个模型</span>
+            <button v-if="a.reset_credits" type="button" :class="emailLink" @click="detail = a">重置卡 {{ a.reset_credits }}</button>
             <span class="inline-flex items-center gap-0.5">
               <span class="shrink-0">并发</span>
               <AccountConcurrencyPicker
@@ -659,8 +660,14 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
               <TableCell v-else-if="key === 'group'" class="max-w-40 text-center" :class="dimmed(a)">
                 <AccountGroupPicker :account="a" :groups="groups" @changed="load" />
               </TableCell>
+              <!-- 额度：最紧的窗口；有可用的重置卡时下面一行写张数，点开详情使用 -->
               <TableCell v-else-if="key === 'quota'" class="py-1.5" :class="dimmed(a)">
-                <div class="flex justify-center"><QuotaSummary :account="a" :low-quota="lowQuota" :quota-refresh="quotaRefresh" /></div>
+                <div class="flex flex-col items-center gap-0.5">
+                  <QuotaSummary :account="a" :low-quota="lowQuota" :quota-refresh="quotaRefresh" />
+                  <button v-if="a.reset_credits" type="button" :class="['text-xs text-muted-foreground', emailLink]" title="在账号详情里使用" @click="detail = a">
+                    重置卡 {{ a.reset_credits }}
+                  </button>
+                </div>
               </TableCell>
               <!-- 模型：点数字打开模型弹窗；没有模型目录（没同步过）时不能点 -->
               <TableCell v-else-if="key === 'models'" class="text-center tabular-nums" :class="dimmed(a)">

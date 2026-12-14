@@ -38,6 +38,8 @@ import type {
   PoolStatus,
   Price,
   PriceBand,
+  ResetCredit,
+  ResetOutcome,
   PriceBandName,
   PriceEntry,
   PriceRates,
@@ -162,11 +164,12 @@ function newAccount(id: number, email: string, name: string, proxyId: number, ex
     id, email, name, hint: `${hex(4)}…${hex(4)}`, plan: 'Plus', tier: 'pro', plan_expires_at: start + between(10, 28) * DAY, status: 'enabled',
     max_concurrency: 0, cooldowns: [], models: catalog.models, models_refreshed_at: start - between(2, 14) * MIN,
     proxy_id: proxyId, proxy_paused_until: 0, ...quota(between(40, 95) / 100, between(30, 90) / 100), synced_at: start - between(1, 5) * DAY,
-    created_at: start - between(5, 9) * DAY, group_id: 0, tags: [], quota_settings: {}, profile: '', ...extra,
+    created_at: start - between(5, 9) * DAY, group_id: 0, tags: [], quota_settings: {}, profile: '', reset_credits: 0, ...extra,
   }
 }
 let accounts: DemoAccount[] = [
-  newAccount(1, 'alice@example.com', 'Alice', 1, { group_id: 1, tags: ['主力', '美国'], plan: 'Pro', tier: 'ultra', ...quota(0.82, 0.64) }),
+  // 有两张额度重置卡（账号详情里能使用）
+  newAccount(1, 'alice@example.com', 'Alice', 1, { group_id: 1, tags: ['主力', '美国'], plan: 'Pro', tier: 'ultra', ...quota(0.82, 0.64), reset_credits: 2 }),
   newAccount(2, 'bob@example.com', 'Bob', 2, {
     group_id: 1, tags: ['主力'], ...quota(0.55, 0.71),
     max_concurrency: 5,
@@ -182,14 +185,28 @@ let accounts: DemoAccount[] = [
   }),
   // 额度快用完：5 小时窗口低于避让阈值，也到了调度上限（90%），到重置为止不派新请求
   // 5 小时窗口还设了重置后开窗：重置后没人用时自动发一条短请求开始计时
+  // 还有一张 2 天后到期的重置卡，用掉后额度回满
   newAccount(4, 'dave@example.com', 'Dave', 3, {
-    group_id: 2, tags: ['美国'], ...quota(0.06, 0.38), quota_settings: { '5 小时': { limit: 90, open_model: 'gpt-5.6-luna' } },
+    group_id: 2, tags: ['美国'], ...quota(0.06, 0.38), quota_settings: { '5 小时': { limit: 90, open_model: 'gpt-5.6-luna' } }, reset_credits: 1,
   }),
   // 停用：凭据失效、被上游停用（服务端的停用原因原文，概览的号池状态按它分类）
   newAccount(5, 'erin@example.com', 'Erin', 0, { status: 'disabled', disabled_reason: REASON_UNAUTHORIZED }),
   newAccount(6, 'frank@example.com', 'Frank', 0, { status: 'disabled', disabled_reason: REASON_SUSPENDED, tags: ['美国'] }),
 ]
 let nextAccountId = 7
+
+// --- 额度重置卡 ---
+
+// resetCredits 是各账号的额度重置卡（账号的 reset_credits 是其中可用的张数）；resetKeys 是用过的幂等键。
+const resetCredits = new Map<number, ResetCredit[]>([
+  [1, [
+    { id: 'demo-reset-1', status: 'available', title: 'Full reset (Monthly)', description: 'Thanks for using Codex!', granted_at: start - 6 * DAY, expires_at: start + 24 * DAY },
+    { id: 'demo-reset-2', status: 'available', title: 'Full reset', description: '', granted_at: start - 2 * DAY, expires_at: 0 },
+    { id: 'demo-reset-0', status: 'redeemed', title: 'Full reset (Monthly)', description: '', granted_at: start - 36 * DAY, expires_at: start - 6 * DAY },
+  ]],
+  [4, [{ id: 'demo-reset-4', status: 'available', title: 'Full reset (Monthly)', description: '', granted_at: start - 28 * DAY, expires_at: start + 2 * DAY }]],
+])
+const resetKeys = new Set<string>()
 
 // --- 分组 ---
 
@@ -1062,6 +1079,29 @@ on('POST', '/accounts/(\\d+)/sync', (m) => {
   const a = findAccount(Number(m[1]))
   a.synced_at = a.models_refreshed_at = Date.now()
   return { account: accountView(a) }
+})
+on('GET', '/accounts/(\\d+)/reset-credits', (m) => {
+  const a = findAccount(Number(m[1]))
+  return { credits: resetCredits.get(a.id) ?? [], available: a.reset_credits ?? 0 }
+})
+// 用卡：同一个幂等键用过的回 already_redeemed；额度窗口都是满的回 nothing_to_reset（卡不扣）；否则额度回满。
+on('POST', '/accounts/(\\d+)/reset-credits/use', async (m, _q, b) => {
+  const a = findAccount(Number(m[1]))
+  const key = String(b.key ?? '')
+  if (!/^[A-Za-z0-9-]{8,64}$/.test(key)) return fail(400, 'key must be 8-64 letters, digits or hyphens')
+  await sleep(between(600, 1200))
+  const done = (outcome: ResetOutcome) => ({ outcome, account: accountView(a) })
+  if (resetKeys.has(key)) return done('already_redeemed')
+  const card = (resetCredits.get(a.id) ?? []).find((c) => c.status === 'available' && (!b.credit_id || c.id === b.credit_id))
+  if (!card) return done('no_credit')
+  if ((a.quota ?? []).every((w) => w.remaining >= 1)) return done('nothing_to_reset')
+  card.status = 'redeemed'
+  resetKeys.add(key)
+  a.reset_credits = Math.max(0, (a.reset_credits ?? 1) - 1)
+  a.quota = (a.quota ?? []).map((w) => ({ ...w, remaining: 1 }))
+  a.quota_refreshed_at = Date.now()
+  a.cooldowns = a.cooldowns.filter((c) => c.reason !== 'quota_exhausted')
+  return done('reset')
 })
 on('POST', '/accounts/(\\d+)/test', async (m, _q, b): Promise<ProbeResult> => {
   findAccount(Number(m[1]))
