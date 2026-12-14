@@ -261,6 +261,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/responses":
 		s.generate(w, r)
+	case r.Method == http.MethodPost && (r.URL.Path == "/v1/images/generations" || r.URL.Path == "/v1/images/edits"):
+		s.images(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/quota":
 		s.quotaInfo(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/models":
@@ -526,6 +528,52 @@ func (s *Server) generate(w http.ResponseWriter, r *http.Request) {
 		} else {
 			hijackClose(w)
 		}
+	case DropConn:
+		hijackClose(w)
+	default:
+		writeError(w, status)
+	}
+}
+
+// ImagePNG 是假上游生图回的图片（1×1 的 PNG，base64）。
+const ImagePNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+
+// ImageUsage 是假上游生图回的用量：输入 50（其中图片 40）、输出 1056。
+var ImageUsage = map[string]any{"input_tokens": 50, "input_tokens_details": map[string]any{"image_tokens": 40, "text_tokens": 10},
+	"output_tokens": 1056, "total_tokens": 1106}
+
+// images 是生图、改图（/v1/images/generations、/v1/images/edits）：回一张图（ImagePNG）和用量（ImageUsage），算一次
+// 生成请求。Script 的编排同生成，认普通状态码、DropConn 和 DropMidStream（回响应头和一部分响应体后断开）。
+func (s *Server) images(w http.ResponseWriter, r *http.Request) {
+	token := bearer(r)
+	var body map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	s.mu.Lock()
+	s.gen[token]++
+	s.bodies[token] = body
+	s.headers[token] = r.Header.Clone()
+	status := http.StatusOK
+	if list := s.script[token]; len(list) > 0 {
+		status, s.script[token] = list[0], list[1:]
+	}
+	if status == InvalidToken {
+		s.revoked[token] = true
+	}
+	s.mu.Unlock()
+	if token == "" {
+		status = InvalidToken
+	}
+	switch status {
+	case http.StatusOK:
+		writeJSON(w, http.StatusOK, map[string]any{"created": time.Now().Unix(), "data": []any{map[string]any{"b64_json": ImagePNG}},
+			"usage": ImageUsage})
+	case DropMidStream:
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Length", "4096")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"created":1,"data":[{"b64_json":"`))
+		w.(http.Flusher).Flush()
+		hijackClose(w)
 	case DropConn:
 		hijackClose(w)
 	default:

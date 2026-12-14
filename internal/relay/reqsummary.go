@@ -54,6 +54,18 @@ func summarizeRequest(body []byte, bytes int) *store.UsageRequestSummary {
 		}
 		return true
 	})
+	// 生图、改图（OpenAI Images）：prompt 记作一条用户消息，images、mask 计进图片。
+	if prompt := req.Get("prompt"); prompt.Type == gjson.String && !input.Exists() {
+		s.Turns, s.Roles = 1, map[string]int{"user": 1}
+		s.TextChars = utf8.RuneCountInString(prompt.String())
+		req.Get("images.#.image_url").ForEach(func(_, u gjson.Result) bool {
+			countMedia(media, u.String(), "image/*")
+			return true
+		})
+		if u := req.Get("mask.image_url"); u.Exists() {
+			countMedia(media, u.String(), "image/*")
+		}
+	}
 	mts := make([]string, 0, len(media))
 	for mt := range media {
 		mts = append(mts, mt)

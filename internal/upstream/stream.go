@@ -12,7 +12,8 @@ import (
 	"time"
 )
 
-// Usage 是一次生成的用量，取自 Responses 的 response.completed（或 response.incomplete）事件。
+// Usage 是一次生成的用量，取自 Responses 的 response.completed（或 response.incomplete）事件；生图、改图的取自
+// Images 响应的 usage（见 ImageUsage）。
 type Usage struct {
 	InputTokens     int64 // 全部输入，含读缓存和写缓存
 	CachedTokens    int64 // 输入里读缓存的部分
@@ -22,6 +23,8 @@ type Usage struct {
 	CacheWriteTokens *int64
 	// CacheWriteLongTokens 是写缓存里按长留存写入的部分（Responses 的 ttl_12h_tokens），上游没报时为 nil。
 	CacheWriteLongTokens *int64
+	// ImageTokens 是输入里图片的部分（含在 InputTokens 里），只有生图、改图报（见 ImageUsage）；输出全是图片。
+	ImageTokens int64
 	// WebSearchCalls 是回复里联网搜索的次数：输出项里动作是搜索（search）的 web_search_call，打开网页、页内查找不算
 	// （官方按搜索次数收费）。
 	WebSearchCalls int64

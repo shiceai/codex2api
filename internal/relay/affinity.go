@@ -107,8 +107,11 @@ func (s *affinityStore) touch(key string, now time.Time) {
 }
 
 // affinityKey 返回请求所属对话的粘性键和认对话的依据（store.Session*）：客户端给的会话标识，没给时按对话开头的内容，
-// 都没有时不粘（返回空）。依据也进哈希，不同来源的标识不会撞在一起。
+// 都没有时不粘（返回空）。依据也进哈希，不同来源的标识不会撞在一起。生图、改图返回对话键（见 conversationKey）。
 func affinityKey(req Request) (key, source string) {
+	if req.Op.Image() {
+		return conversationKey(req), req.SessionSource
+	}
 	id, source := req.Session, req.SessionSource
 	if id == "" {
 		id, source = req.ContentKey, store.SessionContent
@@ -120,15 +123,45 @@ func affinityKey(req Request) (key, source string) {
 	return hex.EncodeToString(sum[:16]), source
 }
 
+// conversationKey 是不分模型和依据的对话键：生成成功时一起记下，生图、改图按它找对话正在用的账号（图片模型和对话的
+// 模型不同；Codex CLI 生图时带的会话 ID 就是对话的 prompt_cache_key）。只认客户端给的会话标识，没有时返回空。
+func conversationKey(req Request) string {
+	if req.Session == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(fmt.Sprintf("conversation:%d", req.APIKeyID) + "\x00" + req.Session))
+	return hex.EncodeToString(sum[:16])
+}
+
+// bindAffinity 在请求成功后记下对话用的账号：临时借号时绑定不变、只续期；其余（新对话、沿用、改绑）绑到这次的账号，
+// 生成还一起记下对话键（见 conversationKey）。生图、改图只是借用对话的账号，不动绑定。key 为空（不粘）时什么都不做。
+func (r *Relay) bindAffinity(req Request, key string, d *store.UsageAffinity, accountID int64, ttl time.Duration) {
+	if key == "" || req.Op.Image() {
+		return
+	}
+	now := time.Now()
+	keys := []string{key}
+	if conv := conversationKey(req); conv != "" {
+		keys = append(keys, conv)
+	}
+	for _, k := range keys {
+		if d != nil && d.Result == AffinityDiverted {
+			r.affinity.touch(k, now)
+		} else {
+			r.affinity.set(k, accountID, now, ttl)
+		}
+	}
+}
+
 // waitPrefer 报告绑定的账号并发满时要不要先等它：严格方式才等，按内容认的对话不等（开头相同的不一定是同一个对话）。
 func waitPrefer(p Policy, source string) bool {
 	return p.Sticky == StickyStrict && source != store.SessionContent
 }
 
 // affinityDetail 是用量详情里的会话粘性：prefer 是绑定的账号（0 表示新对话），lease 是这次选中的账号，
-// source 是认对话的依据。换了账号时按绑定的账号能否在 pool.HoldWindow 内恢复，分成临时借号和改绑；
-// 绑定的账号已不在 scope 里（改了分组）算改绑。
-func (r *Relay) affinityDetail(scope pool.Scope, prefer int64, lease *pool.Lease, source, model string) *store.UsageAffinity {
+// source 是认对话的依据。换了账号时按绑定的账号能否在 pool.HoldWindow 内接 need 恢复，分成临时借号和改绑；
+// 绑定的账号已不在 scope 里（改了分组）算改绑。生图、改图（image）不改绑，换了账号都是临时借号。
+func (r *Relay) affinityDetail(scope pool.Scope, prefer int64, lease *pool.Lease, source string, need pool.Need, image bool) *store.UsageAffinity {
 	switch {
 	case prefer == 0:
 		return &store.UsageAffinity{Result: AffinityNew, Source: source}
@@ -136,7 +169,7 @@ func (r *Relay) affinityDetail(scope pool.Scope, prefer int64, lease *pool.Lease
 		return &store.UsageAffinity{Result: AffinityHit, Source: source}
 	}
 	result := AffinitySwitched
-	if r.pool.Recoverable(scope, prefer, model, pool.HoldWindow) {
+	if image || r.pool.RecoverableFor(scope, prefer, need, pool.HoldWindow) {
 		result = AffinityDiverted
 	}
 	d := &store.UsageAffinity{Result: result, Reason: lease.Affinity, FromAccountID: prefer, Source: source}

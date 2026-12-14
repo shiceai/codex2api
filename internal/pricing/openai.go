@@ -15,9 +15,12 @@ import (
 //   - 专用模型（"### Grouped Pricing Table data"，前面一行是档位名）的表，多一列分类，长短上下文分成
 //     "(short context)"、"(long context)" 两行；
 //   - 工具价格表里的联网搜索（"$10.00 / 1k calls"）；
-//   - 长上下文的阈值（"Short context: ≤272K input tokens"）。
+//   - 长上下文的阈值（"Short context: ≤272K input tokens"）；
+//   - 图片模型（标准档的 "### Grouped Pricing Table data"，列是型号、模态、输入、输出、缓存读取，每个型号分 Image、
+//     Text 两行）：只读输出图片的型号（Image 行有输出价，没有 Audio 行；实时语音模型的同类表有 Audio 行、Image 行
+//     没有输出价），Text 行是标准档、Image 行是图片单价（Price.Image）。
 //
-// 别的表（图片、音频、转写、微调）列不同，不读。
+// 别的表（音频、转写、微调）列不同，不读。
 const openaiPricingURL = "https://developers.openai.com/api/docs/pricing.md"
 
 var (
@@ -48,6 +51,11 @@ type openaiBand struct {
 	promo      bool // 来自促销价的表（优先于同档位的其他表）
 }
 
+// openaiModal 是模态表里一个型号一种模态的单价，nil 表示"-"。
+type openaiModal struct {
+	in, out, read *int64
+}
+
 // openaiPending 是解析中的一个型号。
 type openaiPending struct {
 	bands map[string]*openaiBand
@@ -59,6 +67,9 @@ func parseOpenAI(data []byte) ([]Entry, []Skip, error) {
 	text := strings.ReplaceAll(string(data), "\r", "")
 	byModel := map[string]*openaiPending{}
 	var order []string
+	// modal 是模态表（图片、实时语音模型）里各型号各模态的单价，modalOrder 是型号出现的顺序；只读标准档。
+	modal := map[string]map[string]openaiModal{}
+	var modalOrder []string
 	var webSearch *int64
 	speed, band, promo, grouped := "", "", false, false
 	var header map[string]int
@@ -107,6 +118,8 @@ func parseOpenAI(data []byte) ([]Entry, []Skip, error) {
 				case c == "Model":
 					cols["model"] = i
 				case c == "Category":
+				case c == "Modality":
+					cols["modality"] = i
 				case known:
 					cols[key] = i
 				default:
@@ -143,6 +156,31 @@ func parseOpenAI(data []byte) ([]Entry, []Skip, error) {
 		}
 		m := openaiModel.FindStringSubmatch(cellOf(cells, header["model"]))
 		if m == nil {
+			continue
+		}
+		if mi, ok := header["modality"]; ok {
+			if band != BandStandard || m[2] != "" {
+				continue
+			}
+			col := func(key string) (*int64, bool) {
+				i, has := header[key]
+				if !has {
+					return nil, true
+				}
+				return openaiDollars(cellOf(cells, i))
+			}
+			in, ok1 := col("in")
+			out, ok2 := col("out")
+			read, ok3 := col("read")
+			if modal[m[1]] == nil {
+				modal[m[1]] = map[string]openaiModal{}
+				modalOrder = append(modalOrder, m[1])
+			}
+			if !ok1 || !ok2 || !ok3 {
+				modal[m[1]]["?"] = openaiModal{} // 有单元格的格式不认识
+				continue
+			}
+			modal[m[1]][cellOf(cells, mi)] = openaiModal{in: in, out: out, read: read}
 			continue
 		}
 		model, label := m[1], m[2]
@@ -231,10 +269,49 @@ func parseOpenAI(data []byte) ([]Entry, []Skip, error) {
 		}
 		entries = append(entries, Entry{Model: model, Source: SourceOfficial, Vendor: VendorOpenAI, Price: price})
 	}
+	for _, model := range modalOrder {
+		rows := modal[model]
+		img, text := rows["Image"], rows["Text"]
+		if _, audio := rows["Audio"]; audio || img.out == nil {
+			continue // 不输出图片（实时语音模型等）
+		}
+		issue := ""
+		switch {
+		case hasKey(rows, "?"):
+			issue = "价格格式不认识"
+		case img.in == nil || text.in == nil:
+			issue = "图片模型缺少文字或图片的输入价"
+		case byModel[model] != nil:
+			issue = "同一型号有多行价格"
+		}
+		textOut := int64(0)
+		if text.out != nil {
+			textOut = *text.out
+		}
+		price := Price{}
+		if issue == "" {
+			price.Standard = &Band{Rates: Rates{Input: *text.in, Output: textOut, CacheRead: text.read}}
+			price.Image = &Rates{Input: *img.in, Output: *img.out, CacheRead: img.read}
+			if !price.Valid() {
+				issue = "价格不合法"
+			}
+		}
+		if issue != "" {
+			skipped = append(skipped, Skip{Model: model, Reason: issue})
+			continue
+		}
+		entries = append(entries, Entry{Model: model, Source: SourceOfficial, Vendor: VendorOpenAI, Price: price})
+	}
 	if len(entries) == 0 {
 		return nil, nil, errors.New("价格表读不出任何型号，页面可能改版")
 	}
 	return entries, skipped, nil
+}
+
+// hasKey 报告 m 里有没有 k。
+func hasKey[V any](m map[string]V, k string) bool {
+	_, ok := m[k]
+	return ok
 }
 
 // openaiCells 拆开表格的一行，单元格去掉 HTML 标签和链接，只留文字。

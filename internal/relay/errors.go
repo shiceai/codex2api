@@ -37,6 +37,12 @@ func errModelNotFound(model string) *Error {
 	return &Error{Status: http.StatusNotFound, Code: "NOT_FOUND", Message: "model not found: " + model, Err: ErrModelNotFound}
 }
 
+// errNoImageAccount：号池（API Key 限定的分组）里没有能生图的账号（如都是不能生图的套餐）。
+func errNoImageAccount() *Error {
+	return &Error{Status: http.StatusForbidden, Code: "PERMISSION_DENIED", Message: "no account in the pool can generate images",
+		Err: ErrModelNotFound}
+}
+
 func errUnavailable(err error) *Error {
 	return &Error{Status: http.StatusServiceUnavailable, Code: "UNAVAILABLE", Message: "upstream is temporarily unavailable, retry later", Err: err}
 }

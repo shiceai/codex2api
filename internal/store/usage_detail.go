@@ -100,6 +100,7 @@ const (
 	SessionClaudeCodeAgent = "claude_code_agent" // 同上，另有 X-Claude-Code-Agent-Id（子代理）
 	SessionHeader          = "header"            // 请求头 X-Session-Id
 	SessionPromptCacheKey  = "prompt_cache_key"  // OpenAI 请求体的 prompt_cache_key
+	SessionCodexTurn       = "codex_turn"        // 请求头 X-Codex-Turn-Metadata 里的 session_id（Codex CLI 生图时带）
 	SessionContent         = "content"           // 没有会话标识时按对话开头的内容（只用来选号，见 relay.Request.ContentKey）
 )
 
@@ -114,7 +115,11 @@ type UsageCost struct {
 	// CacheWrite、CacheWriteLong 是写入缓存（短留存、长留存，OpenAI 是 30 分钟、12 小时）的输入的单价。
 	CacheWrite     int64 `json:"cache_write,omitempty"`
 	CacheWriteLong int64 `json:"cache_write_long,omitempty"`
-	Output         int64 `json:"output"`         // 输出和思考的单价
+	Output         int64 `json:"output"` // 输出和思考的单价（生图、改图是图片输出的单价）
+	// ImageInput、ImageCacheRead 是输入里图片的部分的单价（生图、改图，见 UsageRecord.ImageTokens），这时 Input、
+	// CacheRead 是文字部分的单价；不是生图时为 0。
+	ImageInput     int64 `json:"image_input,omitempty"`
+	ImageCacheRead int64 `json:"image_cache_read,omitempty"`
 	Long           bool  `json:"long,omitempty"` // 输入超过长上下文阈值，用了长上下文价
 	// Band 是计价档位（flex、fast、ultrafast），标准档为空。
 	Band string `json:"band,omitempty"`

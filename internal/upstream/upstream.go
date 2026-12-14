@@ -115,9 +115,26 @@ type Model struct {
 	NativeID string `json:"native,omitempty"`
 }
 
+// Op 是请求的种类。
+type Op uint8
+
+const (
+	// OpResponses 是生成：Body 是 Responses 请求体，响应是 Responses 事件流（见 Upstream.Send）。零值。
+	OpResponses Op = iota
+	// OpImageGeneration、OpImageEdit 是生图、改图：Body 是 OpenAI Images 的 JSON 请求体，响应是 Images 的 JSON
+	// （见 Imager）。
+	OpImageGeneration
+	OpImageEdit
+)
+
+// Image 报告是不是生图、改图。
+func (o Op) Image() bool { return o == OpImageGeneration || o == OpImageEdit }
+
 // Request 是一次生成请求。Body 是客户端的 Responses 请求体（入站已转好），Model 是要用的模型（别名解析后，
-// 和 Body 里的可能不同，以它为准）。适配按上游的要求改写后发出。
+// 和 Body 里的可能不同，以它为准）。适配按上游的要求改写后发出。生图、改图（Op）的 Body 是 Images 的 JSON 请求体，
+// 只用到 Model、Header、Conversation、WebSocket、Route。
 type Request struct {
+	Op    Op
 	Model string
 	Body  []byte
 	// Native 是账号目录里这个模型的原样对象（见 Model.Native），适配据它决定请求里的选项（如官方客户端按目录声明带上的
@@ -255,6 +272,16 @@ type ProxySpecifier interface {
 	// ImportProxy 返回凭据里指定的代理地址，空串表示指定了直连；没指定时 ok 为 false。指定了但写法不对时返回
 	// ErrInvalidCredential。
 	ImportProxy(raw string) (proxyURL string, ok bool, err error)
+}
+
+// Imager 是适配可以另外实现的接口：上游能生图、改图（OpenAI Images 的 generations、edits 接口）。不实现时号池里没有
+// 能生图的账号。
+type Imager interface {
+	// CanImage 报告账号能不能生图（plan 是快照里的套餐名，见 Snapshot.Plan）：不能的账号不派生图请求。
+	CanImage(plan string) bool
+	// SendImage 发一个生图或改图请求（req.Op）。拿到上游响应（含非 2xx）就返回，Call.Body 是响应体（2xx 时是 Images 的
+	// JSON，用量见 ImageUsage），Stream 为 nil；连不上时同 Upstream.Send。非 2xx 交给 Upstream.Classify 分类。
+	SendImage(ctx context.Context, hc *http.Client, a Account, token string, req *Request) (*Call, error)
 }
 
 // ResetCrediter 是适配可以另外实现的接口：上游给账号发额度重置卡，用掉一张就把账号的额度窗口重置（剩余回满）。

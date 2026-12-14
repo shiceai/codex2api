@@ -74,6 +74,9 @@ type Price struct {
 	Ultrafast *Band `json:"ultrafast,omitempty"`
 	// WebSearch 是每次联网搜索的价格，百万分之一美元（$10 / 千次存 10000）；官方价附带，手动价不设。
 	WebSearch *int64 `json:"web_search,omitempty"`
+	// Image 是图片模型（输出图片的型号，如 gpt-image-2）输入里图片的部分和输出（全是图片）的单价，官方价格页的 Image 行；
+	// 这时各档位是文字输入的单价（Text 行，没有输出价）。只有官方价有，手动价不设。
+	Image *Rates `json:"image,omitempty"`
 	// Ref 是按哪个模型计价，只用于手动价：设了时不设档位，各档位、长上下文、联网搜索都用那个模型现在生效的价格，
 	// 跟着它变；那个模型没有价格、或它自己也按别的模型计价时不计价（只跟一层）。
 	Ref string `json:"ref,omitempty"`
@@ -118,6 +121,7 @@ type Usage struct {
 	Output         int64 // 回复，不含思考
 	Thoughts       int64 // 思考，按输出价计（官方价格页写明输出价包含思考 token）
 	WebSearches    int64 // 联网搜索的次数
+	Image          int64 // 输入里图片的部分（含在 Prompt 里，生图、改图）
 }
 
 // Applied 是一次请求实际用的单价，以及是否用了长上下文价。
@@ -166,7 +170,10 @@ func (b Band) valid() bool {
 // Ref 指的模型有没有价格要对着价格表查，不在这里。
 func (p Price) Valid() bool {
 	if p.Ref != "" {
-		return p.Standard == nil && p.Flex == nil && p.Fast == nil && p.Ultrafast == nil && p.WebSearch == nil
+		return p.Standard == nil && p.Flex == nil && p.Fast == nil && p.Ultrafast == nil && p.WebSearch == nil && p.Image == nil
+	}
+	if p.Image != nil && !p.Image.valid() {
+		return false
 	}
 	has := false
 	for _, name := range Bands {

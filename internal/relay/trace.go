@@ -65,6 +65,8 @@ type call struct {
 	lease      *pool.Lease
 	up         *upstream.Call
 	acquireDur time.Duration
+	// usage 是生图、改图读完响应时取的用量（生成的用量在 up.Stream 里），没有时为 nil。
+	usage *upstream.Usage
 }
 
 // detail 生成详情 JSON。uerr 是最终失败原因，成功时为 nil；cost 是费用，没算时为 nil。流式要在读完后调用，时间点才完整。

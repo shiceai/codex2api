@@ -401,6 +401,40 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, _ upstream.Account,
 	return call, nil
 }
 
+// CanImage：套餐名里带 Free 的账号不能生图。
+func (a *Adapter) CanImage(plan string) bool {
+	return !strings.Contains(strings.ToLower(plan), "free")
+}
+
+// SendImage 把请求体里的模型换成 req.Model，发给假上游的 Images 接口（见 Server.images）。
+func (a *Adapter) SendImage(ctx context.Context, hc *http.Client, _ upstream.Account, token string, req *upstream.Request) (*upstream.Call, error) {
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(req.Body, &body); err != nil || body == nil {
+		return nil, fmt.Errorf("mock: request body is not a JSON object")
+	}
+	body["model"], _ = json.Marshal(req.Model)
+	sent, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	path := "/v1/images/generations"
+	if req.Op == upstream.OpImageEdit {
+		path = "/v1/images/edits"
+	}
+	resp, conn, err := outbound.PostConn(ctx, hc, a.Base+path, sent, func(h http.Header) {
+		h.Set("Authorization", "Bearer "+token)
+		h.Set("Content-Type", "application/json")
+		if req.Conversation != "" {
+			h.Set(ConversationHeader, req.Conversation)
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &upstream.Call{Status: resp.StatusCode, Proto: resp.Proto, Header: resp.Header, Conn: conn, HeaderAt: time.Now(),
+		RequestID: resp.Header.Get("X-Request-Id"), Body: resp.Body, Sent: sent}, nil
+}
+
 // errorBody 是假上游的错误体：{"error":{"code","message"}}。
 type errorBody struct {
 	Error struct {

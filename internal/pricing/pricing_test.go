@@ -28,7 +28,8 @@ func byModel(entries []Entry) map[string]Entry {
 func eq(p *int64, v int64) bool { return p != nil && *p == v }
 
 // OpenAI 价格页：各档位的短、长上下文价，30 分钟、12 小时写入价；老型号的三列表；促销价优先于原价；专用模型的
-// 长短上下文两行合成一个；没有 token 价格的（嵌入、审核）、别的表（图片、音频）不读；联网搜索价附在每个型号上。
+// 长短上下文两行合成一个；图片模型读标准档的文字、图片两组单价；没有 token 价格的（嵌入、审核）、实时语音模型、别的表
+// （音频）不读；联网搜索价附在每个型号上。
 func TestParseOpenAI(t *testing.T) {
 	entries, skipped, err := parseOpenAI(readFixture(t, "openai_pricing.md"))
 	if err != nil {
@@ -85,7 +86,16 @@ func TestParseOpenAI(t *testing.T) {
 	if p := m["gpt-5.3-codex"].Price; p.Standard.Input != 1_750_000 || p.Fast == nil || p.Fast.Input != 3_500_000 {
 		t.Fatalf("gpt-5.3-codex: %+v", p)
 	}
-	for _, model := range []string{"text-embedding-3-small", "omni-moderation-latest", "gpt-image-2", "gpt-realtime", "gpt-audio"} {
+	// 图片模型：Text 行是标准档（没有输出价），Image 行是图片单价；Batch 表（半价）不读。
+	if p := m["gpt-image-2"].Price; p.Standard == nil || p.Standard.Input != 5_000_000 || p.Standard.Output != 0 ||
+		!eq(p.Standard.CacheRead, 1_250_000) || p.Image == nil || p.Image.Input != 8_000_000 || p.Image.Output != 30_000_000 ||
+		!eq(p.Image.CacheRead, 2_000_000) || p.Flex != nil {
+		t.Fatalf("gpt-image-2: %+v image %+v", p.Standard, p.Image)
+	}
+	if p := m["gpt-image-2.6-flare"].Price; p.Image == nil || p.Image.Output != 30_000_000 {
+		t.Fatalf("gpt-image-2.6-flare: %+v", p.Image)
+	}
+	for _, model := range []string{"text-embedding-3-small", "omni-moderation-latest", "gpt-realtime", "gpt-realtime-2", "gpt-audio"} {
 		if _, ok := m[model]; ok {
 			t.Errorf("%s should not be read", model)
 		}
@@ -150,6 +160,35 @@ func TestCost(t *testing.T) {
 	// 四舍五入到十亿分之一美元：1 × $0.0015/M = 1.5 纳美元 → 2。
 	if got := (Rates{Input: 1500}).Nanos(Usage{Prompt: 1}); got != 2 {
 		t.Fatalf("rounding: %d", got)
+	}
+}
+
+// 图片模型：文字输入按档位价，图片输入和输出按图片价；读缓存的部分先算在文字上。
+func TestImageCost(t *testing.T) {
+	book := NewBook([]Entry{{Model: "gpt-image-2", Source: SourceOfficial, Price: Price{
+		Standard: &Band{Rates: Rates{Input: 5_000_000, CacheRead: i64(1_250_000)}},
+		Image:    &Rates{Input: 8_000_000, Output: 30_000_000, CacheRead: i64(2_000_000)},
+	}}})
+	// 文字 20（缓存 8）、图片 100、输出 1056：12 × $5/M + 8 × $1.25/M + 100 × $8/M + 1056 × $30/M = $0.03255
+	c := costOf(book, "gpt-image-2", "", Usage{Prompt: 120, Cached: 8, Image: 100, Output: 1056})
+	if c == nil || c.Nanos != 32_550_000 || c.Input != 5_000_000 || c.ImageInput != 8_000_000 ||
+		c.ImageCacheRead != 2_000_000 || c.Output != 30_000_000 {
+		t.Fatalf("image cost: %+v", c)
+	}
+	// 缓存比文字多时多出来的算图片缓存：文字 10 全缓存、图片 90 里 5 缓存。
+	// 10 × $1.25/M + 85 × $8/M + 5 × $2/M = $0.0007025
+	if c := costOf(book, "gpt-image-2", "", Usage{Prompt: 100, Cached: 15, Image: 90}); c == nil || c.Nanos != 702_500 {
+		t.Fatalf("image cache split: %+v", c)
+	}
+	// 手动价只改文字的单价，图片仍按官方价。
+	book = NewBook([]Entry{
+		{Model: "gpt-image-2", Source: SourceManual, Price: Price{Standard: &Band{Rates: Rates{Input: 1_000_000}}}},
+		{Model: "gpt-image-2", Source: SourceOfficial, Price: Price{Standard: &Band{Rates: Rates{Input: 5_000_000}},
+			Image: &Rates{Input: 8_000_000, Output: 30_000_000}}},
+	})
+	if c := costOf(book, "gpt-image-2", "", Usage{Prompt: 20, Image: 10, Output: 100}); c == nil || c.Source != SourceManual ||
+		c.Input != 1_000_000 || c.ImageInput != 8_000_000 || c.Nanos != 10_000+80_000+3_000_000 {
+		t.Fatalf("manual text price: %+v", c)
 	}
 }
 

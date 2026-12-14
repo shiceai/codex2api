@@ -86,6 +86,8 @@ type UnpricedUsage struct {
 	// ServiceTier 是请求的服务档位，WebSearches 是联网搜索的次数。
 	ServiceTier string
 	WebSearches int64
+	// Image 是输入里图片的部分（生图、改图）。
+	Image int64
 }
 
 // ListUnpricedUsage 返回 id 大于 afterID、还没算费用、有 token 的用量记录，按 id 升序，最多 limit 条。
@@ -93,7 +95,7 @@ func (s *Store) ListUnpricedUsage(ctx context.Context, afterID int64, limit int)
 	rows, err := s.reader.QueryContext(ctx, `
 		SELECT id, COALESCE(NULLIF(resolved_model,''), request_model), created_at, prompt_tokens, COALESCE(cached_tokens,0),
 		       COALESCE(cache_write_tokens,0), COALESCE(cache_write_long_tokens,0), output_tokens, COALESCE(thoughts_tokens,0),
-		       service_tier, web_search_calls
+		       service_tier, web_search_calls, image_tokens
 		FROM usage_records WHERE cost_nanos IS NULL AND total_tokens > 0 AND id > ?
 		ORDER BY id LIMIT ?`, afterID, limit)
 	if err != nil {
@@ -104,7 +106,7 @@ func (s *Store) ListUnpricedUsage(ctx context.Context, afterID int64, limit int)
 	for rows.Next() {
 		var u UnpricedUsage
 		if err := rows.Scan(&u.ID, &u.Model, &u.CreatedAt, &u.Prompt, &u.Cached, &u.CacheWrite, &u.CacheWriteLong, &u.Output,
-			&u.Thoughts, &u.ServiceTier, &u.WebSearches); err != nil {
+			&u.Thoughts, &u.ServiceTier, &u.WebSearches, &u.Image); err != nil {
 			return nil, err
 		}
 		out = append(out, u)

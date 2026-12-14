@@ -157,6 +157,17 @@ func costOf(b *Book, model, tier string, u Usage) *store.UsageCost {
 	if q.Band != BandStandard {
 		c.Band = q.Band
 	}
+	if q.Image != nil {
+		// 图片模型：输入的文字和图片两种单价，输出全是图片。读缓存的部分先算在文字上，多出来的算图片的。
+		img := min(max(u.Image, 0), u.Prompt)
+		cached := min(max(u.Cached, 0), u.Prompt)
+		cachedText := min(cached, u.Prompt-img)
+		text := Usage{Prompt: u.Prompt - img, Cached: cachedText}
+		image := Usage{Prompt: img, Cached: cached - cachedText, Output: u.Output + u.Thoughts}
+		c.Nanos = (a.units(text) + q.Image.units(image) + 500) / 1000
+		imageRead, _, _ := q.Image.cacheRates()
+		c.ImageInput, c.ImageCacheRead, c.Output = q.Image.Input, imageRead, q.Image.Output
+	}
 	if u.WebSearches > 0 && q.WebSearch > 0 {
 		// 单价是百万分之一美元每次，乘 1000 得十亿分之一美元。
 		c.WebSearch = q.WebSearch
@@ -379,7 +390,7 @@ func (s *Service) backfill(ctx context.Context) (int, error) {
 		for _, r := range rows {
 			after = r.ID
 			c := costOf(book, r.Model, r.ServiceTier, Usage{Prompt: r.Prompt, Cached: r.Cached, CacheWrite: r.CacheWrite,
-				CacheWriteLong: r.CacheWriteLong, Output: r.Output, Thoughts: r.Thoughts, WebSearches: r.WebSearches})
+				CacheWriteLong: r.CacheWriteLong, Output: r.Output, Thoughts: r.Thoughts, WebSearches: r.WebSearches, Image: r.Image})
 			if c != nil {
 				c.Backfilled = true
 				updates = append(updates, store.UsageCostUpdate{ID: r.ID, Cost: c})

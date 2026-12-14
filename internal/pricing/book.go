@@ -94,6 +94,8 @@ type Quote struct {
 	Rates Band
 	// WebSearch 是每次联网搜索的价格（百万分之一美元），没有时为 0。
 	WebSearch int64
+	// Image 是图片模型的图片单价（见 Price.Image），这时 Rates 是文字输入的单价；不是图片模型时为 nil。
+	Image *Rates
 }
 
 // Quote 返回模型（号池里的模型 ID）在请求的服务档位（见 BandOf）下的价格：按 Candidates 的顺序，同一个名字手动价
@@ -123,7 +125,12 @@ func (b *Book) quote(model, band string, follow bool) (Quote, bool) {
 				continue
 			}
 			if r := e.Price.Band(band); r != nil {
-				return Quote{Model: e.Model, Source: e.Source, Band: band, Rates: *r, WebSearch: b.webSearch}, true
+				// 图片单价只有官方价有：手动价只改档位的单价，图片的部分仍按官方价。
+				img := e.Price.Image
+				if img == nil {
+					img = b.official[name].Price.Image
+				}
+				return Quote{Model: e.Model, Source: e.Source, Band: band, Rates: *r, WebSearch: b.webSearch, Image: img}, true
 			}
 		}
 	}
@@ -142,6 +149,9 @@ func (b *Book) Effective(model string) (Price, bool) {
 		if q, ok := b.quote(model, band, false); ok {
 			r := q.Rates
 			p.setBand(band, &r)
+			if band == BandStandard {
+				p.Image = q.Image
+			}
 			has = true
 		}
 	}

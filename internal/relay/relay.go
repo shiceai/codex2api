@@ -34,6 +34,8 @@ const (
 	catalogRefreshTimeout  = 20 * time.Second
 	catalogRefreshParallel = 4
 	errorBodyLimit         = 1 << 20
+	// imageBodyLimit 是生图、改图响应体的上限：图片是 base64，一张大图几 MB，一次可以要多张。
+	imageBodyLimit = 256 << 20
 )
 
 // ErrNoAccount 表示当前没有可用账号。
@@ -222,18 +224,36 @@ func (r *Relay) LookupModel(ctx context.Context, scope pool.Scope, requested str
 	return upstream.Model{}, false
 }
 
-// acquire 在 scope 里选号并占用并发名额，并发都满时最多等 wait。没有账号的目录里有这个模型时先刷新模型目录（限频）
-// 再选一次。refreshed 记录本次请求是否已经尝试过刷新，避免换号重试时重复刷新。tried 是本次请求已经试过的账号，
-// prefer 是会话粘性优先的账号（0 表示没有），waitPrefer 为 true（严格粘性）时它只是并发已满就先等它的名额。
-func (r *Relay) acquire(ctx context.Context, scope pool.Scope, model string, tried map[int64]bool, prefer int64, waitPrefer bool, refreshed *bool, wait time.Duration) (*pool.Lease, error) {
-	lease, err := r.pool.Acquire(ctx, scope, model, tried, prefer, waitPrefer, wait)
-	if errors.Is(err, ErrModelNotFound) && !*refreshed {
+// acquire 在 scope 里按选号要求 need 选号并占用并发名额，并发都满时最多等 wait。没有账号的目录里有这个模型时先刷新
+// 模型目录（限频）再选一次（不按目录选的要求不刷新）。refreshed 记录本次请求是否已经尝试过刷新，避免换号重试时重复
+// 刷新。tried 是本次请求已经试过的账号，prefer 是会话粘性优先的账号（0 表示没有），waitPrefer 为 true（严格粘性）时
+// 它只是并发已满就先等它的名额。
+func (r *Relay) acquire(ctx context.Context, scope pool.Scope, need pool.Need, tried map[int64]bool, prefer int64, waitPrefer bool, refreshed *bool, wait time.Duration) (*pool.Lease, error) {
+	lease, err := r.pool.AcquireFor(ctx, scope, need, tried, prefer, waitPrefer, wait)
+	if errors.Is(err, ErrModelNotFound) && need.Accept == nil && !*refreshed {
 		*refreshed = true
-		if r.refreshCatalogs(ctx, model, "没有账号支持该模型") {
-			lease, err = r.pool.Acquire(ctx, scope, model, tried, prefer, waitPrefer, wait)
+		if r.refreshCatalogs(ctx, need.Model, "没有账号支持该模型") {
+			lease, err = r.pool.AcquireFor(ctx, scope, need, tried, prefer, waitPrefer, wait)
 		}
 	}
 	return lease, err
+}
+
+// need 是请求的选号要求：生成按账号的模型目录找模型；生图、改图的模型不在目录里，只派给上游适配认为能生图的账号
+// （见 upstream.Imager）。
+func (r *Relay) need(req Request) pool.Need {
+	n := pool.Need{Model: req.Model}
+	if req.Op.Image() {
+		im, ok := r.up.(upstream.Imager)
+		n.Accept = func(a *pool.Account) bool { return ok && im.CanImage(a.Plan) }
+	}
+	return n
+}
+
+// CanImage 报告上游能不能生图、改图（适配实现了 upstream.Imager）。不能时入站不开 Images 接口。
+func (r *Relay) CanImage() bool {
+	_, ok := r.up.(upstream.Imager)
+	return ok
 }
 
 // refreshCatalogs 重新拉取各账号的模型目录，落库并刷新号池，返回目录是否可能有变化。
@@ -365,6 +385,9 @@ func SnapshotRecord(s upstream.Snapshot) store.AccountSnapshot {
 
 // Request 是一次生成请求。
 type Request struct {
+	// Op 是请求的种类：零值是生成；生图、改图（upstream.OpImageGeneration 等）的 Body 是 OpenAI Images 的 JSON
+	// 请求体，Response.Body 是 Images 的 JSON 响应，不流式。
+	Op upstream.Op
 	// Body 是客户端的 Responses 请求体（中间格式，入站已转好），Model 是要用的模型名（已经过模型别名解析，
 	// 和 Body 里的可能不同，以它为准）。
 	Body  []byte
@@ -415,7 +438,8 @@ func (req Request) requestModel() string {
 	return req.Model
 }
 
-// Response 是一次成功（2xx）的生成调用，Body 是 Responses 形态（非流式为响应对象的 JSON，流式为 SSE 事件）。
+// Response 是一次成功（2xx）的生成调用，Body 是 Responses 形态（非流式为响应对象的 JSON，流式为 SSE 事件）；
+// 生图、改图是 Images 的 JSON 响应。
 // 调用方读完 Body 后必须调用 Close：归还账号的并发名额，写入用量记录。
 type Response struct {
 	Status int
@@ -482,7 +506,8 @@ func (r *Relay) check(ctx context.Context, req Request, start time.Time) *Error 
 // 403 和请求本身的错误（4xx）不换号，改写后返回；凭据失效、账号被封的账号会被停用。连接失败也换号，
 // 请求没发到上游（连不上代理或上游、TLS 握手失败）时这个账号还能再选中一次（见 unsentRetryDelay）。
 // 流式先读到第一个事件才返回、非流式读完整个事件流才返回（见 firstFrame），这之前的错误也按上面的规则换号。
-// 请求的模型按各账号目录找，没有账号的目录里有时先刷新目录，仍不行返回 404。
+// 请求的模型按各账号目录找，没有账号的目录里有时先刷新目录，仍不行返回 404。生图、改图只派给能生图的账号（见 need），
+// 读完上游的整个响应才返回，之前的读取失败也换号；没有能生图的账号时返回 403。
 //
 // API Key 设了并发、每分钟请求数上限时先取 Key 的执行名额（见 keylimit.go），取不到时返回 429；名额在 Response.Close
 // 或失败返回时归还。
@@ -520,6 +545,7 @@ func (r *Relay) generate(ctx context.Context, req Request, cfg *runtimeConfig, t
 	start := tr.start
 	scope := pool.Scope(req.Groups)
 	model := req.Model
+	need := r.need(req)
 	p := cfg.policy
 	refreshed := false
 	tried := map[int64]bool{}
@@ -579,18 +605,22 @@ func (r *Relay) generate(ctx context.Context, req Request, cfg *runtimeConfig, t
 		if held != nil {
 			lease, held = held, nil
 		} else {
-			lease, err = r.acquire(ctx, scope, model, tried, prefer, waitPrefer(p, stickySource), &refreshed, p.SlotWait)
+			lease, err = r.acquire(ctx, scope, need, tried, prefer, waitPrefer(p, stickySource), &refreshed, p.SlotWait)
 			// 选不到账号、而最早恢复的账号很快就能用：等到那时再选一轮，试过的账号也重新参与。
 			for err != nil && waitCooldown(ctx, err, readyAt, &waitLeft, tr, model) {
 				clear(tried)
 				readyAt = time.Time{}
 				attemptStart = time.Now()
-				lease, err = r.acquire(ctx, scope, model, tried, prefer, waitPrefer(p, stickySource), &refreshed, p.SlotWait)
+				lease, err = r.acquire(ctx, scope, need, tried, prefer, waitPrefer(p, stickySource), &refreshed, p.SlotWait)
 			}
 		}
 		acquireDur := time.Since(attemptStart)
 		if err != nil {
 			if errors.Is(err, ErrModelNotFound) {
+				if req.Op.Image() {
+					slog.WarnContext(ctx, "没有能生图的账号", "model", model)
+					return fail(errNoImageAccount())
+				}
 				slog.WarnContext(ctx, "没有账号支持该模型", "model", model)
 				return fail(errModelNotFound(req.requestModel()))
 			}
@@ -603,7 +633,7 @@ func (r *Relay) generate(ctx context.Context, req Request, cfg *runtimeConfig, t
 		}
 		tried[lease.Account.ID] = true
 		if stickyKey != "" {
-			tr.affinity = r.affinityDetail(scope, prefer, lease, stickySource, model)
+			tr.affinity = r.affinityDetail(scope, prefer, lease, stickySource, need, req.Op.Image())
 		}
 		log := slog.With("account_id", lease.Account.ID, "model", model, "stream", req.Stream, "try", n)
 		log.DebugContext(ctx, "选号", "affinity", lease.Affinity)
@@ -661,14 +691,7 @@ func (r *Relay) generate(ctx context.Context, req Request, cfg *runtimeConfig, t
 					firstByte = time.Since(attemptStart) - acquireDur
 				}
 				r.pool.NoteSuccess(lease.Account.ID, firstByte)
-				if stickyKey != "" {
-					// 临时借号成功时绑定不变、只续期；其余（新对话、沿用、改绑）绑到这次的账号。
-					if tr.affinity.Result == AffinityDiverted {
-						r.affinity.touch(stickyKey, time.Now())
-					} else {
-						r.affinity.set(stickyKey, lease.Account.ID, time.Now(), p.StickyTTL)
-					}
-				}
+				r.bindAffinity(req, stickyKey, tr.affinity, lease.Account.ID, p.StickyTTL)
 				log.DebugContext(ctx, "上游响应", "status", up.Status, "proto", up.Proto, "latency_ms", time.Since(start).Milliseconds())
 				return &Response{Status: up.Status, Body: body, Header: up.ClientHeader, relay: r, cfg: cfg, req: req, requestID: logx.RequestID(ctx), trace: tr, call: c,
 					clientDone: ctx.Done()}, nil
@@ -695,6 +718,34 @@ func (r *Relay) generate(ctx context.Context, req Request, cfg *runtimeConfig, t
 				continue
 			}
 			ue = se.Failure
+		} else if req.Op.Image() && up.Status/100 == 2 {
+			// 生图、改图：读完整个响应再交给客户端，读取失败（断开、超时、太大）还能换号，客户端无感。
+			body, err := io.ReadAll(io.LimitReader(up.Body, imageBodyLimit+1))
+			if err == nil && len(body) > imageBodyLimit {
+				err = fmt.Errorf("image response exceeds %d MiB", imageBodyLimit>>20)
+			}
+			if err != nil {
+				up.Body.Close()
+				lease.Release()
+				if ctx.Err() != nil {
+					log.InfoContext(ctx, "客户端已取消，停止尝试", "err", err)
+					tr.add(n, lease, attemptStart, 0, KindCanceled, err.Error(), 0)
+					return canceled()
+				}
+				kind := r.transportFailure(ctx, lease.Account.ID, err)
+				r.pool.NoteFailure(lease.Account.ID)
+				log.WarnContext(ctx, "读取生图结果失败，换号重试", "kind", kind, "err", err)
+				tr.add(n, lease, attemptStart, up.Status, kind, err.Error(), 0)
+				last = &failure{err: err}
+				continue
+			}
+			c.usage = upstream.ImageUsage(body)
+			r.pool.NoteSuccess(lease.Account.ID, 0)
+			r.bindAffinity(req, stickyKey, tr.affinity, lease.Account.ID, p.StickyTTL)
+			log.DebugContext(ctx, "上游响应", "status", up.Status, "proto", up.Proto, "bytes", len(body),
+				"latency_ms", time.Since(start).Milliseconds())
+			return &Response{Status: up.Status, Body: bytes.NewReader(body), relay: r, cfg: cfg, req: req,
+				requestID: logx.RequestID(ctx), trace: tr, call: c, clientDone: ctx.Done()}, nil
 		} else {
 			body, _ := io.ReadAll(io.LimitReader(up.Body, errorBodyLimit))
 			up.Body.Close()
@@ -949,14 +1000,26 @@ func (r *Relay) callAccount(ctx context.Context, cfg *runtimeConfig, lease *pool
 		cancel()
 		return nil, err
 	}
-	var native json.RawMessage
-	if m, ok := account.Model(lease.Model); ok {
-		native = m.Native
+	var up *upstream.Call
+	if req.Op.Image() {
+		im, ok := r.up.(upstream.Imager)
+		if !ok {
+			cancel()
+			return nil, errors.New("upstream cannot generate images")
+		}
+		up, err = im.SendImage(callCtx, rt.Data, acc, tok, &upstream.Request{Op: req.Op, Model: lease.Model, Body: req.Body,
+			Header: req.Header, Conversation: conversationID(req.APIKeyID, req.Session), WebSocket: cfg.policy.UpstreamWebSocket,
+			Route: rt})
+	} else {
+		var native json.RawMessage
+		if m, ok := account.Model(lease.Model); ok {
+			native = m.Native
+		}
+		up, err = r.up.Send(callCtx, rt.Data, acc, tok, &upstream.Request{Model: lease.Model, Body: req.Body, Native: native, Header: req.Header,
+			Conversation: conversationID(req.APIKeyID, req.Session), WebSocket: cfg.policy.UpstreamWebSocket,
+			WebSocketWait: cfg.policy.UpstreamWebSocketWait, ClientWebSocket: req.ClientWebSocket, Route: rt,
+			Timezone: requestTimezone(cfg.policy, account.Account)})
 	}
-	up, err := r.up.Send(callCtx, rt.Data, acc, tok, &upstream.Request{Model: lease.Model, Body: req.Body, Native: native, Header: req.Header,
-		Conversation: conversationID(req.APIKeyID, req.Session), WebSocket: cfg.policy.UpstreamWebSocket,
-		WebSocketWait: cfg.policy.UpstreamWebSocketWait, ClientWebSocket: req.ClientWebSocket, Route: rt,
-		Timezone: requestTimezone(cfg.policy, account.Account)})
 	headerArrived()
 	if err != nil {
 		cancel()
@@ -965,8 +1028,11 @@ func (r *Relay) callAccount(ctx context.Context, cfg *runtimeConfig, lease *pool
 		}
 		return nil, err
 	}
-	r.noteQuotaHeader(ctx, account, up.Header)
-	r.noteModelsTag(account, up.ModelsTag)
+	// 生图的响应头里的额度可能是另一组限制（未在真实账号上核对），不拿它更新额度；生图也不报模型目录的版本。
+	if !req.Op.Image() {
+		r.noteQuotaHeader(ctx, account, up.Header)
+		r.noteModelsTag(account, up.ModelsTag)
+	}
 	switch {
 	case up.Stream != nil && req.Stream:
 		up.Body = watchIdle(up.Stream, up.Stream.LastRead, cfg.policy.StreamIdleTimeout, cancel)
@@ -1010,15 +1076,24 @@ func (r *Relay) recordUsage(resp *Response) {
 	c, up := resp.call, resp.call.up
 	rec := usageRecord(resp.requestID, resp.req, resp.trace, c)
 	st := up.Stream
-	usage := st.Usage()
+	var usage *upstream.Usage
+	if st == nil {
+		// 生图、改图：响应已经读完（见 generate），用量是读完时取的。
+		usage = c.usage
+	} else {
+		usage = st.Usage()
+	}
 	var uerr *store.UsageError
-	switch se := st.Failure(); {
+	switch {
+	case st == nil:
+		resp.trace.add(c.try, c.lease, c.started, up.Status, "success", "", 0)
 	case streamIdled(up.Body):
 		uerr = &store.UsageError{Kind: KindStreamIdle,
 			Message: fmt.Sprintf("upstream stream idle timeout: no data for %s, disconnected", resp.cfg.policy.StreamIdleTimeout)}
 		rec.StatusCode = http.StatusGatewayTimeout
 		resp.trace.add(c.try, c.lease, c.started, up.Status, KindStreamIdle, uerr.Message, 0)
-	case se != nil:
+	case st.Failure() != nil:
+		se := st.Failure()
 		cooldown := r.midStreamError(resp, se.Failure)
 		uerr = &store.UsageError{Kind: string(se.Kind), Reason: se.Reason, Message: se.Message}
 		rec.StatusCode = se.Status
@@ -1048,6 +1123,9 @@ func (r *Relay) recordUsage(resp *Response) {
 		if usage.CacheWriteLongTokens != nil {
 			args = append(args, "cache_write_long", *usage.CacheWriteLongTokens)
 		}
+		if usage.ImageTokens > 0 {
+			args = append(args, "image", usage.ImageTokens)
+		}
 		args = append(args, "output", usage.OutputTokens, "reasoning", usage.ReasoningTokens)
 		if usage.WebSearchCalls > 0 {
 			args = append(args, "web_search", usage.WebSearchCalls)
@@ -1059,7 +1137,7 @@ func (r *Relay) recordUsage(resp *Response) {
 		rec.CostNanos = &cost.Nanos
 	}
 	// 首字延迟只对流式记：非流式的客户端读完整个响应才拿到内容（上游的首字时间在详情的时间线里）。
-	if resp.req.Stream {
+	if resp.req.Stream && st != nil {
 		rec.FirstTokenMs = offset(resp.trace.start, st.FirstTokenAt())
 	}
 	rec.Detail = resp.trace.detail(c, uerr, cost)
@@ -1084,6 +1162,7 @@ func fillUsage(rec *store.UsageRecord, u *upstream.Usage) {
 		rec.CacheWriteLongTokens = &long
 	}
 	rec.WebSearchCalls = u.WebSearchCalls
+	rec.ImageTokens = u.ImageTokens
 }
 
 // serviceTierLimit 是记进用量的服务档位的最大长度，更长的不记。
@@ -1130,7 +1209,7 @@ func (r *Relay) cost(rec *store.UsageRecord) *store.UsageCost {
 	if r.prices == nil {
 		return nil
 	}
-	u := pricing.Usage{Prompt: rec.PromptTokens, Output: rec.OutputTokens, WebSearches: rec.WebSearchCalls}
+	u := pricing.Usage{Prompt: rec.PromptTokens, Output: rec.OutputTokens, Image: rec.ImageTokens, WebSearches: rec.WebSearchCalls}
 	if rec.CachedTokens != nil {
 		u.Cached = *rec.CachedTokens
 	}

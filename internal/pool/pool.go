@@ -139,6 +139,21 @@ func (a *Account) resolve(requested string) (string, bool) {
 	return requested, ok
 }
 
+// Need 是选号的要求。Model 是请求的模型。Accept 为 nil 时按账号的模型目录找 Model（目录为空的账号放行）；不为 nil 时
+// 不看目录（这类模型不在目录里，如图片模型），由 Accept 决定账号能不能接，模型原样用 Model。
+type Need struct {
+	Model  string
+	Accept func(*Account) bool
+}
+
+// resolve 返回账号接这个要求时用的模型，接不了时 ok 为 false。
+func (n Need) resolve(a *Account) (string, bool) {
+	if n.Accept != nil {
+		return n.Model, n.Accept(a)
+	}
+	return a.resolve(n.Model)
+}
+
 // Quota 返回账号的额度窗口，还没查过时为 nil。
 func (a *Account) Quota() []upstream.QuotaWindow { return a.quota }
 
@@ -472,7 +487,7 @@ const (
 // Select 为请求的模型在 scope 里选一个可用账号，占用它的一个并发名额；不等待。
 // exclude 是本次请求已经试过的账号，不再选；prefer 是优先的账号（会话粘性，0 表示没有）。
 func (p *Pool) Select(scope Scope, requested string, exclude map[int64]bool, prefer int64) (*Lease, error) {
-	lease, _, err := p.pick(scope, requested, exclude, prefer, false)
+	lease, _, err := p.pick(scope, Need{Model: requested}, exclude, prefer, false)
 	return lease, err
 }
 
@@ -483,9 +498,14 @@ const minRetryWake = 10 * time.Millisecond
 // waitPrefer 为 true 时（严格粘性）优先账号只是并发已满或节奏未到，就先等它，不借别的账号；等到 wait 用完还没空位，
 // 再按 Select 借别的账号。等不到时返回最后一次的 *UnavailableError；ctx 取消时返回 ctx.Err()。
 func (p *Pool) Acquire(ctx context.Context, scope Scope, requested string, exclude map[int64]bool, prefer int64, waitPrefer bool, wait time.Duration) (*Lease, error) {
+	return p.AcquireFor(ctx, scope, Need{Model: requested}, exclude, prefer, waitPrefer, wait)
+}
+
+// AcquireFor 同 Acquire，按选号要求 need 找能接的账号（见 Need）。
+func (p *Pool) AcquireFor(ctx context.Context, scope Scope, need Need, exclude map[int64]bool, prefer int64, waitPrefer bool, wait time.Duration) (*Lease, error) {
 	deadline := time.Now().Add(wait)
 	for {
-		lease, freed, err := p.pick(scope, requested, exclude, prefer, waitPrefer)
+		lease, freed, err := p.pick(scope, need, exclude, prefer, waitPrefer)
 		var ue *UnavailableError
 		if err == nil || !errors.As(err, &ue) || !ue.Busy {
 			return lease, err
@@ -521,8 +541,9 @@ func (p *Pool) Acquire(ctx context.Context, scope Scope, requested string, exclu
 // pick 选号并占用名额。prefer 不为 0 时它能接就选它（会话粘性），不能接时按轮询选别的，Lease.Affinity 记下原因；
 // waitPrefer 为 true 且它只是并发已满（额度也不低）时不选别的，返回 preferBusy 的 *UnavailableError 让调用方等它。
 // 返回的 freed 是选号时刻的释放通道，并发已满时可等它，不会漏掉中间的释放。
-// scope 外的账号当作不在号池里：范围里一个可调度的账号都没有时返回 ErrNoAccount。
-func (p *Pool) pick(scope Scope, requested string, exclude map[int64]bool, prefer int64, waitPrefer bool) (*Lease, <-chan struct{}, error) {
+// scope 外的账号当作不在号池里：范围里一个可调度的账号都没有时返回 ErrNoAccount；有可调度的账号、但都接不了
+// need 时返回 ErrModelNotFound。
+func (p *Pool) pick(scope Scope, need Need, exclude map[int64]bool, prefer int64, waitPrefer bool) (*Lease, <-chan struct{}, error) {
 	// 解析模型不需要锁。
 	accounts := p.snapshot()
 	supported := make([]candidate, 0, len(accounts))
@@ -539,7 +560,7 @@ func (p *Pool) pick(scope Scope, requested string, exclude map[int64]bool, prefe
 			continue // 绑定的代理停用了，不改成直连
 		}
 		schedulable++
-		if model, ok := a.resolve(requested); ok {
+		if model, ok := need.resolve(a); ok {
 			supported = append(supported, candidate{a, model})
 		}
 	}
@@ -682,6 +703,11 @@ const HoldWindow = 5 * time.Minute
 // 额度调度上限在 within 内结束，额度不低于避让阈值。并发已满不影响（名额很快会释放）。会话粘性换号后据此
 // 决定临时借号（保留原绑定）还是改绑。不在 scope 里的账号（改了分组）不能再用，返回 false。
 func (p *Pool) Recoverable(scope Scope, accountID int64, requested string, within time.Duration) bool {
+	return p.RecoverableFor(scope, accountID, Need{Model: requested}, within)
+}
+
+// RecoverableFor 同 Recoverable，按选号要求 need 判断（见 Need）。
+func (p *Pool) RecoverableFor(scope Scope, accountID int64, need Need, within time.Duration) bool {
 	var a *Account
 	for _, x := range p.snapshot() {
 		if x.ID == accountID {
@@ -692,7 +718,7 @@ func (p *Pool) Recoverable(scope Scope, accountID int64, requested string, withi
 	if a == nil || !scope.Allows(a.Account) || a.ProxyDisabled || (p.requireProxy.Load() && a.ProxyURL == "") {
 		return false
 	}
-	model, ok := a.resolve(requested)
+	model, ok := need.resolve(a)
 	if !ok {
 		return false
 	}

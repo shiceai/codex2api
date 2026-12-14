@@ -1,0 +1,146 @@
+package relay
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/shiceai/codex2api/internal/mockupstream"
+	"github.com/shiceai/codex2api/internal/store"
+	"github.com/shiceai/codex2api/internal/upstream"
+)
+
+const imageModel = "mock-image"
+
+// imageReq 是一次生图请求，session 不为空时带会话标识（X-Session-Id）。
+func imageReq(session string) Request {
+	return Request{Op: upstream.OpImageGeneration, Body: []byte(`{"prompt":"a cat","model":"mock-image"}`), Model: imageModel,
+		Protocol: store.ProtocolOpenAIImages, Session: session, SessionSource: store.SessionHeader}
+}
+
+// setPlan 给账号写入套餐名并重新加载号池。
+func (e *env) setPlan(key, plan string) {
+	e.t.Helper()
+	if err := e.store.UpdateAccountSnapshot(context.Background(), e.ids[key], store.AccountSnapshot{Plan: plan}, false); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := e.relay.Reload(context.Background()); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// 生图不看模型目录（图片模型不在目录里），只派给能生图的套餐；响应原样交回，用量记上图片输入。
+func TestImageGeneration(t *testing.T) {
+	e := newEnv(t, "free", "paid")
+	e.setCatalog("free", standard)
+	e.setCatalog("paid", standard)
+	e.setPlan("free", "Mock Free")
+	for range 3 {
+		status, body, key, err := e.generateReq(context.Background(), imageReq(""))
+		if err != nil || status != http.StatusOK || key != "paid" {
+			t.Fatalf("应由 paid 返回 200：%s %d %v", key, status, err)
+		}
+		if !strings.Contains(body, mockupstream.ImagePNG) {
+			t.Fatalf("响应体应是上游的 Images 响应：%s", body)
+		}
+	}
+	if e.gen("free") != 0 {
+		t.Fatalf("不能生图的账号不应收到请求：%d", e.gen("free"))
+	}
+	if got := e.up.LastBody("paid")["model"]; got != imageModel {
+		t.Fatalf("上游收到的模型：%v", got)
+	}
+
+	ctx := withRequestID("img")
+	resp, err := e.relay.Generate(ctx, imageReq(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.ReadAll(resp.Body)
+	resp.Close()
+	rec, d := e.usageByRequest("img")
+	if rec.Protocol != store.ProtocolOpenAIImages || rec.StatusCode != http.StatusOK || rec.PromptTokens != 50 ||
+		rec.ImageTokens != 40 || rec.OutputTokens != 1056 || rec.TotalTokens != 1106 || rec.Stream {
+		t.Fatalf("用量：%+v", rec)
+	}
+	if len(d.Attempts) != 1 || d.Attempts[0].Result != "success" {
+		t.Fatalf("尝试列表：%+v", d.Attempts)
+	}
+}
+
+// 号池里没有能生图的账号：返回 403，不为找模型去刷新模型目录。
+func TestImageNoAccount(t *testing.T) {
+	e := newEnv(t, "free")
+	e.setPlan("free", "Mock Free")
+	_, _, _, err := e.generateReq(context.Background(), imageReq(""))
+	if re := relayError(t, err); re.Status != http.StatusForbidden || re.Code != "PERMISSION_DENIED" {
+		t.Fatalf("应返回 403：%+v", re)
+	}
+	if gen, control := e.up.Calls("free"); gen != 0 || control != 0 {
+		t.Fatalf("不应请求上游：生成 %d 控制面 %d", gen, control)
+	}
+}
+
+// 上游失败和读响应中途断开都换号，客户端无感。
+func TestImageFailover(t *testing.T) {
+	for _, code := range []int{mockupstream.RateLimited, mockupstream.DropMidStream} {
+		e := newEnv(t, "a", "b")
+		p := e.relay.Policy()
+		p.RateLimitRetryDelay = 0
+		e.relay.SetPolicy(p)
+		e.up.Script("a", code)
+		status, body, key, err := e.generateReq(context.Background(), imageReq(""))
+		if err != nil || status != http.StatusOK || key != "b" || !strings.Contains(body, mockupstream.ImagePNG) {
+			t.Fatalf("%d：应换到 b 返回 200：%s %d %v %s", code, key, status, err, body)
+		}
+		if e.gen("a") != 1 || e.gen("b") != 1 {
+			t.Fatalf("%d：a、b 各应调用 1 次：%d %d", code, e.gen("a"), e.gen("b"))
+		}
+	}
+}
+
+// 生图跟着对话用的账号（图片模型和对话的模型不同，按会话标识认）；对话的账号不能生图时临时借号，不改对话的绑定。
+func TestImageFollowsConversation(t *testing.T) {
+	e := stickyEnv(t, "a", "b", "c")
+	_, _, first, err := e.generateTurn("conv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if _, _, key, err := e.generateReq(context.Background(), imageReq("conv")); err != nil || key != first {
+			t.Fatalf("生图应用对话的账号 %s，实际 %s %v", first, key, err)
+		}
+	}
+
+	e.setPlan(first, "Mock Free")
+	ctx := withRequestID("img-borrow")
+	resp, err := e.relay.Generate(ctx, imageReq("conv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := e.account(resp.call.lease.Account.ID); got == first {
+		t.Fatal("不能生图的账号不应接生图请求")
+	}
+	_, _ = io.ReadAll(resp.Body)
+	resp.Close()
+	if _, _, key, err := e.generateTurn("conv"); err != nil || key != first {
+		t.Fatalf("对话应仍在 %s，实际 %s %v", first, key, err)
+	}
+	_, d := e.usageByRequest("img-borrow")
+	if d.Affinity == nil || d.Affinity.Result != AffinityDiverted {
+		t.Fatalf("生图换了账号应记临时借号：%+v", d.Affinity)
+	}
+}
+
+// 生图、改图失败时的请求摘要：prompt 记作一条用户消息，images 和 mask 计进图片。
+func TestImageRequestSummary(t *testing.T) {
+	body := `{"prompt":"把苹果变绿","images":[{"image_url":"data:image/png;base64,AAAA"},{"image_url":"data:image/png;base64,AAAAAAAA"}],` +
+		`"mask":{"image_url":"data:image/png;base64,AAAA"},"model":"gpt-image-2"}`
+	s := summarizeRequest([]byte(body), len(body))
+	if s.Turns != 1 || s.Roles["user"] != 1 || s.TextChars != 5 || len(s.Media) != 1 || s.Media[0].MimeType != "image/png" ||
+		s.Media[0].Count != 3 || s.Media[0].Bytes != 12 {
+		t.Fatalf("summary = %+v", s)
+	}
+}

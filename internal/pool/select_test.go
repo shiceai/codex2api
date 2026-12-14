@@ -439,3 +439,29 @@ func TestSelectScope(t *testing.T) {
 		t.Fatal("范围里正常的账号应算能恢复")
 	}
 }
+
+// 选号要求带 Accept 时不看模型目录（图片模型不在目录里），只选它放行的账号；冷却仍按账号 × 请求的模型。
+func TestAcquireForAccept(t *testing.T) {
+	f := newFixture(t)
+	a := f.addAccount("a@example.com", "enabled", "gpt-5")
+	b := f.addAccount("b@example.com", "enabled", "gpt-5")
+	f.reload()
+	ctx := context.Background()
+	onlyB := Need{Model: "gpt-image-2", Accept: func(x *Account) bool { return x.ID == b }}
+	lease, err := f.pool.AcquireFor(ctx, nil, onlyB, nil, a, false, 0)
+	if err != nil || lease.Account.ID != b || lease.Model != "gpt-image-2" {
+		t.Fatalf("应选 %d、模型原样，实际 %+v %v", b, lease, err)
+	}
+	lease.Release()
+	none := Need{Model: "gpt-image-2", Accept: func(*Account) bool { return false }}
+	if _, err := f.pool.AcquireFor(ctx, nil, none, nil, 0, false, 0); !errors.Is(err, ErrModelNotFound) {
+		t.Fatalf("都接不了时应返回 ErrModelNotFound，实际 %v", err)
+	}
+	f.cooldown(b, "gpt-image-2", time.Minute)
+	if _, err := f.pool.AcquireFor(ctx, nil, onlyB, nil, 0, false, 0); err == nil || errors.Is(err, ErrModelNotFound) {
+		t.Fatalf("冷却中应不可用，实际 %v", err)
+	}
+	if !f.pool.RecoverableFor(nil, b, onlyB, 2*time.Minute) || f.pool.RecoverableFor(nil, a, onlyB, time.Hour) {
+		t.Fatal("RecoverableFor 应按 Accept 和冷却判断")
+	}
+}
