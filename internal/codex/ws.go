@@ -25,7 +25,8 @@ import (
 // 连接按账号、对话、模型复用，一条连接同时只跑一个请求。连接在用、正在建连、出口熔断时这次走 HTTP；没有连接时建连，
 // 在调度设置的建连等待（upstream.Request.WebSocketWait）内连上就用，连不上这么快的这次走 HTTP、连接建好后留给下一次。
 // 官方 CLI 在会话开始时就建连（实抓），网关要等对话的第一个请求到了才能建。闲置 wsIdleTimeout 或用了 wsMaxAge 的连接
-// 关掉（多久后上游会断开未实抓核对）。
+// 关掉。上游不按闲置时长断开：真号实测（2026-12-14）闲置 6、12、24、40 分钟的连接都还能复用，期间上游只偶尔正常关闭
+// 一条（读协程发现后移出池，下次建新的）；所以闲置时限按用户两轮之间的停顿定，留在寿命上限之内。
 //
 // 上游只认连接第一帧（预热也算）声明的联网搜索：第一帧没声明的连接，后面的帧再声明（顶层 tools 或 additional_tools
 // 条目里），上游不回事件、直接正常关闭连接（真号实测，2026-12-13；后加函数工具、生图工具不受影响）。所以这次要搜索、
@@ -38,7 +39,7 @@ const (
 	// 谈成后 CLI 压不压未实抓核对，压缩的一端每条连接要常驻几百 KB。上游回了别的参数时握手失败，这次走 HTTP。
 	wsExtensions = "permessage-deflate; client_max_window_bits"
 
-	wsIdleTimeout = 5 * time.Minute
+	wsIdleTimeout = 30 * time.Minute
 	wsMaxAge      = 55 * time.Minute
 	wsDialTimeout = 30 * time.Second
 	// wsReadLimit 是上游没给单条消息上限（x-codex-websocket-max-message-bytes，实抓是 128 MiB）时读消息的上限。
@@ -104,9 +105,10 @@ type wsConn struct {
 	stop     chan struct{}
 	stopOnce sync.Once
 
-	// busy、idle 由 wsPool.mu 保护。
-	busy bool
-	idle *time.Timer
+	// busy、idle、idleSince（开始闲置的时间）由 wsPool.mu 保护。
+	busy      bool
+	idle      *time.Timer
+	idleSince time.Time
 	// opened 表示连接上发过帧，search 表示第一帧声明了联网搜索（见 declaresSearch）。由持有连接的一方写，
 	// 连接空闲时在 wsPool.mu 下读。
 	opened, search bool
@@ -279,6 +281,7 @@ func (p *wsPool) takeLocked(c *wsConn) {
 // armLocked 让空闲的连接 wsIdleTimeout 后关掉。
 func (p *wsPool) armLocked(c *wsConn) {
 	c.busy = false
+	c.idleSince = time.Now()
 	if c.idle == nil {
 		c.idle = time.AfterFunc(wsIdleTimeout, func() { p.expire(c) })
 	} else {
@@ -327,13 +330,23 @@ func (p *wsPool) expire(c *wsConn) {
 	c.shut()
 }
 
-// dropClosed 是读协程退出时的回调：空闲的连接移出池，在用的由持有方处理。
+// dropClosed 是读协程退出时的回调：空闲的连接移出池，在用的由持有方处理。上游断开的（不是我们关的）记一条调试日志。
 func (p *wsPool) dropClosed(c *wsConn) {
 	p.mu.Lock()
-	if !c.busy {
+	busy, idle := c.busy, time.Since(c.idleSince)
+	if !busy {
 		p.removeLocked(c)
 	}
 	p.mu.Unlock()
+	select {
+	case <-c.stop:
+	default:
+		if busy {
+			idle = 0
+		}
+		slog.Debug("上游断开了 WebSocket 连接", "account_id", c.key.account, "busy", busy, "idle", idle.Round(time.Second).String(),
+			"age", time.Since(c.created).Round(time.Second).String(), "status", int(websocket.CloseStatus(c.err)))
+	}
 	c.kill()
 }
 
