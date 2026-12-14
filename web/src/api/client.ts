@@ -466,8 +466,8 @@ export interface UsageRecord {
   resolved_model: string
   upstream_model: string
   // protocol 是入站接口：anthropic（Anthropic Messages 接口）、openai（OpenAI Chat Completions 接口）、
-  // 或 openai_responses（OpenAI Responses 接口）。
-  protocol: 'anthropic' | 'openai' | 'openai_responses'
+  // openai_responses（OpenAI Responses 接口）或 openai_images（OpenAI Images 接口，生图、改图）。
+  protocol: 'anthropic' | 'openai' | 'openai_responses' | 'openai_images'
   reasoning: string
   // service_tier 是请求的服务档位（Responses 的 service_tier，小写），没写时为空串。
   service_tier: string
@@ -482,6 +482,8 @@ export interface UsageRecord {
   total_tokens: number
   // web_search_calls 是回复里联网搜索的次数。
   web_search_calls: number
+  // image_tokens 是输入里图片的部分（含在 prompt_tokens 里），只有生图、改图有；它们的输出全是图片。
+  image_tokens: number
   status_code: number
   stream: boolean
   first_token_ms: number | null
@@ -574,7 +576,7 @@ export interface UsageAffinity {
   reason?: string
   from_account_id?: number
   from_account?: string
-  source?: 'claude_code' | 'claude_code_agent' | 'header' | 'prompt_cache_key' | 'content'
+  source?: 'claude_code' | 'claude_code_agent' | 'header' | 'prompt_cache_key' | 'codex_turn' | 'content'
 }
 // UsageCost 是一条用量的费用和算法：nanos 是费用（十亿分之一美元）；input、cache_read、output 是用的单价
 // （百万分之一美元每百万 token），model、source 是价格对应的型号和来源；band 是计价档位（标准档没有），long 表示
@@ -589,7 +591,11 @@ export interface UsageCost {
   // cache_write、cache_write_long 是写入缓存（30 分钟、12 小时）的单价。
   cache_write?: number
   cache_write_long?: number
+  // output 是输出和推理的单价，生图、改图是图片输出的单价。
   output: number
+  // image_input、image_cache_read 是生图、改图输入里图片的部分的单价，这时 input、cache_read 是文字部分的单价。
+  image_input?: number
+  image_cache_read?: number
   band?: Exclude<PriceBandName, 'standard'>
   long?: boolean
   web_search?: number
@@ -824,8 +830,9 @@ export interface PriceBand extends PriceRates {
 // PriceBandName 是计价档位：标准、Flex、Fast（请求写 priority 或 fast）、Ultrafast。
 export type PriceBandName = 'standard' | 'flex' | 'fast' | 'ultrafast'
 // Price 是一个模型的价格：各档位的价格（没有的档位缺省），web_search 是每次联网搜索的价格（百万分之一美元）；
-// ref 是手动价按哪个模型计价（这时没有档位，用那个模型的价格）。
-export type Price = Partial<Record<PriceBandName, PriceBand>> & { web_search?: number; ref?: string }
+// ref 是手动价按哪个模型计价（这时没有档位，用那个模型的价格）；image 是图片模型（如 gpt-image-2）输入里图片的部分
+// 和输出的单价（只有官方价有），这时各档位是文字输入的单价。
+export type Price = Partial<Record<PriceBandName, PriceBand>> & { web_search?: number; ref?: string; image?: PriceRates }
 export interface PriceEntry {
   model: string
   source: PriceSource

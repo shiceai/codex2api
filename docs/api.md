@@ -6,7 +6,7 @@
 ## 接口
 
 对外提供 Anthropic Messages、OpenAI Chat Completions 和 OpenAI Responses 三种接口，都走同一个号池（选号、换号、
-会话粘性、用量记录一样）。上游是 Codex，请求统一转成 Responses 发出：
+会话粘性、用量记录一样）。上游是 Codex，请求统一转成 Responses 发出；另有生图的 OpenAI Images 接口：
 
 - **Anthropic Messages**：Claude Code、Anthropic SDK、Cherry Studio（提供商类型选 Anthropic）等客户端可以直接接入，
   转换规则见 [Anthropic Messages](#anthropic-messages)。
@@ -19,6 +19,9 @@
   [OpenAI Responses](#openai-responses)。
   - `POST /v1/responses`：流式和非流式，只支持无状态的用法（每轮带上完整对话）。
   - `GET /v1/responses`：升级成 WebSocket，一条连接上逐个发请求，见[客户端经 WebSocket 连接](#客户端经-websocket-连接)。
+- **OpenAI Images**：生图和改图，Codex CLI 的生图工具和 OpenAI SDK 的 `images` 接口，见 [OpenAI Images](#openai-images)。
+  - `POST /v1/images/generations`：生图。
+  - `POST /v1/images/edits`：改图，JSON 或 multipart 表单。
 - `GET /v1/models`、`GET /v1/models/{id}`：模型列表和单个模型，各接口共用。带 `anthropic-version` 或 `x-api-key` 头
   （Anthropic SDK、Claude Code 都带）时返回 Anthropic 格式，否则返回 OpenAI 格式；带 `client_version` 参数时返回官方
   Codex CLI 用的模型目录（见[模型](#模型)）。
@@ -158,6 +161,29 @@ Responses 是上游的格式，请求体基本原样发出，只按 Codex 的要
 - **轮次状态**：上游在响应头 `x-codex-turn-state` 里给的轮次状态回给客户端，Codex 在同一轮的下一个请求里带回来时转给
   上游；这一轮中途换了账号时不转给新账号。经 WebSocket 连接的客户端收到的是 `codex.response.metadata` 事件。
 
+## OpenAI Images
+
+生图、改图的请求体（OpenAI Images 的 JSON）原样发给上游，只把 `model` 换成别名解析后的模型名，响应（Images 的 JSON，
+图片是 base64）原样返回：
+
+- **模型**：`model` 必填，Codex CLI 用 `gpt-image-2`。图片模型不在模型目录里（`/v1/models` 不列），不按目录检查；模型别名
+  和 Key 的允许模型照常生效。
+- **不支持流式**：`stream: true` 返回 400。生图通常要几十秒到几分钟，网关收完上游的整个响应才回给客户端，这之前上游
+  出错或连接断开都换号重试，客户端无感。
+- **改图**：JSON 请求体的图片写在 `images: [{"image_url":"data:…"}]` 里（Codex CLI 就是这样发）。multipart 表单（OpenAI
+  SDK 的写法）转成同样的 JSON：`image` 或 `image[]`（可以多张）按顺序转成 `images`，`mask` 转成
+  `{"image_url":"data:…"}`，`n`、`output_compression`、`partial_images` 转成数字，`stream` 转成布尔，其余字段原样。
+  图片只收 PNG、JPEG、WebP。请求体最大 32 MiB，和其他接口一样。
+- **账号**：只派给能生图的账号，Codex 的 Free 账号不能生图（官方 CLI 对 Free 账号也不提供生图）；号池（或 Key 限定的分组）
+  里没有能生图的账号时返回 403。生图消耗账号的额度。
+- **会话**：Codex CLI 生图时在 `x-codex-turn-metadata` 请求头里带会话 ID（就是对话请求的 `prompt_cache_key`），生图跟着
+  对话正在用的账号；那个账号不能生图或暂时接不了时临时借别的账号，不改对话的绑定。也认 `X-Session-Id` 等会话头。
+- **Codex 请求头**：`x-codex-image-turn-id`、`x-codex-turn-metadata` 转给上游，turn metadata 里的会话标识按账号映射
+  （同 Responses）。
+- **Codex CLI**：服务商配置里加 `X-OpenAI-Actor-Authorization = "proxy-managed"` 请求头后 CLI 才提供生图工具，配置见
+  [README](../README.md#在-codex-中使用)。
+- 用量记作 OpenAI Images 接口，输入里图片的部分另记；费用见[用量和费用](#用量和费用)。
+
 ## 用量和费用
 
 - **Token 数**：用上游报的用量。输入含读缓存（`cached_tokens`）和缓存写入（`cache_write_tokens`，其中 12 小时的另记）的部分，
@@ -169,6 +195,8 @@ Responses 是上游的格式，请求体基本原样发出，只按 Codex 的要
   - 输入超过官方给的长上下文阈值（目前 272K）时，整个请求按长上下文价算。
   - 读缓存按缓存读取价；缓存写入按 30 分钟、12 小时两种写入价分开算，官方没给写入价时按输入价；思考按输出价；联网搜索按次算
     （目前每千次 $10）。
+  - 图片模型（如 `gpt-image-2`）的输入分文字和图片两种单价，读缓存的部分先算在文字上；输出全是图片，按图片的输出价。
+    价格页的图片模型（上游能生图时列出）按官方价，手动价只改文字的单价，图片的部分仍按官方价。
   - "设置 → 价格"里点模型可以按档位手动设价，设了的档位优先于官方价，没设的仍用官方价；也可以让它按另一个有价格的模型
     计价（如 codex-auto-review 按 gpt-5.6-luna），跟着那个模型的价格变，只跟一层。没有价格时不算费用，之后有了价格会补算。
 - **下游计费**（"设置 → 价格 → 用量口径"，默认不设）：设了下游倍率时，费用的算式里另有下游计费（官方价费用 × 倍率），
@@ -310,6 +338,9 @@ Plus、Team 等为 5，Pro、Business、Enterprise 为 10（设置里分别是 F
 "优先"处理，不当上游的对话标识（不走上游 WebSocket、不增量续接）。没有带文字的用户消息时不粘。
 
 Anthropic Messages 和 Chat Completions 的请求体里没有 `prompt_cache_key` 时，请求头的会话标识也作为上游的缓存路由键发出去。
+
+生图、改图跟着对话正在用的账号，按会话标识认（不分模型，图片模型和对话的模型不同），只借用、不改对话的绑定，见
+[OpenAI Images](#openai-images)。
 
 用量详情的"会话"一行显示沿用绑定的账号、临时借号、换号并改绑还是新对话，以及按什么认的对话。绑定只在内存里，
 重启后对话重新选号。

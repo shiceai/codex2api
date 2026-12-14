@@ -16,7 +16,8 @@ import (
 	"github.com/shiceai/codex2api/internal/store"
 )
 
-// priceRow 是管理端价格列表的一行：号池里的一个模型，或号池里已经没有、但还留着手动价的模型。
+// priceRow 是管理端价格列表的一行：号池里的一个模型，上游能生图时官方价里的图片模型，或号池里已经没有、但还留着
+// 手动价的模型。
 type priceRow struct {
 	// Model 是这一行的名字，手动设价就设在它上面。
 	Model string `json:"model"`
@@ -60,8 +61,13 @@ func (s *Service) pricesView(ctx context.Context) (*pricesView, error) {
 		row.IDs = append(row.IDs, m.ID)
 	}
 	for _, e := range book.Entries() {
-		if e.Source == pricing.SourceManual && rows[e.Model] == nil {
+		switch {
+		case rows[e.Model] != nil:
+		case e.Source == pricing.SourceManual:
 			rows[e.Model] = &priceRow{Model: e.Model, IDs: []string{}}
+		case e.Price.Image != nil && s.relay.CanImage():
+			// 图片模型不在模型目录里，上游能生图时按官方价列出（生图请求按模型名直接发给能生图的账号）。
+			rows[e.Model] = &priceRow{Model: e.Model, IDs: []string{e.Model}}
 		}
 	}
 	out := make([]priceRow, 0, len(rows))

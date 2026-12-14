@@ -21,8 +21,8 @@
 <p align="center">简体中文 | <a href="README_EN.md">English</a></p>
 
 管理多个 Codex 账号（ChatGPT 账号的 Codex 额度），负责选号、冷却恢复、失败换号和额度避让，对外提供 OpenAI Responses
-（也能用 WebSocket 连）、Chat Completions 和 Anthropic Messages 接口，Codex CLI、Claude Code、OpenAI SDK 等客户端可以
-直接接入；用量按 OpenAI 官方价估算费用，自带管理端。和 [AGY2API](https://github.com/shiceai/agy2api)、
+（也能用 WebSocket 连）、Chat Completions、Anthropic Messages 和生图（OpenAI Images）接口，Codex CLI、Claude Code、
+OpenAI SDK 等客户端可以直接接入；用量按 OpenAI 官方价估算费用，自带管理端。和 [AGY2API](https://github.com/shiceai/agy2api)、
 [Kiro2API](https://github.com/shiceai/kiro2api) 同系列，管理端和部署方式一致。
 
 > **风险提示**：本项目经 ChatGPT 账号访问 OpenAI 的 Codex 接口，这种用法可能违反 OpenAI 的服务条款，
@@ -34,6 +34,8 @@
   支持预热和增量续接；Codex CLI 能直接取网关的模型目录（`model_catalog_url`），按上游原样的模型能力运行
 - **Chat Completions 和 Anthropic Messages**：转成 Responses 发给上游，支持工具调用、图片、文件、思考和结构化输出；
   Anthropic 的思考强度和预算换成上游的推理档位，思考块带签名往返，另有 `count_tokens`
+- **生图**：`/v1/images/generations` 和 `/v1/images/edits`（JSON 或 multipart 表单），只派给能生图的付费账号；Codex CLI
+  的生图工具经网关可用，生图跟着对话用同一账号
 - **账号接入**：在管理端用 ChatGPT 账号登录添加（也能重新授权）；或粘贴 `auth.json`、令牌、别的网关导出的账号文件批量导入，
   文件里指定的代理自动绑定；令牌到期前自动刷新
 - **贴近官方客户端**：请求按官方 Codex CLI 的样子发（客户端身份随官方版本更新），默认经 WebSocket 复用连接、只发新增的
@@ -119,12 +121,16 @@ env_key = "CODEX2API_KEY"
 wire_api = "responses"
 supports_websockets = true
 model_catalog_url = "http://127.0.0.1:8251/v1/models"
+
+[model_providers.codex2api.http_headers]
+X-OpenAI-Actor-Authorization = "proxy-managed"
 ```
 
 - `supports_websockets = true` 时 CLI 经 WebSocket 连网关，同一会话复用连接、只发新增的内容；不写时每个请求单独 POST。
   经反向代理时要转发 WebSocket 的升级请求，见[部署说明](docs/deploy.md#反向代理)。
 - `model_catalog_url` 让 CLI 用网关的模型目录（模型能力、推理档位都和上游一致）；不写时 CLI 用内置的元数据。
 - 思考强度跟 `model_reasoning_effort`，原样交给上游；同一会话的请求优先用同一账号。
+- `http_headers` 里的这个头让 CLI 开启生图工具（不带时 CLI 不提供生图）；生图派给号池里的付费账号，消耗它们的额度。
 
 ## 在 Claude Code 中使用
 

@@ -20,6 +20,8 @@ const parts = computed(() => {
   ]
 })
 const sum = computed(() => parts.value.reduce((a, p) => a + p.value, 0))
+// image 是普通输入里图片的部分（生图、改图），图例里另起一行。
+const image = computed(() => props.record.image_tokens ?? 0)
 const share = (v: number) => (sum.value ? `${((v / sum.value) * 100).toFixed(v / sum.value < 0.1 ? 1 : 0)}%` : '—')
 </script>
 
@@ -35,10 +37,16 @@ const share = (v: number) => (sum.value ? `${((v / sum.value) * 100).toFixed(v /
       />
     </div>
     <dl class="space-y-1 text-xs tabular-nums">
-      <div v-for="p in parts" :key="p.name" class="flex items-center justify-between gap-3">
-        <dt class="flex items-center gap-1.5 text-muted-foreground"><span :class="['size-2 rounded-[2px]', p.color]" />{{ p.name }}</dt>
-        <dd>{{ fmtNum(p.value) }}<span v-if="p.value > 0" class="ml-1.5 inline-block w-10 text-right text-muted-foreground">{{ share(p.value) }}</span><span v-else class="ml-1.5 inline-block w-10" /></dd>
-      </div>
+      <template v-for="(p, i) in parts" :key="p.name">
+        <div class="flex items-center justify-between gap-3">
+          <dt class="flex items-center gap-1.5 text-muted-foreground"><span :class="['size-2 rounded-[2px]', p.color]" />{{ p.name }}</dt>
+          <dd>{{ fmtNum(p.value) }}<span v-if="p.value > 0" class="ml-1.5 inline-block w-10 text-right text-muted-foreground">{{ share(p.value) }}</span><span v-else class="ml-1.5 inline-block w-10" /></dd>
+        </div>
+        <div v-if="i === 0 && image > 0" class="flex items-center justify-between gap-3">
+          <dt class="pl-3.5 text-muted-foreground">其中图片</dt>
+          <dd>{{ fmtNum(image) }}<span class="ml-1.5 inline-block w-10" /></dd>
+        </div>
+      </template>
     </dl>
   </div>
 </template>

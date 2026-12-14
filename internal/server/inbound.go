@@ -20,14 +20,16 @@ import (
 
 // 入站请求的公共部分：请求体上限、按入站接口判断错误格式、Key 的额度和模型限制、构造执行层请求、写执行层的错误。
 // 入站接口有 OpenAI Responses（见 openai_responses.go）、Chat Completions（见 openai_chat.go）和 Anthropic Messages
-// （见 anthropic_messages.go），后两种的请求经转换包转成 Responses（见 converted.go）。
+// （见 anthropic_messages.go），后两种的请求经转换包转成 Responses（见 converted.go）；另有生图的 OpenAI Images
+// （见 openai_images.go）。
 
 // inboundBodyLimit 是入站请求体的上限，和官方 Messages 接口一样是 32 MB（这里按 MiB，不比官方严）。超过的回 413，
 // 生成请求另记一条用量（见 recordTooLarge）。
 const inboundBodyLimit = 32 << 20
 
 // inboundProtocol 判断请求走的入站接口（store.ProtocolOpenAI 等）：
-//   - /v1/chat/ 下的路径是 OpenAI Chat Completions，/v1/responses 是 OpenAI Responses，/v1/messages 下的是 Anthropic；
+//   - /v1/chat/ 下的路径是 OpenAI Chat Completions，/v1/responses 是 OpenAI Responses，/v1/images/ 下的是 OpenAI
+//     Images，/v1/messages 下的是 Anthropic；
 //   - 其余路径（GET /v1/models 等共用的）带 anthropic-version 或 x-api-key 头（Anthropic SDK 每个请求都带）的
 //     是 Anthropic，不带的是 OpenAI（OpenAI SDK 用 Authorization: Bearer）。
 func inboundProtocol(r *http.Request) string {
@@ -36,6 +38,8 @@ func inboundProtocol(r *http.Request) string {
 		return store.ProtocolOpenAI
 	case strings.HasPrefix(p, "/v1/responses"):
 		return store.ProtocolOpenAIResponses
+	case strings.HasPrefix(p, "/v1/images/"):
+		return store.ProtocolOpenAIImages
 	case strings.HasPrefix(p, "/v1/messages"), r.Header.Get("anthropic-version") != "", r.Header.Get("x-api-key") != "":
 		return store.ProtocolAnthropic
 	}

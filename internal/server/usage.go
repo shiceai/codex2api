@@ -86,9 +86,9 @@ func (s *Service) usageFilter(q url.Values) (store.UsageFilter, error) {
 	}
 	// 接口筛选：用量页的选项。
 	switch f.Protocol {
-	case "", store.ProtocolAnthropic, store.ProtocolOpenAI, store.ProtocolOpenAIResponses:
+	case "", store.ProtocolAnthropic, store.ProtocolOpenAI, store.ProtocolOpenAIResponses, store.ProtocolOpenAIImages:
 	default:
-		return f, errors.New("protocol must be anthropic, openai or openai_responses")
+		return f, errors.New("protocol must be anthropic, openai, openai_responses or openai_images")
 	}
 	if f.Stream != "" && f.Stream != "stream" && f.Stream != "sync" {
 		return f, errors.New("stream must be stream or sync")

@@ -28,6 +28,17 @@ const rows = computed(() => {
     label: `${label} ${fmtNum(tokens)} × ${fmtRate(rate)}`,
     nanos: Math.round((tokens * rate) / 1000),
   })
+  if (c.image_input) {
+    // 生图、改图：输入分文字和图片两种单价，读缓存的部分先算在文字上（和服务端一致），输出全是图片。
+    const img = Math.min(r.image_tokens, r.prompt_tokens)
+    const cachedText = Math.min(cached, r.prompt_tokens - img)
+    const out = [item('文字输入', r.prompt_tokens - img - cachedText, c.input)]
+    if (cachedText > 0) out.push(item('文字缓存读取', cachedText, c.cache_read))
+    if (img - (cached - cachedText) > 0) out.push(item('图片输入', img - (cached - cachedText), c.image_input))
+    if (cached - cachedText > 0) out.push(item('图片缓存读取', cached - cachedText, c.image_cache_read ?? c.image_input))
+    out.push(item('图片输出', r.output_tokens + thoughts, c.output))
+    return out
+  }
   const out = [item('普通输入', r.prompt_tokens - cached - written, c.input)]
   if (cached > 0) out.push(item('缓存读取', cached, c.cache_read))
   if (written - long > 0) out.push(item('30 分钟写入', written - long, rates.write))

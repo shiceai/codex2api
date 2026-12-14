@@ -500,6 +500,8 @@ function fakeRecord(at: number): UsageRecord {
   }
   const limit = (a: DemoAccount | undefined) => (a ? a.max_concurrency || defaultLimit(a) : 0)
   const okAccount = ok && last ? accounts.find((a) => a.id === last.account_id) : undefined
+  // Codex 偶尔经生图工具生图、改图
+  if (client === 'codex' && okAccount && base % 17 === 0) return imageRecord(at, keyId, okAccount, ip, ua, base, limit(okAccount))
   // 结束原因：大多完整返回；少数到了输出上限被截断，偶尔被内容过滤
   const incomplete = !ok ? '' : weighted<string>([['', 95], ['max_output_tokens', 4], ['content_filter', 1]])
   return {
@@ -508,7 +510,7 @@ function fakeRecord(at: number): UsageRecord {
     resolved_model: m.id, upstream_model: '', reasoning, service_tier: serviceTier,
     prompt_tokens: ok ? tokens.prompt : 0, output_tokens: ok ? tokens.output : 0,
     cached_tokens: ok ? tokens.cached : null, cache_write_tokens: ok ? tokens.write : null, cache_write_long_tokens: ok ? 0 : null,
-    thoughts_tokens: null, web_search_calls: searches,
+    thoughts_tokens: null, web_search_calls: searches, image_tokens: 0,
     total_tokens: ok ? tokens.prompt + tokens.output : 0,
     status_code: status, stream, first_token_ms: stream && ok ? firstText : null, latency_ms: ok ? total : between(40, 3000),
     created_at: at, client_ip: ip, user_agent: ua,
@@ -525,6 +527,41 @@ function fakeRecord(at: number): UsageRecord {
       stop_reason: ok ? (incomplete ? 'incomplete' : 'completed') : undefined,
       upstream_stop_reason: incomplete || undefined,
       transport,
+    },
+    cost_nanos: cost?.nanos ?? null,
+  }
+}
+// imageRecord 是一次 Codex 生图（gpt-image-2，非流式，几十秒）的用量：输入是提示词，改图时另有图片，输出全是图片。
+// 从 fakeRecord 已经抽过的随机值推出，不多抽随机数，其余演示数据不变。
+function imageRecord(at: number, keyId: number, account: DemoAccount, ip: string, ua: string, base: number, limit: number): UsageRecord {
+  const model = 'gpt-image-2'
+  const image = base % 3 === 0 ? 1200 + (base % 500) : 0
+  const prompt = 30 + (base % 150) + image
+  const output = [1056, 1584, 4160][base % 3]
+  const total = 28_000 + (base % 40) * 1000
+  const q = priceOf(model, '')
+  const img = prices.models.find((r) => r.model === model)?.official?.price.image
+  const cost: UsageCost | undefined = q && img
+    ? {
+        nanos: Math.round(((prompt - image) * q.rates.input + image * img.input + output * img.output) / 1000),
+        model: q.model, source: q.source, input: q.rates.input, cache_read: cacheRates(q.rates).read, output: img.output,
+        image_input: img.input, image_cache_read: img.cache_read ?? img.input,
+      }
+    : undefined
+  return {
+    id: nextUsageId++, request_id: hex(16), api_key_id: keyId, account_id: account.id, protocol: 'openai_images',
+    request_model: model, resolved_model: model, upstream_model: '', reasoning: '', service_tier: '',
+    prompt_tokens: prompt, output_tokens: output, cached_tokens: 0, cache_write_tokens: null, cache_write_long_tokens: null,
+    thoughts_tokens: null, web_search_calls: 0, image_tokens: image, total_tokens: prompt + output,
+    status_code: 200, stream: false, first_token_ms: null, latency_ms: total, created_at: at, client_ip: ip, user_agent: ua,
+    detail: {
+      timings: { acquire_ms: 0, conn_reused: true, conn_ms: 0, sent_ms: 3, header_ms: total - 40 },
+      slot: { in_use: 1 + (base % Math.max(1, limit)), limit },
+      attempts: [{ try: 1, account_id: account.id, account: account.email, model, status: 200, result: 'success', duration_ms: total }],
+      response_id: uuid(),
+      affinity: { result: 'hit', source: 'codex_turn' },
+      cost,
+      transport: { client: 'http', upstream: 'HTTP/1.1' },
     },
     cost_nanos: cost?.nanos ?? null,
   }

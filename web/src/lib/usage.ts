@@ -78,7 +78,7 @@ const toneSlow = 'text-red-600 dark:text-red-400'
 // 速率 = (输出 + 推理) ÷ 总耗时，即整个请求的实际吞吐（含排队和首字前的时间）。不用"总耗时 − 首字"：上游常把
 // 流式回复憋到最后一次发完（首字几乎等于总耗时），分母只剩几毫秒，会算出几千甚至上百万 tok/s。
 // 按快慢上色：≥ 30 tok/s 绿，10～30 橙，< 10 红。输出加推理不足 20 个 token 时不评价（输出太短，速率主要被
-// 固定开销拉低），显示灰色。出错或没有输出时不算。
+// 固定开销拉低），显示灰色。出错、没有输出或生图时不算。
 const rateFast = 30
 const rateSlow = 10
 const rateMinTokens = 20
@@ -90,7 +90,8 @@ export interface Rate {
 export function rateOf(r: UsageRecord): Rate {
   const tokens = r.output_tokens + (r.thoughts_tokens ?? 0)
   const ms = r.latency_ms
-  if (!isOK(r.status_code) || tokens <= 0 || ms <= 0) return { text: '—', tone: 'text-muted-foreground', note: '' }
+  // 生图的输出是图片，按 token 算的速率没有意义。
+  if (!isOK(r.status_code) || tokens <= 0 || ms <= 0 || r.protocol === 'openai_images') return { text: '—', tone: 'text-muted-foreground', note: '' }
   const v = (tokens / ms) * 1000
   const text = `${v >= 100 ? Math.round(v) : v.toFixed(1)} tok/s`
   if (tokens < rateMinTokens) return { text, tone: 'text-muted-foreground', note: `输出太少（${tokens} 个 token），速率不具参考性` }
@@ -100,7 +101,7 @@ export function rateOf(r: UsageRecord): Rate {
 }
 
 // 等待：客户端等到第一个字的时间。流式看首字，非流式看总耗时（整段生成完才返回）；流式的总耗时主要看输出长短，
-// 由速率评价，不在这里。按快慢上色：≤ 5 秒绿，5～10 秒橙，> 10 秒红。只看成功的请求，其余 tone 为空、不上色。
+// 由速率评价，不在这里。按快慢上色：≤ 5 秒绿，5～10 秒橙，> 10 秒红。只看成功的请求（生图除外），其余 tone 为空、不上色。
 // stream 表示看的是首字（有首字时间）。
 const waitFast = 5_000
 const waitSlow = 10_000
@@ -111,7 +112,8 @@ export interface Wait {
 }
 export function waitOf(r: UsageRecord): Wait {
   const stream = r.first_token_ms != null
-  if (!isOK(r.status_code)) return { stream, tone: '', note: '' }
+  // 生图本来就要几十秒，不按快慢上色。
+  if (!isOK(r.status_code) || r.protocol === 'openai_images') return { stream, tone: '', note: '' }
   const ms = r.first_token_ms ?? r.latency_ms
   const by = stream ? '按首字' : '按总耗时'
   if (ms <= waitFast) return { stream, tone: toneFast, note: `${by}：快（≤ 5 秒）` }
@@ -165,6 +167,7 @@ const affinitySources: Record<string, string> = {
   claude_code_agent: '按 Claude Code 子代理',
   header: '按 X-Session-Id',
   prompt_cache_key: '按 prompt_cache_key',
+  codex_turn: '按 Codex 生图的会话',
   content: '按对话开头的内容',
 }
 

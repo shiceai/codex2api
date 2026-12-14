@@ -33,14 +33,14 @@
   ],
   "prices": {
     "status": {
-      "attempt_at": 1796979960338,
+      "attempt_at": 1797237898115,
       "sources": [
         {
           "vendor": "openai",
           "url": "https://developers.openai.com/api/docs/pricing.md",
           "ok": true,
-          "prices": 38,
-          "success_at": 1796979960338
+          "prices": 47,
+          "success_at": 1797237898115
         }
       ]
     },
@@ -81,21 +81,6 @@
                 "cache_write_long": 1000000
               }
             },
-            "flex": {
-              "input": 100000,
-              "output": 600000,
-              "cache_read": 10000,
-              "cache_write": 125000,
-              "cache_write_long": 250000,
-              "long": {
-                "threshold": 272000,
-                "input": 200000,
-                "output": 900000,
-                "cache_read": 20000,
-                "cache_write": 250000,
-                "cache_write_long": 500000
-              }
-            },
             "fast": {
               "input": 400000,
               "output": 2400000,
@@ -113,7 +98,7 @@
             },
             "web_search": 10000
           },
-          "updated_at": 1796979960338
+          "updated_at": 1797237898115
         },
         "ref": null
       },
@@ -143,21 +128,6 @@
                 "cache_write_long": 10000000
               }
             },
-            "flex": {
-              "input": 1000000,
-              "output": 6000000,
-              "cache_read": 100000,
-              "cache_write": 1250000,
-              "cache_write_long": 2500000,
-              "long": {
-                "threshold": 272000,
-                "input": 2000000,
-                "output": 9000000,
-                "cache_read": 200000,
-                "cache_write": 2500000,
-                "cache_write_long": 5000000
-              }
-            },
             "fast": {
               "input": 4000000,
               "output": 24000000,
@@ -175,7 +145,7 @@
             },
             "web_search": 10000
           },
-          "updated_at": 1796979960338
+          "updated_at": 1797237898115
         },
         "ref": null
       },
@@ -205,21 +175,6 @@
                 "cache_write_long": 500000
               }
             },
-            "flex": {
-              "input": 50000,
-              "output": 250000,
-              "cache_read": 5000,
-              "cache_write": 62500,
-              "cache_write_long": 125000,
-              "long": {
-                "threshold": 272000,
-                "input": 100000,
-                "output": 375000,
-                "cache_read": 10000,
-                "cache_write": 125000,
-                "cache_write_long": 250000
-              }
-            },
             "fast": {
               "input": 200000,
               "output": 1000000,
@@ -237,7 +192,137 @@
             },
             "web_search": 10000
           },
-          "updated_at": 1796979960338
+          "updated_at": 1797237898115
+        },
+        "ref": null
+      },
+      {
+        "model": "gpt-image-2",
+        "ids": [
+          "gpt-image-2"
+        ],
+        "manual": null,
+        "official": {
+          "model": "gpt-image-2",
+          "source": "official",
+          "vendor": "openai",
+          "price": {
+            "standard": {
+              "input": 5000000,
+              "output": 0,
+              "cache_read": 1250000
+            },
+            "image": {
+              "input": 8000000,
+              "output": 30000000,
+              "cache_read": 2000000
+            }
+          },
+          "updated_at": 1797237898115
+        },
+        "ref": null
+      },
+      {
+        "model": "gpt-image-2.5-flare",
+        "ids": [
+          "gpt-image-2.5-flare"
+        ],
+        "manual": null,
+        "official": {
+          "model": "gpt-image-2.5-flare",
+          "source": "official",
+          "vendor": "openai",
+          "price": {
+            "standard": {
+              "input": 5000000,
+              "output": 0,
+              "cache_read": 1250000
+            },
+            "image": {
+              "input": 8000000,
+              "output": 30000000,
+              "cache_read": 2000000
+            }
+          },
+          "updated_at": 1797237898115
+        },
+        "ref": null
+      },
+      {
+        "model": "gpt-image-2.5-sunburst",
+        "ids": [
+          "gpt-image-2.5-sunburst"
+        ],
+        "manual": null,
+        "official": {
+          "model": "gpt-image-2.5-sunburst",
+          "source": "official",
+          "vendor": "openai",
+          "price": {
+            "standard": {
+              "input": 5000000,
+              "output": 0,
+              "cache_read": 1250000
+            },
+            "image": {
+              "input": 8000000,
+              "output": 30000000,
+              "cache_read": 2000000
+            }
+          },
+          "updated_at": 1797237898115
+        },
+        "ref": null
+      },
+      {
+        "model": "gpt-image-2.6-flare",
+        "ids": [
+          "gpt-image-2.6-flare"
+        ],
+        "manual": null,
+        "official": {
+          "model": "gpt-image-2.6-flare",
+          "source": "official",
+          "vendor": "openai",
+          "price": {
+            "standard": {
+              "input": 5000000,
+              "output": 0,
+              "cache_read": 1250000
+            },
+            "image": {
+              "input": 8000000,
+              "output": 30000000,
+              "cache_read": 2000000
+            }
+          },
+          "updated_at": 1797237898115
+        },
+        "ref": null
+      },
+      {
+        "model": "gpt-image-2.6-sunburst",
+        "ids": [
+          "gpt-image-2.6-sunburst"
+        ],
+        "manual": null,
+        "official": {
+          "model": "gpt-image-2.6-sunburst",
+          "source": "official",
+          "vendor": "openai",
+          "price": {
+            "standard": {
+              "input": 5000000,
+              "output": 0,
+              "cache_read": 1250000
+            },
+            "image": {
+              "input": 8000000,
+              "output": 30000000,
+              "cache_read": 2000000
+            }
+          },
+          "updated_at": 1797237898115
         },
         "ref": null
       },
@@ -346,11 +431,6 @@
             "output": 10000000,
             "cache_read": 125000
           },
-          "flex": {
-            "input": 625000,
-            "output": 5000000,
-            "cache_read": 62500
-          },
           "fast": {
             "input": 2500000,
             "output": 20000000,
@@ -366,11 +446,6 @@
             "input": 1750000,
             "output": 14000000,
             "cache_read": 175000
-          },
-          "flex": {
-            "input": 875000,
-            "output": 7000000,
-            "cache_read": 87500
           },
           "fast": {
             "input": 3500000,
@@ -420,17 +495,6 @@
               "cache_read": 500000
             }
           },
-          "flex": {
-            "input": 1250000,
-            "output": 7500000,
-            "cache_read": 130000,
-            "long": {
-              "threshold": 272000,
-              "input": 2500000,
-              "output": 11250000,
-              "cache_read": 250000
-            }
-          },
           "fast": {
             "input": 5000000,
             "output": 30000000,
@@ -446,11 +510,6 @@
             "input": 750000,
             "output": 4500000,
             "cache_read": 75000
-          },
-          "flex": {
-            "input": 375000,
-            "output": 2250000,
-            "cache_read": 37500
           },
           "fast": {
             "input": 1500000,
@@ -468,11 +527,6 @@
             "output": 1250000,
             "cache_read": 20000
           },
-          "flex": {
-            "input": 100000,
-            "output": 625000,
-            "cache_read": 10000
-          },
           "web_search": 10000
         }
       },
@@ -486,15 +540,6 @@
               "threshold": 272000,
               "input": 60000000,
               "output": 270000000
-            }
-          },
-          "flex": {
-            "input": 15000000,
-            "output": 90000000,
-            "long": {
-              "threshold": 272000,
-              "input": 30000000,
-              "output": 135000000
             }
           },
           "web_search": 10000
@@ -512,17 +557,6 @@
               "input": 10000000,
               "output": 45000000,
               "cache_read": 1000000
-            }
-          },
-          "flex": {
-            "input": 2500000,
-            "output": 15000000,
-            "cache_read": 250000,
-            "long": {
-              "threshold": 272000,
-              "input": 5000000,
-              "output": 22500000,
-              "cache_read": 500000
             }
           },
           "fast": {
@@ -556,10 +590,6 @@
               "output": 270000000
             }
           },
-          "flex": {
-            "input": 15000000,
-            "output": 90000000
-          },
           "web_search": 10000
         }
       },
@@ -592,21 +622,6 @@
               "cache_read": 40000,
               "cache_write": 500000,
               "cache_write_long": 1000000
-            }
-          },
-          "flex": {
-            "input": 100000,
-            "output": 600000,
-            "cache_read": 10000,
-            "cache_write": 125000,
-            "cache_write_long": 250000,
-            "long": {
-              "threshold": 272000,
-              "input": 200000,
-              "output": 900000,
-              "cache_read": 20000,
-              "cache_write": 250000,
-              "cache_write_long": 500000
             }
           },
           "fast": {
@@ -645,21 +660,6 @@
               "cache_write_long": 25000000
             }
           },
-          "flex": {
-            "input": 2500000,
-            "output": 15000000,
-            "cache_read": 250000,
-            "cache_write": 3125000,
-            "cache_write_long": 6250000,
-            "long": {
-              "threshold": 272000,
-              "input": 5000000,
-              "output": 22500000,
-              "cache_read": 500000,
-              "cache_write": 6250000,
-              "cache_write_long": 12500000
-            }
-          },
           "fast": {
             "input": 10000000,
             "output": 60000000,
@@ -696,21 +696,6 @@
               "cache_write_long": 10000000
             }
           },
-          "flex": {
-            "input": 1000000,
-            "output": 6000000,
-            "cache_read": 100000,
-            "cache_write": 1250000,
-            "cache_write_long": 2500000,
-            "long": {
-              "threshold": 272000,
-              "input": 2000000,
-              "output": 9000000,
-              "cache_read": 200000,
-              "cache_write": 2500000,
-              "cache_write_long": 5000000
-            }
-          },
           "fast": {
             "input": 4000000,
             "output": 24000000,
@@ -745,21 +730,6 @@
               "cache_read": 2000000,
               "cache_write": 25000000,
               "cache_write_long": 50000000
-            }
-          },
-          "flex": {
-            "input": 5000000,
-            "output": 25000000,
-            "cache_read": 500000,
-            "cache_write": 6250000,
-            "cache_write_long": 12500000,
-            "long": {
-              "threshold": 272000,
-              "input": 10000000,
-              "output": 37500000,
-              "cache_read": 1000000,
-              "cache_write": 12500000,
-              "cache_write_long": 25000000
             }
           },
           "fast": {
@@ -879,21 +849,6 @@
               "cache_write_long": 500000
             }
           },
-          "flex": {
-            "input": 50000,
-            "output": 250000,
-            "cache_read": 5000,
-            "cache_write": 62500,
-            "cache_write_long": 125000,
-            "long": {
-              "threshold": 272000,
-              "input": 100000,
-              "output": 375000,
-              "cache_read": 10000,
-              "cache_write": 125000,
-              "cache_write_long": 250000
-            }
-          },
           "fast": {
             "input": 200000,
             "output": 1000000,
@@ -907,6 +862,38 @@
               "cache_read": 40000,
               "cache_write": 500000,
               "cache_write_long": 1000000
+            }
+          },
+          "web_search": 10000
+        }
+      },
+      {
+        "model": "gpt-6-luna-healthcare",
+        "price": {
+          "standard": {
+            "input": 100000,
+            "output": 500000,
+            "cache_read": 10000,
+            "cache_write": 125000,
+            "cache_write_long": 250000,
+            "long": {
+              "threshold": 272000,
+              "input": 200000,
+              "output": 750000,
+              "cache_read": 20000,
+              "cache_write": 250000,
+              "cache_write_long": 500000
+            }
+          },
+          "fast": {
+            "input": 200000,
+            "output": 1000000,
+            "cache_read": 20000,
+            "long": {
+              "threshold": 272000,
+              "input": 400000,
+              "output": 1500000,
+              "cache_read": 40000
             }
           },
           "web_search": 10000
@@ -951,21 +938,6 @@
               "cache_write_long": 10000000
             }
           },
-          "flex": {
-            "input": 1000000,
-            "output": 5000000,
-            "cache_read": 100000,
-            "cache_write": 1250000,
-            "cache_write_long": 2500000,
-            "long": {
-              "threshold": 272000,
-              "input": 2000000,
-              "output": 7500000,
-              "cache_read": 200000,
-              "cache_write": 2500000,
-              "cache_write_long": 5000000
-            }
-          },
           "fast": {
             "input": 4000000,
             "output": 20000000,
@@ -1000,21 +972,6 @@
               "cache_read": 200000,
               "cache_write": 5000000,
               "cache_write_long": 10000000
-            }
-          },
-          "flex": {
-            "input": 1000000,
-            "output": 5000000,
-            "cache_read": 50000,
-            "cache_write": 1250000,
-            "cache_write_long": 2500000,
-            "long": {
-              "threshold": 272000,
-              "input": 2000000,
-              "output": 7500000,
-              "cache_read": 100000,
-              "cache_write": 2500000,
-              "cache_write_long": 5000000
             }
           },
           "fast": {
@@ -1096,21 +1053,6 @@
               "cache_write_long": 5000000
             }
           },
-          "flex": {
-            "input": 500000,
-            "output": 2500000,
-            "cache_read": 25000,
-            "cache_write": 625000,
-            "cache_write_long": 1250000,
-            "long": {
-              "threshold": 272000,
-              "input": 1000000,
-              "output": 3750000,
-              "cache_read": 50000,
-              "cache_write": 1250000,
-              "cache_write_long": 2500000
-            }
-          },
           "fast": {
             "input": 2000000,
             "output": 10000000,
@@ -1124,6 +1066,38 @@
               "cache_read": 200000,
               "cache_write": 5000000,
               "cache_write_long": 10000000
+            }
+          },
+          "web_search": 10000
+        }
+      },
+      {
+        "model": "gpt-6.1-terra-healthcare",
+        "price": {
+          "standard": {
+            "input": 1000000,
+            "output": 5000000,
+            "cache_read": 50000,
+            "cache_write": 1250000,
+            "cache_write_long": 2500000,
+            "long": {
+              "threshold": 272000,
+              "input": 2000000,
+              "output": 7500000,
+              "cache_read": 100000,
+              "cache_write": 2500000,
+              "cache_write_long": 5000000
+            }
+          },
+          "fast": {
+            "input": 2000000,
+            "output": 10000000,
+            "cache_read": 100000,
+            "long": {
+              "threshold": 272000,
+              "input": 4000000,
+              "output": 15000000,
+              "cache_read": 200000
             }
           },
           "web_search": 10000
@@ -1314,6 +1288,154 @@
             }
           },
           "web_search": 10000
+        }
+      },
+      {
+        "model": "gpt-6.3-astra",
+        "price": {
+          "standard": {
+            "input": 8000000,
+            "output": 40000000,
+            "cache_read": 400000,
+            "cache_write": 10000000,
+            "cache_write_long": 20000000,
+            "long": {
+              "threshold": 272000,
+              "input": 16000000,
+              "output": 60000000,
+              "cache_read": 800000,
+              "cache_write": 20000000,
+              "cache_write_long": 40000000
+            }
+          },
+          "fast": {
+            "input": 16000000,
+            "output": 80000000,
+            "cache_read": 800000,
+            "cache_write": 20000000,
+            "cache_write_long": 40000000,
+            "long": {
+              "threshold": 272000,
+              "input": 32000000,
+              "output": 120000000,
+              "cache_read": 1600000,
+              "cache_write": 40000000,
+              "cache_write_long": 80000000
+            }
+          },
+          "web_search": 10000
+        }
+      },
+      {
+        "model": "gpt-6.3-astra-healthcare",
+        "price": {
+          "standard": {
+            "input": 8000000,
+            "output": 40000000,
+            "cache_read": 400000,
+            "cache_write": 10000000,
+            "cache_write_long": 20000000,
+            "long": {
+              "threshold": 272000,
+              "input": 16000000,
+              "output": 60000000,
+              "cache_read": 800000,
+              "cache_write": 20000000,
+              "cache_write_long": 40000000
+            }
+          },
+          "fast": {
+            "input": 16000000,
+            "output": 80000000,
+            "cache_read": 800000,
+            "long": {
+              "threshold": 272000,
+              "input": 32000000,
+              "output": 120000000,
+              "cache_read": 1600000
+            }
+          },
+          "web_search": 10000
+        }
+      },
+      {
+        "model": "gpt-image-2",
+        "price": {
+          "standard": {
+            "input": 5000000,
+            "output": 0,
+            "cache_read": 1250000
+          },
+          "web_search": 10000,
+          "image": {
+            "input": 8000000,
+            "output": 30000000,
+            "cache_read": 2000000
+          }
+        }
+      },
+      {
+        "model": "gpt-image-2.5-flare",
+        "price": {
+          "standard": {
+            "input": 5000000,
+            "output": 0,
+            "cache_read": 1250000
+          },
+          "web_search": 10000,
+          "image": {
+            "input": 8000000,
+            "output": 30000000,
+            "cache_read": 2000000
+          }
+        }
+      },
+      {
+        "model": "gpt-image-2.5-sunburst",
+        "price": {
+          "standard": {
+            "input": 5000000,
+            "output": 0,
+            "cache_read": 1250000
+          },
+          "web_search": 10000,
+          "image": {
+            "input": 8000000,
+            "output": 30000000,
+            "cache_read": 2000000
+          }
+        }
+      },
+      {
+        "model": "gpt-image-2.6-flare",
+        "price": {
+          "standard": {
+            "input": 5000000,
+            "output": 0,
+            "cache_read": 1250000
+          },
+          "web_search": 10000,
+          "image": {
+            "input": 8000000,
+            "output": 30000000,
+            "cache_read": 2000000
+          }
+        }
+      },
+      {
+        "model": "gpt-image-2.6-sunburst",
+        "price": {
+          "standard": {
+            "input": 5000000,
+            "output": 0,
+            "cache_read": 1250000
+          },
+          "web_search": 10000,
+          "image": {
+            "input": 8000000,
+            "output": 30000000,
+            "cache_read": 2000000
+          }
         }
       },
       {

@@ -138,11 +138,16 @@ const unpriced = computed(() => allRows.value.filter((r) => !priced(r)))
 // 弹窗里可参照的模型分组用：号池里的模型名。
 const poolModels = computed(() => allRows.value.filter((r) => r.ids.length).map((r) => r.model))
 
-// standardRates 是表格里显示的单价：标准档、短上下文；没有标准档时为 null。
+// standardRates 是表格里显示的单价：标准档、短上下文；没有标准档时为 null。图片模型的输出是图片的输出价（文字没有
+// 输出）。
 function standardRates(row: PriceRow) {
   const b = effectiveBand(row, 'standard')?.band
-  return b ? { ...b, ...cacheRates(b) } : null
+  if (!b) return null
+  const img = imageRates(row)
+  return { ...b, ...cacheRates(b), ...(img ? { output: img.output } : {}) }
 }
+// imageRates 是图片模型的图片单价（只有官方价有，按别的模型计价时是那个模型的），不是图片模型时为 undefined。
+const imageRates = (row: PriceRow) => (refOf(row) ? row.ref?.price.image : row.official?.price.image)
 const kTokens = (n: number) => `${Math.round(n / 1000)}K`
 // 模型名下面的补充说明：按其他模型计价、用的是别的型号的官方价（别名、快照）、标准之外有哪些档位、长上下文加价、
 // 号池里已经没有。
@@ -151,6 +156,8 @@ function note(row: PriceRow): string {
   const official = row.official
   if (refOf(row)) parts.push(`按 ${refOf(row)} 计价`)
   else if (official && official.model !== row.model) parts.push(`按 ${official.model} 的官方价`)
+  const img = imageRates(row)
+  if (img) parts.push(`图片输入 ${fmtRate(img.input)} · 读取 ${fmtRate(img.cache_read ?? img.input)}`)
   const others = bandOrder.filter((b) => b !== 'standard' && effectiveBand(row, b)).map((b) => bandNames[b])
   const long = effectiveBand(row, 'standard')?.band.long
   const tail = [others.join('、'), long ? `超过 ${kTokens(long.threshold)} 加价` : ''].filter(Boolean).join(' · ')
@@ -213,6 +220,7 @@ const emptyText = computed(() => (allRows.value.length ? '还没有模型有价�
       <template #info>
         <p>表格是标准档、短上下文的单价，缓存写入是 30 分钟档 / 12 小时档；点一行看 Flex、Fast 等档位和长上下文价。</p>
         <p>请求按它写的服务档位（service_tier）计价，推理 Token 按输出价算，联网搜索按官方价另算。</p>
+        <p>图片模型（如 gpt-image-2）的输入分文字和图片两种单价，表格里是文字的，图片的写在模型名下面；输出全是图片。</p>
         <p>手动价优先于官方价，没设的档位用官方价；没有价格的模型或档位不计费用，设价后之前的调用记录会补算，已算过的不变。</p>
         <p>官方没有价格的模型（如 codex-auto-review）可以按其他模型计价，跟着那个模型的价格变。</p>
       </template>

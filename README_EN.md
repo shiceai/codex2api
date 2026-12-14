@@ -21,8 +21,8 @@
 <p align="center"><a href="README.md">简体中文</a> | English</p>
 
 Manages multiple Codex accounts (the Codex allowance of ChatGPT accounts) with account selection, cooldown recovery, failover
-and quota avoidance, and exposes the OpenAI Responses (also over WebSocket), Chat Completions and Anthropic Messages APIs so the
-Codex CLI, Claude Code, the OpenAI SDK and similar clients connect directly. Usage is priced at OpenAI's official rates, and it
+and quota avoidance, and exposes the OpenAI Responses (also over WebSocket), Chat Completions, Anthropic Messages and image generation
+(OpenAI Images) APIs so the Codex CLI, Claude Code, the OpenAI SDK and similar clients connect directly. Usage is priced at OpenAI's official rates, and it
 ships with an admin console. It belongs to the same family as [AGY2API](https://github.com/shiceai/agy2api) and
 [Kiro2API](https://github.com/shiceai/kiro2api), with the same admin console and deployment.
 
@@ -37,6 +37,9 @@ ships with an admin console. It belongs to the same family as [AGY2API](https://
 - **Chat Completions and Anthropic Messages**: converted to Responses for the upstream, with tool use, images, files, thinking and
   structured output; Anthropic effort and thinking budgets map to the upstream's reasoning levels, thinking blocks round-trip with
   their signatures, and `count_tokens` is available
+- **Image generation**: `/v1/images/generations` and `/v1/images/edits` (JSON or multipart form), sent only to paid accounts
+  that can generate images; the Codex CLI's image tool works through the gateway, and its images stay on the conversation's
+  account
 - **Accounts**: add an account by signing in with ChatGPT in the admin console (and re-authorize later), or paste `auth.json`,
   tokens or account files exported from other gateways to import in bulk, binding the proxies named in those files; tokens are
   refreshed before they expire
@@ -137,6 +140,9 @@ env_key = "CODEX2API_KEY"
 wire_api = "responses"
 supports_websockets = true
 model_catalog_url = "http://127.0.0.1:8251/v1/models"
+
+[model_providers.codex2api.http_headers]
+X-OpenAI-Actor-Authorization = "proxy-managed"
 ```
 
 - With `supports_websockets = true` the CLI connects over WebSocket, reusing the connection within a session and sending only
@@ -146,6 +152,8 @@ model_catalog_url = "http://127.0.0.1:8251/v1/models"
   without it the CLI uses its built-in metadata.
 - Reasoning effort follows `model_reasoning_effort` and goes to the upstream unchanged; requests in a session stay on the same
   account.
+- The header under `http_headers` turns on the CLI's image generation tool (without it the CLI offers no image generation);
+  images go to the paid accounts in the pool and use their quota.
 
 ## Using with Claude Code
 

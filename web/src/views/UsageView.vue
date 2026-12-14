@@ -96,7 +96,7 @@ interface DimFilter {
 // 状态：错误按来源分两档，上游错误（上游返回的）和本地错误（网关拦截或中止、连不上上游、客户端断开）。
 const status = ref<'all' | 'success' | 'upstream' | 'local'>('all')
 const stream = ref<'all' | 'stream' | 'sync'>('all')
-const protocol = ref<'all' | 'anthropic' | 'openai' | 'openai_responses'>('all')
+const protocol = ref<'all' | 'anthropic' | 'openai' | 'openai_responses' | 'openai_images'>('all')
 const dimFilters = ref<Partial<Record<Dimension, DimFilter>>>({})
 const activeDims = computed(() => (['model', 'account', 'apiKey'] as const).filter((d) => dimFilters.value[d]))
 const requestId = ref('')
@@ -303,12 +303,18 @@ const statusOptions = [
 ] as const
 const streamOptions = [{ value: 'all', label: '全部' }, { value: 'stream', label: '流式' }, { value: 'sync', label: '非流式' }] as const
 // 接口：Anthropic 排第一。
-const protocolLabels: Record<string, string> = { anthropic: 'Anthropic', openai: 'OpenAI', openai_responses: 'OpenAI Responses' }
+const protocolLabels: Record<string, string> = {
+  anthropic: 'Anthropic',
+  openai: 'OpenAI',
+  openai_responses: 'OpenAI Responses',
+  openai_images: 'OpenAI Images',
+}
 const protocolOptions = [
   { value: 'all', label: '全部' },
   { value: 'anthropic', label: 'Anthropic' },
   { value: 'openai', label: 'OpenAI' },
   { value: 'openai_responses', label: 'OpenAI Responses' },
+  { value: 'openai_images', label: 'OpenAI Images' },
 ] as const
 const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
 </script>
@@ -396,6 +402,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
           </div>
           <div class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
             <span>↓ {{ fmtNum(plainInput(r)) }} ↑ {{ fmtNum(r.output_tokens) }}</span>
+            <span v-if="r.image_tokens">图片 {{ fmtTokens(r.image_tokens) }}</span>
             <span v-if="r.cached_tokens">缓存 {{ fmtTokens(r.cached_tokens) }}</span>
             <span v-if="r.cache_write_tokens">写入 {{ fmtTokens(r.cache_write_tokens) }}</span>
             <span v-if="r.thoughts_tokens">推理 {{ fmtTokens(r.thoughts_tokens) }}</span>
@@ -511,6 +518,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
                     <div class="mb-2 text-sm font-semibold">Token 明细</div>
                     <dl class="space-y-1 text-xs tabular-nums">
                       <div class="flex justify-between gap-3"><dt class="text-muted-foreground">普通输入</dt><dd>{{ fmtNum(plainInput(r)) }}</dd></div>
+                      <div v-if="r.image_tokens" class="flex justify-between gap-3"><dt class="text-muted-foreground">图片输入</dt><dd>{{ fmtNum(r.image_tokens) }}</dd></div>
                       <div class="flex justify-between gap-3"><dt class="text-muted-foreground">输出</dt><dd>{{ fmtNum(r.output_tokens) }}</dd></div>
                       <div class="flex justify-between gap-3"><dt class="text-muted-foreground">缓存读取</dt><dd>{{ optTokens(r.cached_tokens) }}</dd></div>
                       <div class="flex justify-between gap-3"><dt class="text-muted-foreground">缓存写入</dt><dd>{{ optTokens(r.cache_write_tokens) }}</dd></div>
