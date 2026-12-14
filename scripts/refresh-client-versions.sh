@@ -8,6 +8,8 @@
 #   bash scripts/refresh-client-versions.sh capture         只查和实抓，不改核对表（流水线的实抓任务）
 #   bash scripts/refresh-client-versions.sh record <版本>   不运行 CLI：到 npm 核对版本后按基准记进核对表（流水线的提交任务）
 #
+# CLIENTCHECK_FORCE=true 时 npm 上的最新版已在核对表里也重抓一遍（检查实抓本身，记表时不变）。
+#
 # 流水线（.github/workflows/client-versions.yml）把实抓和提交分在两个任务里，运行 CLI 的任务只有读权限；在流水线里
 # 实抓通过的版本写进 $GITHUB_OUTPUT（version），形态不同时差异写进 $GITHUB_STEP_SUMMARY。
 # 在仓库根目录运行，要有 go、npm（含 node）、docker；Windows 上用 Git Bash 也能跑。
@@ -41,7 +43,11 @@ hostpath() {
 VERIFIED=
 capture() {
 	local version work cli
-	version=$(release_doc latest | go run ./scripts/clientcheck pending -table "$TABLE")
+	local pending=(go run ./scripts/clientcheck pending -table "$TABLE")
+	if [ "${CLIENTCHECK_FORCE:-}" = true ]; then
+		pending+=(-force)
+	fi
+	version=$(release_doc latest | "${pending[@]}")
 	if [ -z "$version" ]; then
 		echo "没有要核对的新版本"
 		return 0

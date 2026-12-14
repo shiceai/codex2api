@@ -11,6 +11,11 @@ on:
   schedule:
     - cron: '41 */6 * * *'
   workflow_dispatch:
+    inputs:
+      force:
+        description: 最新版已核对过也重抓一遍（检查流水线本身，核对表不变）
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -36,6 +41,8 @@ jobs:
           go-version-file: go.mod
       - name: 有新版本就实抓
         id: capture
+        env:
+          CLIENTCHECK_FORCE: ${{ inputs.force }}
         run: bash scripts/refresh-client-versions.sh capture
 
   record:

@@ -64,8 +64,8 @@
   标识 `oai-did` 按账号记在内存里，这个账号的生成请求带回去，顺序和官方 Codex CLI 一样不按名字排，重启后重新获取。
 - **怎么核对**：各画像的 JA4 和同一系统上的官方 CLI 一致，用能算 JA4 的抓包工具（如 Wireshark）看网关发出的握手就能对照。
   程序带离线回归测试，用内置的实抓字节重放握手，JA4 对不上时测试失败；代码里固定的握手、请求头顺序和取值也有测试和
-  核对用的基准绑在一起。核对新版本的工具在 `scripts/clientcheck`，装了 Docker 的机器上运行
-  `bash scripts/refresh-client-versions.sh` 能复现定时任务的核对。
+  核对用的基准绑在一起。核对新版本的工具在 `scripts/clientcheck`；装了 Docker 的机器上运行
+  `CLIENTCHECK_FORCE=true bash scripts/refresh-client-versions.sh capture`，能对 npm 上的最新版重做一遍定时任务的核对。
 
   | 画像 | HTTP | WebSocket |
   | --- | --- | --- |
