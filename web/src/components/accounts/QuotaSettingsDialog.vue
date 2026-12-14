@@ -3,7 +3,6 @@ import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { api, type Account, type QuotaSetting } from '@/api/client'
 import { accountLabel } from '@/lib/plan'
-import { fmtTime } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -13,7 +12,9 @@ import InfoPopover from '@/components/InfoPopover.vue'
 // 额度设置，按额度窗口设：
 // - 调度上限（已用百分比）：窗口用到上限后这个窗口管的模型不再派新请求，到重置为止；
 // - 重置后开窗（模型）：窗口重置后一段时间还没人用，就用这个模型发一条很短的请求让它开始计时。只对整个账号共用的窗口。
-// 一个账号时列它的窗口和用量；多个账号（批量）时列它们窗口的并集，各账号设置不同的显示"不同"，没动过的不改。
+// 一个账号时列它的窗口和已用比例；多个账号（批量）时列它们窗口的并集，各账号设置不同的显示"不同"，没动过的不改。
+// 布局是一个带边框的表：表头（两列各带 ⓘ）下面每个窗口一行；手机上表头不写"额度窗口"，每行窗口名占一行、两个控件
+// 在下一行，和表头的两列对齐。
 const open = defineModel<boolean>('open', { required: true })
 const props = defineProps<{ accounts: Account[] }>()
 const emit = defineEmits<{ done: [] }>()
@@ -23,7 +24,7 @@ const OFF = '__off'
 
 interface Row {
   name: string
-  // sub 是窗口下面的小字：一个账号时是已用和重置时间，批量时是有这个窗口的账号数。
+  // sub 是窗口下面的小字：一个账号时是已用比例（设上限时参考），批量时是有这个窗口的账号数。
   sub: string
   value: string
   initial: string
@@ -72,7 +73,7 @@ watch(open, (o) => {
     let sub = ''
     if (single.value) {
       const w = windows[0]
-      sub = w ? [used(w.remaining), w.reset_at ? `${fmtTime(w.reset_at)} 重置` : ''].filter(Boolean).join(' · ') : '上游已不报这个窗口'
+      sub = w ? used(w.remaining) : '上游已不报这个窗口'
     } else {
       sub = `${props.accounts.filter((a) => a.quota?.some((w) => w.name === name)).length} 个账号有这个窗口`
     }
@@ -117,49 +118,59 @@ async function save() {
 </script>
 
 <template>
-  <BaseDialog
-    v-model:open="open"
-    :title="single ? `额度设置 · ${accountLabel(accounts[0])}` : `给 ${accounts.length} 个账号设置额度`"
-    description="用到调度上限后暂停派发；重置后没人用时自动开窗。"
-    size="lg"
-  >
-    <div v-if="rows.length" class="grid min-w-0 gap-4">
-      <div class="flex items-center gap-3 text-xs text-muted-foreground">
-        <span class="min-w-0 flex-1">额度窗口</span>
-        <span class="inline-flex w-28 shrink-0 items-center sm:w-36">
-          重置后开窗
-          <InfoPopover label="重置后开窗">
-            <p>额度窗口从第一次使用开始计时。窗口重置 5 分钟后还没人用，就用选的模型发一条很短的请求，让下一轮早点开始、早点重置。</p>
-            <p>只对整个账号共用的窗口；额度用完或到了调度上限时不开。开窗请求不记进用量，结果在运维页的后台任务里看。</p>
-          </InfoPopover>
-        </span>
-        <span class="w-20 shrink-0 text-right sm:w-24">调度上限</span>
-      </div>
-      <div v-for="r in rows" :key="r.name" class="flex items-center gap-3">
-        <div class="min-w-0 flex-1">
-          <div class="truncate text-sm" :title="r.name">{{ r.name }}</div>
-          <div class="text-xs text-muted-foreground tabular-nums">{{ r.sub }}</div>
+  <BaseDialog v-model:open="open" title="额度设置" size="lg">
+    <template #description>
+      <span class="wrap-anywhere">{{ single ? accountLabel(accounts[0]) : `已选 ${accounts.length} 个账号` }}</span>
+    </template>
+    <div v-if="rows.length" class="space-y-3">
+      <div class="rounded-lg border text-sm">
+        <div class="flex items-center gap-3 border-b px-4 py-2 text-xs text-muted-foreground">
+          <span class="hidden min-w-0 flex-1 sm:block">额度窗口</span>
+          <span class="inline-flex w-28 shrink-0 items-center">
+            调度上限
+            <InfoPopover label="调度上限">
+              <p>窗口已用到这个比例后，这个窗口管的模型不再派新请求，到窗口重置为止。留空表示不限。</p>
+              <p>所有账号都到了上限也不会再用，等于给账号留出余量。</p>
+            </InfoPopover>
+          </span>
+          <span class="inline-flex min-w-0 flex-1 items-center sm:w-40 sm:flex-none">
+            重置后开窗
+            <InfoPopover label="重置后开窗">
+              <p>额度窗口从第一次使用开始计时。窗口重置 5 分钟后还没人用，就用选的模型发一条很短的请求，让下一轮早点开始、早点重置。</p>
+              <p>只对整个账号共用的窗口；额度用完或到了调度上限时不开。开窗请求不记进用量，结果在运维页的后台任务里看。</p>
+            </InfoPopover>
+          </span>
         </div>
-        <Select v-if="r.canOpen" v-model="r.openModel">
-          <SelectTrigger size="sm" class="w-28 shrink-0 sm:w-36" :aria-label="`${r.name}的重置后开窗`">
-            <SelectValue placeholder="不同" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem :value="OFF">不开窗</SelectItem>
-            <SelectItem v-for="m in models" :key="m" :value="m">{{ m }}</SelectItem>
-          </SelectContent>
-        </Select>
-        <span v-else class="w-28 shrink-0 text-xs text-muted-foreground sm:w-36">按模型分的窗口不开窗</span>
-        <div class="flex w-20 shrink-0 items-center justify-end gap-2 sm:w-24">
-          <Input
-            v-model="r.value"
-            :placeholder="r.mixed ? '不同' : '不限'"
-            :aria-label="`${r.name}的调度上限`"
-            class="h-8 w-14 text-right tabular-nums sm:w-16"
-            inputmode="numeric"
-            autocomplete="off"
-          />
-          <span class="text-sm text-muted-foreground">%</span>
+        <div class="divide-y">
+          <div v-for="r in rows" :key="r.name" class="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 sm:flex-nowrap">
+            <div class="min-w-0 basis-full sm:flex-1 sm:basis-auto">
+              <div class="truncate" :title="r.name">{{ r.name }}</div>
+              <div class="text-xs text-muted-foreground tabular-nums">{{ r.sub }}</div>
+            </div>
+            <div class="flex w-28 shrink-0 items-center gap-2">
+              <Input
+                v-model="r.value"
+                :placeholder="r.mixed ? '不同' : '不限'"
+                :aria-label="`${r.name}的调度上限`"
+                class="h-8 w-20 text-right tabular-nums"
+                inputmode="numeric"
+                autocomplete="off"
+              />
+              <span class="text-muted-foreground">%</span>
+            </div>
+            <div class="min-w-0 flex-1 sm:w-40 sm:flex-none">
+              <Select v-if="r.canOpen" v-model="r.openModel">
+                <SelectTrigger size="sm" class="w-full min-w-0" :aria-label="`${r.name}的重置后开窗`">
+                  <SelectValue placeholder="不同" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem :value="OFF">不开窗</SelectItem>
+                  <SelectItem v-for="m in models" :key="m" :value="m">{{ m }}</SelectItem>
+                </SelectContent>
+              </Select>
+              <span v-else class="text-muted-foreground" title="按模型分的窗口不开窗">—</span>
+            </div>
+          </div>
         </div>
       </div>
       <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
