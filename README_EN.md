@@ -51,7 +51,8 @@ ships with an admin console. It belongs to the same family as [AGY2API](https://
   of the conversation); a per-account concurrency limit (defaults by plan tier)
 - **Quota and subscriptions**: shows each account's quota windows and reset times, updated from the quota sent with each
   response; opens windows after a reset or on a schedule so the allowance starts counting earlier; shows the subscription expiry
-  and reminds you before it lapses; shows each account's usage limit reset credits, which you can redeem from the quota dialog
+  and reminds you before it lapses; shows each account's usage limit reset credits, which you can redeem from the quota dialog or
+  have used automatically when the long-period quota runs out or a credit is about to expire
 - **Lower risk**: optional warm-up for new accounts (gradual ramp-up) and ban protection (pauses the whole pool for a while after
   an account is suspended); a fixed egress proxy per account (http, https, socks5), with egress and latency-to-upstream tests;
   the time zone reported by Codex clients is rewritten to the account's egress (detected for each proxy, or set by hand)
@@ -62,8 +63,9 @@ ships with an admin console. It belongs to the same family as [AGY2API](https://
   details: cost estimated at OpenAI's official prices (service tier, long context, cache reads and writes, web search), optional
   downstream billing, per-stage timings and the upstream connection; failed requests show whether the error came from the upstream
   or the gateway, with a request summary and the raw upstream error
-- **Alerts**: suspended accounts, invalid credentials, no available account, quota running low, subscriptions about to expire, pool
-  pauses, failed proxy tests, low disk space and more, sent to a generic webhook, DingTalk, Feishu, WeCom or Telegram
+- **Alerts**: suspended accounts, invalid credentials, no available account, quota running low, subscriptions about to expire,
+  reset credits used automatically, pool pauses, failed proxy tests, low disk space and more, sent to a generic webhook,
+  DingTalk, Feishu, WeCom or Telegram
 - **Operations**: a health check that lists what needs attention, background task results, process and host metrics, disk and
   database usage
 - **Admin console**: works on desktop and mobile, light and dark themes; brute-force protection for the admin password, IP allow list

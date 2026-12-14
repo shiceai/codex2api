@@ -104,8 +104,10 @@ function limitOf(a: Account): number {
 }
 // 避让阈值（百分比，设置页 → 账号调度 → 额度），额度弹窗里标出低于它的窗口。
 const lowQuota = ref(0)
-// 后台刷新额度的间隔（秒），用来提示额度可能已过期；每周额度的全局开关，账号跟随全局时显示。
+// 后台刷新额度的间隔（秒），用来提示额度可能已过期。
 const quotaRefresh = ref(0)
+// 自动使用重置卡的全局开关，额度弹窗里账号跟随全局时显示。
+const resetCreditAuto = ref(false)
 // 列表加载失败的原因，显示在内容区顶部；操作结果用 Toast。
 const loadError = ref('')
 const busy = ref<number | null>(null)
@@ -278,6 +280,7 @@ async function load() {
     concurrencyDefaults.value = res.concurrency_defaults
     lowQuota.value = res.low_quota ?? 0
     quotaRefresh.value = res.quota_refresh ?? 0
+    resetCreditAuto.value = !!res.reset_credit_auto
     loadError.value = ''
     // 已经不存在的账号（被删除）从勾选里去掉。
     const ids = new Set(accounts.value.map((a) => a.id))
@@ -808,6 +811,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
       v-model:account="quotaOf"
       :low-quota="lowQuota"
       :quota-refresh="quotaRefresh"
+      :reset-credit-auto="resetCreditAuto"
       @changed="load"
       @settings="quotaOf && openQuota([quotaOf])"
     />

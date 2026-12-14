@@ -31,6 +31,7 @@ const (
 	EventQuotaPool     = "quota_pool"     // 启用账号的平均用量用到额度告警线
 	EventPlanExpiring  = "plan_expiring"  // 启用账号的订阅快到期
 	EventPlanExpired   = "plan_expired"   // 启用账号的订阅到期没续上，套餐降成了 Free
+	EventResetCredit   = "reset_credit"   // 自动用掉了账号的一张额度重置卡
 	eventTest          = "test"           // 管理端的发送测试，不受开关限制
 )
 
@@ -48,6 +49,7 @@ var defaultEvents = map[string]bool{
 	EventQuotaPool:    true,
 	EventPlanExpiring: true,
 	EventPlanExpired:  true,
+	EventResetCredit:  true,
 }
 
 // 额度告警线的个数上限和默认值（用掉的百分比）。

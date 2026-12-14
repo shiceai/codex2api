@@ -12,6 +12,7 @@ import type {
   AccountUsage,
   AccountStats,
   ApiKey,
+  AutoReset,
   ClientProfile,
   ClientProfiles,
   ApiKeySettings,
@@ -164,7 +165,7 @@ function newAccount(id: number, email: string, name: string, proxyId: number, ex
     id, email, name, hint: `${hex(4)}…${hex(4)}`, plan: 'Plus', tier: 'pro', plan_expires_at: start + between(10, 28) * DAY, status: 'enabled',
     max_concurrency: 0, cooldowns: [], models: catalog.models, models_refreshed_at: start - between(2, 14) * MIN,
     proxy_id: proxyId, proxy_paused_until: 0, ...quota(between(40, 95) / 100, between(30, 90) / 100), synced_at: start - between(1, 5) * DAY,
-    created_at: start - between(5, 9) * DAY, group_id: 0, tags: [], quota_settings: {}, profile: '', reset_credits: 0, ...extra,
+    created_at: start - between(5, 9) * DAY, group_id: 0, tags: [], quota_settings: {}, profile: '', reset_credits: 0, auto_reset_credits: '', ...extra,
   }
 }
 let accounts: DemoAccount[] = [
@@ -554,6 +555,7 @@ const schedulingDefaults: Scheduling = {
   key_queue: 10, key_queue_wait: 30,
   window_open_enabled: false, window_open_cron: [], window_open_model: '', window_open_timezone: '',
   timezone_rewrite: true, timezone_default: '',
+  reset_credit_auto: false, reset_credit_max_remaining: 0, reset_credit_lead_minutes: 60,
 }
 let scheduling: Scheduling = { ...schedulingDefaults }
 // 按套餐档次的默认并发上限，和服务端一样认不出档次的按 Pro。
@@ -565,7 +567,7 @@ let retention: RetentionSettings = { enabled: true, days: 90 }
 const notifyDefaults: NotifySettings = {
   events: {
     account_banned: true, token_invalid: true, no_account: true, pool_pause: true, proxy_failed: false, new_version: false,
-    disk_low: true, quota_account: false, quota_pool: true, plan_expiring: true, plan_expired: true,
+    disk_low: true, quota_account: false, quota_pool: true, plan_expiring: true, plan_expired: true, reset_credit: true,
   },
   instance: '',
   timezone: '',
@@ -1048,7 +1050,7 @@ on('GET', '/live', () => tickLive())
 
 on('GET', '/accounts', (): AccountList => ({
   accounts: accounts.map(accountView), concurrency_defaults: concurrencyDefaults(), low_quota: scheduling.low_quota,
-  quota_refresh: scheduling.quota_refresh,
+  quota_refresh: scheduling.quota_refresh, reset_credit_auto: scheduling.reset_credit_auto,
 }))
 on('POST', '/accounts/(\\d+)/(enable|disable)', (m) => {
   const a = findAccount(Number(m[1]))
@@ -1067,6 +1069,11 @@ on('PUT', '/accounts/(\\d+)/settings', (m, _q, b) => {
   if (b.group_id !== undefined) a.group_id = groupIdOrFail(Number(b.group_id) || 0)
   if (b.tags !== undefined) a.tags = demoTags(b.tags as string[])
   if (b.profile !== undefined) a.profile = profileOrFail(String(b.profile))
+  if (b.auto_reset_credits !== undefined) {
+    const v = String(b.auto_reset_credits)
+    if (v !== '' && v !== 'on' && v !== 'off') fail(400, 'auto_reset_credits must be on, off or empty')
+    a.auto_reset_credits = v as AutoReset
+  }
   return { account: accountView(a) }
 })
 on('PUT', '/accounts/(\\d+)/proxy', (m, _q, b) => {
@@ -1759,6 +1766,7 @@ const task = (t: Partial<OpsTask> & Pick<OpsTask, 'name' | 'interval_ms'>): OpsT
 const demoTasks: OpsTask[] = [
   task({ name: 'quota_refresh', interval_ms: 15 * MIN, last_at: start - 90_000, last_duration_ms: 8_400, last_note: '刷新 4 个账号', last_ok_at: start - 90_000, runs: 1 }),
   task({ name: 'window_open', interval_ms: 30_000, last_at: start - 2 * HOUR, last_duration_ms: 3_200, last_note: '开窗 1 个账号', last_ok_at: start - 2 * HOUR, next_at: start + 30_000, runs: 1 }),
+  task({ name: 'reset_credit', interval_ms: MIN, disabled: '没开自动使用重置卡，也没有账号单独开' }),
   task({ name: 'proxy_check', interval_ms: DAY, last_at: start - 60_000, last_duration_ms: 6_100, last_note: '测试 3 个代理，1 个没通过', last_ok_at: start - 60_000, runs: 1 }),
   task({ name: 'usage_purge', interval_ms: DAY, last_at: start - 20 * HOUR, last_duration_ms: 12, last_note: '自动清理 90 天前的记录，删除 0 条', last_ok_at: start - 20 * HOUR }),
   task({

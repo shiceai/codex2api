@@ -40,6 +40,8 @@ type Account struct {
 	QuotaRefreshedAt int64
 	// ResetCredits 是可用的额度重置卡张数（随额度刷新），还没查到或上游没有重置卡时为 nil。
 	ResetCredits *int
+	// AutoResetCredits 是账号单独的自动使用重置卡设置，nil 表示跟随全局。
+	AutoResetCredits *bool
 	// QuotaSettings 是按额度窗口名的设置（见 QuotaSetting），没设时为空表。
 	QuotaSettings map[string]QuotaSetting
 	// UpstreamSettings 是上游私有设置（JSON，由上游适配解释，比如客户端画像选择），空串表示跟随全局默认。
@@ -114,7 +116,7 @@ func scanAccount(enc Encryptor, row interface{ Scan(...any) error }) (*Account, 
 	var credEnc, proxyEnc, tags, quotaSettings string
 	if err := row.Scan(&a.ID, &a.Identity, &credEnc, &a.CredentialHint, &a.Email, &a.Name, &a.Plan, &a.Tier, &a.PlanExpiresAt, &a.Status,
 		&a.DisabledReason, &a.MaxConcurrency, &a.ModelsJSON, &a.ModelsRefreshedAt, &a.ModelsTag, &a.QuotaJSON, &a.QuotaRefreshedAt,
-		&a.ResetCredits, &quotaSettings, &a.UpstreamSettings, &a.SyncedAt, &a.CreatedAt, &a.UpdatedAt, &a.ProxyID, &proxyEnc, &a.ProxyDisabled, &a.ProxyTimezone, &a.GroupID, &tags); err != nil {
+		&a.ResetCredits, &a.AutoResetCredits, &quotaSettings, &a.UpstreamSettings, &a.SyncedAt, &a.CreatedAt, &a.UpdatedAt, &a.ProxyID, &proxyEnc, &a.ProxyDisabled, &a.ProxyTimezone, &a.GroupID, &tags); err != nil {
 		return nil, err
 	}
 	a.Tags = []string{}
@@ -137,7 +139,7 @@ func scanAccount(enc Encryptor, row interface{ Scan(...any) error }) (*Account, 
 }
 
 const accountCols = `id,identity,credential_enc,credential_hint,email,name,plan,tier,plan_expires_at,status,disabled_reason,max_concurrency,
-	models_json,models_refreshed_at,models_tag,quota_json,quota_refreshed_at,reset_credits,quota_settings,upstream_settings,synced_at,created_at,updated_at,COALESCE(proxy_id,0),
+	models_json,models_refreshed_at,models_tag,quota_json,quota_refreshed_at,reset_credits,auto_reset_credits,quota_settings,upstream_settings,synced_at,created_at,updated_at,COALESCE(proxy_id,0),
 	COALESCE((SELECT p.url_enc FROM proxies p WHERE p.id = accounts.proxy_id),''),
 	COALESCE((SELECT p.status = 'disabled' FROM proxies p WHERE p.id = accounts.proxy_id),0),
 	COALESCE((SELECT CASE WHEN p.timezone != '' THEN p.timezone ELSE p.egress_timezone END FROM proxies p WHERE p.id = accounts.proxy_id),''),
@@ -270,6 +272,18 @@ func (s *Store) UpdateAccountSnapshot(ctx context.Context, id int64, snap Accoun
 // SetAccountResetCredits 记下账号可用的额度重置卡张数（列出卡时上游给的）。账号不存在时返回 ErrNotFound。
 func (s *Store) SetAccountResetCredits(ctx context.Context, id int64, n int) error {
 	res, err := s.execCtx(ctx, `UPDATE accounts SET reset_credits=?,updated_at=? WHERE id=?`, n, nowMs(), id)
+	if err != nil {
+		return err
+	}
+	if rows, _ := res.RowsAffected(); rows == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetAccountAutoResetCredits 设置账号单独的自动使用重置卡设置，nil 表示跟随全局。
+func (s *Store) SetAccountAutoResetCredits(ctx context.Context, id int64, on *bool) error {
+	res, err := s.execCtx(ctx, `UPDATE accounts SET auto_reset_credits=?,updated_at=? WHERE id=?`, on, nowMs(), id)
 	if err != nil {
 		return err
 	}

@@ -55,6 +55,8 @@ type Relay struct {
 	capture *capturer
 	quota   *quotaRefresher // 后台额度刷新，StartQuotaRefresh 后非空
 	opener  *windowOpener   // 后台开窗，StartWindowOpen 后非空
+	// resetAuto 是后台自动使用额度重置卡，StartResetAuto 后非空。
+	resetAuto *resetAuto
 	// onUsage 在每条用量记录排队落库前调用（API Key 的 Token 上限计数用），SetUsageHook 在开始服务前设置。
 	onUsage func(*store.UsageRecord)
 	// prices 按模型价格算用量的费用，SetPricing 在开始服务前设置；为 nil 时不算。
@@ -144,6 +146,7 @@ func (r *Relay) Cooldowns() map[int64][]pool.CooldownInfo {
 func (r *Relay) Close(ctx context.Context) error {
 	r.stopQuotaRefresh(ctx)
 	r.stopWindowOpen(ctx)
+	r.stopResetAuto(ctx)
 	r.stopCatalogTags(ctx)
 	r.stopPauseTimer()
 	r.quotaHeaders.close(ctx)

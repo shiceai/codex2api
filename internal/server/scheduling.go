@@ -63,6 +63,11 @@ type schedulingView struct {
 	// 旧库里没有时按默认（开、不设默认时区）。
 	TimezoneRewrite bool   `json:"timezone_rewrite"`
 	TimezoneDefault string `json:"timezone_default"`
+	// ResetCreditAuto、ResetCreditMaxRemaining、ResetCreditLeadMinutes 是自动使用额度重置卡（见 relay.ResetCreditAuto）：
+	// 开关、长周期额度剩余不超过多少（百分比）时用、到期前多少分钟用（0 表示不按到期用），旧库里没有时按默认（关、0、60）。
+	ResetCreditAuto         bool `json:"reset_credit_auto"`
+	ResetCreditMaxRemaining int  `json:"reset_credit_max_remaining"`
+	ResetCreditLeadMinutes  int  `json:"reset_credit_lead_minutes"`
 }
 
 // schedulingSetting 存在 settings 的 scheduling 键，默认值是 relay.DefaultPolicy。
@@ -112,6 +117,9 @@ func schedulingFromPolicy(p relay.Policy) schedulingView {
 		WindowOpenTimezone:      p.WindowOpen.Timezone,
 		TimezoneRewrite:         p.TimezoneRewrite,
 		TimezoneDefault:         p.TimezoneDefault,
+		ResetCreditAuto:         p.ResetCreditAuto.Enabled,
+		ResetCreditMaxRemaining: int(math.Round(p.ResetCreditAuto.MaxRemaining * 100)),
+		ResetCreditLeadMinutes:  int(p.ResetCreditAuto.Lead / time.Minute),
 	}
 }
 
@@ -152,6 +160,8 @@ func (v schedulingView) policy() relay.Policy {
 			Model: v.WindowOpenModel, Timezone: v.WindowOpenTimezone},
 		TimezoneRewrite: v.TimezoneRewrite,
 		TimezoneDefault: v.TimezoneDefault,
+		ResetCreditAuto: relay.ResetCreditAuto{Enabled: v.ResetCreditAuto, MaxRemaining: float64(v.ResetCreditMaxRemaining) / 100,
+			Lead: time.Duration(v.ResetCreditLeadMinutes) * time.Minute},
 	}
 }
 
@@ -192,6 +202,7 @@ func (v *schedulingView) UnmarshalJSON(b []byte) error {
 // validate 检查取值范围。额度刷新间隔 0 表示关闭，
 // 开启时 5 分钟到 2 小时：太频繁会给上游添无谓的请求。流式空闲超时 0 表示不断开，开启时 30 秒到 10 分钟：
 // 太短会误断正常的长思考。会话粘性的闲置失效 5 分钟到 24 小时。上游 WebSocket 建连最多等 15 秒，再长不如直接走 HTTP。
+// 自动用卡的长周期额度阈值最多 50%（再高就是额度还多时就用卡），到期前最多提前一天。
 func (v schedulingView) validate() error {
 	checks := []struct {
 		name     string
@@ -214,6 +225,8 @@ func (v schedulingView) validate() error {
 		{"key_queue", v.KeyQueue, 0, 100},
 		{"key_queue_wait", v.KeyQueueWait, 0, 120},
 		{"reset_tolerance_minutes", v.ResetToleranceMinutes, 0, 1440},
+		{"reset_credit_max_remaining", v.ResetCreditMaxRemaining, 0, 50},
+		{"reset_credit_lead_minutes", v.ResetCreditLeadMinutes, 0, 1440},
 	}
 	for _, c := range checks {
 		if c.val < c.min || c.val > c.max {

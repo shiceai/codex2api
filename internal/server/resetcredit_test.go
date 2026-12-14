@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/shiceai/codex2api/internal/mockupstream"
+	"github.com/shiceai/codex2api/internal/notify"
+	"github.com/shiceai/codex2api/internal/relay"
 )
 
 // 额度重置卡：账号视图带可用张数（没有重置卡的为 null）；列卡顺带记张数；用卡后额度回满、张数减一、额度耗尽的冷却
@@ -125,5 +127,84 @@ func TestResetCredits(t *testing.T) {
 	}
 	if _, control := up.Calls("tok_plain"); control < 2 {
 		t.Fatalf("令牌被拒后应强制刷新再试一次：%d", control)
+	}
+}
+
+// 自动使用重置卡：全局设置默认关、阈值 0、到期前 60 分钟，范围有校验；账号能单独开关、清除覆盖，列表带全局开关；
+// 自动用卡后的通知写明账号、卡和原因。
+func TestResetCreditAutoSettings(t *testing.T) {
+	up := mockupstream.NewServer()
+	svc, _ := newTestServiceWith(t, up)
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+
+	var sched struct {
+		Settings schedulingView `json:"settings"`
+	}
+	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/settings/scheduling", nil, ""), &sched)
+	if s := sched.Settings; s.ResetCreditAuto || s.ResetCreditMaxRemaining != 0 || s.ResetCreditLeadMinutes != 60 {
+		t.Fatalf("默认值不对：%+v", s)
+	}
+	for _, body := range []string{`{"reset_credit_max_remaining":51}`, `{"reset_credit_lead_minutes":1441}`, `{"reset_credit_lead_minutes":-1}`} {
+		if resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil, body); resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("%s 应被拒绝：%d", body, resp.StatusCode)
+		}
+	}
+	resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil,
+		`{"reset_credit_auto":true,"reset_credit_max_remaining":5,"reset_credit_lead_minutes":0}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("保存失败：%d %s", resp.StatusCode, readBody(resp))
+	}
+	resp.Body.Close()
+	if a := svc.relay.Policy().ResetCreditAuto; !a.Enabled || a.MaxRemaining != 0.05 || a.Lead != 0 {
+		t.Fatalf("没有生效：%+v", a)
+	}
+
+	id := importTestAccount(t, srv, "tok_auto")
+	path := "/api/admin/accounts/" + strconv.FormatInt(id, 10) + "/settings"
+	auto := func() (string, bool) {
+		var out struct {
+			Accounts []struct {
+				ID   int64  `json:"id"`
+				Auto string `json:"auto_reset_credits"`
+			} `json:"accounts"`
+			Global bool `json:"reset_credit_auto"`
+		}
+		decode(t, doReq(t, srv, http.MethodGet, "/api/admin/accounts", nil, ""), &out)
+		for _, a := range out.Accounts {
+			if a.ID == id {
+				return a.Auto, out.Global
+			}
+		}
+		t.Fatal("账号不在列表里")
+		return "", false
+	}
+	if v, global := auto(); v != "" || !global {
+		t.Fatalf("没设时应跟随全局（开）：%q %v", v, global)
+	}
+	for _, v := range []string{"off", "on", ""} {
+		resp := doReq(t, srv, http.MethodPut, path, nil, `{"auto_reset_credits":"`+v+`"}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("设成 %q 失败：%d %s", v, resp.StatusCode, readBody(resp))
+		}
+		resp.Body.Close()
+		if got, _ := auto(); got != v {
+			t.Fatalf("应为 %q，实际 %q", v, got)
+		}
+	}
+	if resp := doReq(t, srv, http.MethodPut, path, nil, `{"auto_reset_credits":"yes"}`); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("不认识的值应被拒绝：%d", resp.StatusCode)
+	}
+
+	m, ok := svc.relayEventMessage(t.Context(), relay.Event{Type: relay.EventResetCreditUsed, AccountID: id, Credit: "Full reset", Rule: relay.ResetRuleExpiry})
+	if !ok || m.Event != notify.EventResetCredit || m.Title != "已自动使用额度重置卡" {
+		t.Fatalf("通知不对：%+v", m)
+	}
+	text := ""
+	for _, f := range m.Fields {
+		text += f.Label + "=" + f.Value + ";"
+	}
+	if !strings.Contains(text, "重置卡=Full reset;") || !strings.Contains(text, "原因=卡快到期;") {
+		t.Fatalf("通知字段不对：%s", text)
 	}
 }

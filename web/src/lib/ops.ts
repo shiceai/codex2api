@@ -29,6 +29,7 @@ export const problems = (list: OpsCheck[]) => sortChecks(list.filter((c) => c.le
 export const opsTasks: Record<string, { label: string; description: string; to?: RouteLocationRaw }> = {
   quota_refresh: { label: '额度刷新', description: '拉取各账号的模型额度和订阅', to: { path: '/settings', query: { tab: 'scheduling' } } },
   window_open: { label: '窗口开窗', description: '给空闲的额度窗口发短请求，让它开始计时', to: { path: '/settings', query: { tab: 'scheduling' } } },
+  reset_credit: { label: '自动用卡', description: '额度用完或卡快到期时自动使用重置卡', to: { path: '/settings', query: { tab: 'scheduling' } } },
   proxy_check: { label: '代理测试', description: '重测 24 小时内没测过的启用代理', to: '/proxies' },
   usage_purge: { label: '用量清理', description: '删除超过保留期的用量记录', to: { path: '/settings', query: { tab: 'data' } } },
   price_sync: { label: '价格同步', description: '从官方价格页同步模型价格', to: { path: '/settings', query: { tab: 'prices' } } },

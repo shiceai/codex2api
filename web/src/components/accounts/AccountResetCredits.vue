@@ -10,7 +10,7 @@ const lists = new Map<number, ResetCreditList>()
 import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { LoaderCircle, RefreshCw } from '@lucide/vue'
-import { api, type Account, type ResetCredit, type ResetCreditList, type ResetOutcome } from '@/api/client'
+import { api, type Account, type AutoReset, type ResetCredit, type ResetCreditList, type ResetOutcome } from '@/api/client'
 import { fmtTime } from '@/lib/utils'
 import { accountLabel } from '@/lib/plan'
 import { useConfirm } from '@/lib/confirm'
@@ -20,12 +20,14 @@ import { Skeleton } from '@/components/ui/skeleton'
 import DotBadge from '@/components/DotBadge.vue'
 import IconAction from '@/components/IconAction.vue'
 import InfoPopover from '@/components/InfoPopover.vue'
+import SegmentedControl from '@/components/SegmentedControl.vue'
 
 // 额度弹窗里的额度重置卡：上游发给账号的卡，用一张把账号的额度重置。有可用的卡时向上游查明细（每张卡的名称、
 // 到期时间），列出可用和使用中的卡，可用的能直接使用；没有可用的卡时不查，刷新按钮手动再查。第一次查的时候按张数
 // 画同样高的占位行，查到后弹窗高度不变（弹窗居中，高度一变整个弹窗会跳）。用完、刷新后张数和列表上的不一样时
 // 触发 changed，由账号页刷新列表（额度窗口、张数跟着更新）。
-const props = defineProps<{ account: Account }>()
+// 下面是账号的自动使用设置（跟随全局、开、关），切换即保存；autoGlobal 是全局开关，跟随全局时显示。
+const props = defineProps<{ account: Account; autoGlobal: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
 const confirm = useConfirm()
 
@@ -83,6 +85,38 @@ const credits = computed(() =>
 // soon：3 天内到期的可用卡，到期时间标橙。
 const soon = (c: ResetCredit) => c.status === 'available' && c.expires_at > 0 && c.expires_at - Date.now() < 3 * 86400_000
 const nameOf = (c: ResetCredit) => c.title || '额度重置卡'
+
+// 自动使用：分段控件不收空串，跟随全局在界面上用 follow。保存时先改界面，失败再改回来。
+type AutoChoice = 'follow' | 'on' | 'off'
+const autoOptions: { value: AutoChoice; label: string }[] = [
+  { value: 'follow', label: '跟随全局' },
+  { value: 'on', label: '开' },
+  { value: 'off', label: '关' },
+]
+const autoSaved = computed<AutoChoice>(() => props.account.auto_reset_credits || 'follow')
+const autoChoice = ref<AutoChoice>(autoSaved.value)
+watch(autoSaved, (v) => (autoChoice.value = v))
+const autoHint = computed(() => {
+  switch (autoChoice.value) {
+    case 'on':
+      return '满足条件时自动用'
+    case 'off':
+      return '只手动使用'
+    default:
+      return `跟随全局：${props.autoGlobal ? '开' : '关'}`
+  }
+})
+async function saveAuto(v: AutoChoice) {
+  autoChoice.value = v
+  const value: AutoReset = v === 'follow' ? '' : v
+  try {
+    await api.put(`/api/admin/accounts/${props.account.id}/settings`, { auto_reset_credits: value })
+    emit('changed')
+  } catch (e) {
+    autoChoice.value = autoSaved.value
+    toastError(`${accountLabel(props.account)} 设置自动使用重置卡失败`, e)
+  }
+}
 
 // newKey 生成幂等键（UUID v4）。管理端可能经 HTTP 打开（不是安全上下文，没有 crypto.randomUUID），用 getRandomValues。
 function newKey(): string {
@@ -179,5 +213,19 @@ async function use(c: ResetCredit) {
         </Button>
       </li>
     </ul>
+    <!-- 自动使用：名称和生效情况在左，分段控件在右，放不下时控件折到下一行 -->
+    <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-1 text-sm">
+      <div class="min-w-0">
+        <div class="inline-flex items-center gap-0.5">
+          自动使用
+          <InfoPopover label="自动使用">
+            <p>长周期额度（如每周）用完，或有卡快到期、额度用过时，自动用掉最早到期的一张。</p>
+            <p>阈值和提前量在"设置 → 账号调度 → 重置卡"里改，所有账号共用。</p>
+          </InfoPopover>
+        </div>
+        <p class="text-xs text-muted-foreground">{{ autoHint }}</p>
+      </div>
+      <SegmentedControl :model-value="autoChoice" :options="autoOptions" label="自动使用" hide-label @update:model-value="saveAuto" />
+    </div>
   </section>
 </template>

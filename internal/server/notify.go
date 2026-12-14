@@ -351,6 +351,21 @@ func (s *Service) relayEventMessage(ctx context.Context, e relay.Event) (notify.
 			},
 			Key: key(e.Type, e.AccountID), Throttle: bannedThrottle,
 		}, true
+	case relay.EventResetCreditUsed:
+		account, _ := s.notifyAccount(ctx, e.AccountID)
+		reason := "长周期额度用完"
+		if e.Rule == relay.ResetRuleExpiry {
+			reason = "卡快到期"
+		}
+		return notify.Message{
+			Event: notify.EventResetCredit, Title: "已自动使用额度重置卡", At: e.At,
+			Fields: []notify.Field{
+				{Label: "账号", Value: account},
+				{Label: "重置卡", Value: e.Credit},
+				{Label: "原因", Value: reason},
+				{Label: "结果", Value: "账号的额度已重置"},
+			},
+		}, true
 	case relay.EventPoolPaused:
 		account, _ := s.notifyAccount(ctx, e.AccountID)
 		return notify.Message{

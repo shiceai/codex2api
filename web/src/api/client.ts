@@ -236,6 +236,8 @@ export interface Account {
   quota_refreshed_at: number
   // reset_credits 是可用的额度重置卡张数（随额度刷新），还没查到或上游没有重置卡时为 null。
   reset_credits: number | null
+  // auto_reset_credits 是账号单独的自动使用重置卡设置：空串跟随全局，on 开，off 关。
+  auto_reset_credits: AutoReset
   // quota_settings 是按额度窗口名的设置（limit 是调度上限，已用百分比）；quota_capped 是此刻用到了调度上限的窗口名，
   // 这些窗口管的模型到重置为止不派新请求。
   quota_settings: Record<string, QuotaSetting>
@@ -323,7 +325,10 @@ export interface AccountList {
   low_quota: number
   // 后台刷新额度的间隔（秒，0 为不刷新），用来提示额度可能已过期。
   quota_refresh: number
+  // 自动使用重置卡的全局开关，账号跟随全局时按它。
+  reset_credit_auto: boolean
 }
+export type AutoReset = '' | 'on' | 'off'
 // ImportResult 是导入一份凭据的结果：created 为 false 表示这个账号已经导入过，换上了这次的凭据并重新同步；
 // reenabled 表示账号之前因凭据无效被停用，这次核对成功、重新启用了。
 export interface ImportResult {
@@ -745,6 +750,11 @@ export interface Scheduling {
   // 代理没有时用 timezone_default（IANA 名，空表示不设，此时不改）。
   timezone_rewrite: boolean
   timezone_default: string
+  // reset_credit_* 是自动使用额度重置卡：开关（账号可单独开关）、长周期额度剩余不超过多少（百分比）时用、
+  // 到期前多少分钟用（0 表示不按到期用）。
+  reset_credit_auto: boolean
+  reset_credit_max_remaining: number
+  reset_credit_lead_minutes: number
 }
 export type StickyMode = 'off' | 'preferred' | 'strict'
 export type Strategy = 'round_robin' | 'smart' | 'reset_first'
@@ -939,6 +949,7 @@ export type NotifyEvent =
   | 'quota_pool'
   | 'plan_expiring'
   | 'plan_expired'
+  | 'reset_credit'
 // NotifySettings 是通知设置：各事件开关、实例名称（写进每条通知，区分多套部署）、显示时间用的时区（保存时取浏览器时区）。
 export interface NotifySettings {
   events: Partial<Record<NotifyEvent, boolean>>

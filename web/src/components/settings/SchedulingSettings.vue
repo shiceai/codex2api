@@ -60,6 +60,10 @@ interface Form {
   openTz: string
   tzRewrite: boolean
   tzDefault: string
+  // 自动使用重置卡：开关、长周期额度剩余阈值（%）、到期前多少分钟用（0 为不按到期用）。
+  resetAuto: boolean
+  resetMaxRemaining: number
+  resetLead: number
 }
 const MIN = 60
 // browserTz 是浏览器的时区，定时开窗保存时用它。
@@ -132,6 +136,9 @@ function toForm(s: Scheduling): Form {
     openTz: s.window_open_timezone,
     tzRewrite: s.timezone_rewrite,
     tzDefault: s.timezone_default,
+    resetAuto: s.reset_credit_auto,
+    resetMaxRemaining: s.reset_credit_max_remaining,
+    resetLead: s.reset_credit_lead_minutes,
   }
 }
 function toApi(f: Form): Scheduling {
@@ -169,6 +176,9 @@ function toApi(f: Form): Scheduling {
     window_open_timezone: f.openTz,
     timezone_rewrite: f.tzRewrite,
     timezone_default: f.tzDefault,
+    reset_credit_auto: f.resetAuto,
+    reset_credit_max_remaining: r(f.resetMaxRemaining),
+    reset_credit_lead_minutes: r(f.resetLead),
   }
 }
 
@@ -221,6 +231,8 @@ const problem = computed(() => {
     [!f.openOn || (f.openCron.length > 0 && !!f.openModel), '开启定时开窗时要填时间和模型'],
     [f.openCron.length <= 10, '定时开窗最多 10 条时间'],
     [!openError.value, `定时开窗的时间无效：${openError.value}`],
+    [inRange(f.resetMaxRemaining, 0, 50), '自动用卡的额度阈值应在 0～50%'],
+    [inRange(f.resetLead, 0, 1440), '自动用卡的到期提前量应在 0～1440 分钟'],
   ]
   return checks.find(([ok]) => !ok)?.[1] ?? ''
 })
@@ -532,6 +544,24 @@ function restoreDefaults() {
             {{ openNext.map(fmtRun).join('、') }}
           </span>
           <span v-else class="w-64 max-w-full text-sm text-muted-foreground">没有匹配的时间</span>
+        </SettingRow>
+      </SettingCard>
+
+      <SettingCard title="重置卡">
+        <template #info>
+          <p>额度重置卡是上游发给账号的卡，用掉一张，账号用过的额度窗口重新补满。打开后每分钟检查一次，满足任一条就用掉账号最早到期的一张：</p>
+          <p>长周期额度（账号共用窗口里周期最长的，如每周）剩余不超过阈值，或到了调度上限；窗口 1 小时内会自己重置的不用。用过一张后，要等这个窗口恢复才会再因额度用卡。</p>
+          <p>卡在提前量内到期，并且账号的额度用过（额度全满时上游不扣卡）。</p>
+          <p>账号可以在额度弹窗里单独开关。每次用卡发通知，结果在运维页的后台任务里看。</p>
+        </template>
+        <SettingRow label="自动使用重置卡" description="额度用完或卡快到期时自动用" input-id="sched-reset-auto">
+          <Switch id="sched-reset-auto" v-model="form.resetAuto" />
+        </SettingRow>
+        <SettingRow label="长周期额度剩余不超过" description="0 表示用完才用" input-id="sched-reset-remaining">
+          <UnitInput id="sched-reset-remaining" v-model="form.resetMaxRemaining" unit="%" :min="0" :max="50" />
+        </SettingRow>
+        <SettingRow label="到期前多久用" description="0 表示不按到期用" input-id="sched-reset-lead">
+          <UnitInput id="sched-reset-lead" v-model="form.resetLead" unit="分钟" :min="0" :max="1440" />
         </SettingRow>
       </SettingCard>
 

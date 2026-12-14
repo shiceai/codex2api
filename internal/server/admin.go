@@ -51,6 +51,8 @@ type accountView struct {
 	QuotaRefreshedAt int64                  `json:"quota_refreshed_at"`
 	// ResetCredits 是可用的额度重置卡张数（随额度刷新），还没查到或上游没有重置卡时为 null。
 	ResetCredits *int `json:"reset_credits"`
+	// AutoResetCredits 是账号单独的自动使用重置卡设置：空串跟随全局，on 开，off 关。
+	AutoResetCredits string `json:"auto_reset_credits"`
 	// QuotaSettings 是按额度窗口名的设置（调度上限），QuotaCapped 是此刻用到了调度上限的窗口名（到重置为止不派新请求）。
 	QuotaSettings map[string]store.QuotaSetting `json:"quota_settings"`
 	QuotaCapped   []string                      `json:"quota_capped"`
@@ -163,6 +165,7 @@ func (s *Service) toAccountViewWith(a *store.Account, snap accountSnapshot) acco
 		Quota:             upstream.UnmarshalQuota(a.QuotaJSON),
 		QuotaRefreshedAt:  a.QuotaRefreshedAt,
 		ResetCredits:      a.ResetCredits,
+		AutoResetCredits:  autoResetText(a.AutoResetCredits),
 		QuotaSettings:     a.QuotaSettings,
 		QuotaCapped:       quotaCappedNames(a, time.Now()),
 		SyncedAt:          a.SyncedAt,
@@ -218,6 +221,8 @@ func (s *Service) adminListAccounts(w http.ResponseWriter, r *http.Request) {
 		"low_quota": schedulingFromPolicy(s.relay.Policy()).LowQuota,
 		// quota_refresh 是后台刷新额度的间隔（秒，0 为不刷新），管理端据此提示额度可能已过期。
 		"quota_refresh": schedulingFromPolicy(s.relay.Policy()).QuotaRefresh,
+		// reset_credit_auto 是自动使用重置卡的全局开关，账号跟随全局时按它。
+		"reset_credit_auto": s.relay.Policy().ResetCreditAuto.Enabled,
 	})
 }
 
@@ -231,6 +236,33 @@ type accountSettingsRequest struct {
 	Tags *[]string `json:"tags"`
 	// Profile 是账号单独覆盖的客户端画像 ID，空串表示清除覆盖、跟随全局默认。
 	Profile *string `json:"profile"`
+	// AutoResetCredits 是自动使用重置卡：on 开，off 关，空串跟随全局。
+	AutoResetCredits *string `json:"auto_reset_credits"`
+}
+
+// autoResetText 是账号的自动使用重置卡设置给管理端的写法：nil 是空串（跟随全局），开是 on，关是 off。
+func autoResetText(on *bool) string {
+	switch {
+	case on == nil:
+		return ""
+	case *on:
+		return "on"
+	default:
+		return "off"
+	}
+}
+
+// parseAutoReset 是 autoResetText 的反向，不认识的值 ok 为 false。
+func parseAutoReset(v string) (on *bool, ok bool) {
+	switch v {
+	case "":
+		return nil, true
+	case "on":
+		return new(true), true
+	case "off":
+		return new(false), true
+	}
+	return nil, false
 }
 
 func (s *Service) adminUpdateAccountSettings(w http.ResponseWriter, r *http.Request) {
@@ -246,9 +278,21 @@ func (s *Service) adminUpdateAccountSettings(w http.ResponseWriter, r *http.Requ
 		adminError(w, http.StatusBadRequest, "max_concurrency must be between 0 and 64 (0 follows the global default)")
 		return
 	}
-	if req.MaxConcurrency == nil && req.GroupID == nil && req.Tags == nil && req.Profile == nil {
+	if req.MaxConcurrency == nil && req.GroupID == nil && req.Tags == nil && req.Profile == nil && req.AutoResetCredits == nil {
 		adminError(w, http.StatusBadRequest, "nothing to change")
 		return
+	}
+	var autoReset *bool
+	if req.AutoResetCredits != nil {
+		if !s.relay.SupportsResetCredits() {
+			adminError(w, http.StatusBadRequest, "this upstream has no reset credits")
+			return
+		}
+		var ok bool
+		if autoReset, ok = parseAutoReset(*req.AutoResetCredits); !ok {
+			adminError(w, http.StatusBadRequest, "auto_reset_credits must be on, off or empty (follows the global setting)")
+			return
+		}
 	}
 	// 画像的覆盖由适配把 ID 合并进账号的上游私有设置（通用层不认格式）；适配没有画像时不接受这个字段。
 	var upstreamSettings string
@@ -305,6 +349,9 @@ func (s *Service) adminUpdateAccountSettings(w http.ResponseWriter, r *http.Requ
 	if err == nil && req.Profile != nil {
 		err = s.store.SetAccountUpstreamSettings(r.Context(), id, upstreamSettings)
 	}
+	if err == nil && req.AutoResetCredits != nil {
+		err = s.store.SetAccountAutoResetCredits(r.Context(), id, autoReset)
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		adminError(w, http.StatusNotFound, "account not found")
 		return
@@ -325,6 +372,9 @@ func (s *Service) adminUpdateAccountSettings(w http.ResponseWriter, r *http.Requ
 	}
 	if req.Profile != nil {
 		attrs = append(attrs, "profile", *req.Profile)
+	}
+	if req.AutoResetCredits != nil {
+		attrs = append(attrs, "auto_reset_credits", *req.AutoResetCredits)
 	}
 	slog.InfoContext(r.Context(), "已修改账号设置", attrs...)
 	s.reloadAccounts(r.Context())

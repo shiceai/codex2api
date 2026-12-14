@@ -132,7 +132,7 @@ func NewService(ctx context.Context, cfg config.Config, st *store.Store, enc *cr
 	svc.versions, _ = up.(upstream.VersionChecker)
 	svc.profiles, _ = up.(upstream.ClientProfiler)
 	for _, name := range taskOrder {
-		if name == taskHubVersion && svc.versions == nil {
+		if (name == taskHubVersion && svc.versions == nil) || (name == taskResetCredit && !svc.relay.SupportsResetCredits()) {
 			continue
 		}
 		svc.tasks.Add(name)
@@ -183,6 +183,9 @@ func NewService(ctx context.Context, cfg config.Config, st *store.Store, enc *cr
 	svc.startOps(ctx)
 	svc.relay.StartQuotaRefresh(svc.tasks.Get(taskQuotaRefresh))
 	svc.relay.StartWindowOpen(svc.tasks.Get(taskWindowOpen))
+	if svc.relay.SupportsResetCredits() {
+		svc.relay.StartResetAuto(svc.tasks.Get(taskResetCredit))
+	}
 	if cfg.PriceSync {
 		svc.prices.Start()
 	}

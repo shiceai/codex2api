@@ -13,6 +13,8 @@ const (
 	EventPlanExpired = "plan_expired"
 	// EventQuotaRefreshed 是后台刷新了账号的额度或模型目录（号池已重新加载），服务层据此检查额度告警。
 	EventQuotaRefreshed = "quota_refreshed"
+	// EventResetCreditUsed 是自动用掉了账号的一张额度重置卡（额度已刷新）。
+	EventResetCreditUsed = "reset_credit_used"
 )
 
 // Event 是执行层里管理员应该知道的事，由服务层转成告警通知（见 SetEventHandler）。
@@ -25,6 +27,8 @@ type Event struct {
 	Until     time.Time // EventPoolPaused：暂停到什么时候；EventPlanExpired：订阅的到期时间，不知道时为零值
 	Manual    bool      // EventPoolResumed：是否管理端手动恢复
 	Plan      string    // EventPlanExpired：降级前的套餐（显示名）
+	Credit    string    // EventResetCreditUsed：用掉的卡的名称（上游给的，可能为空）
+	Rule      string    // EventResetCreditUsed：按哪条规则用的（ResetRule*）
 	At        time.Time
 }
 

@@ -59,6 +59,8 @@ type Policy struct {
 	KeyQueueWait time.Duration
 	// WindowOpen 是定时开窗（见 windowopen.go），默认关。
 	WindowOpen WindowOpenSchedule
+	// ResetCreditAuto 是自动使用额度重置卡（见 resetauto.go），默认关，账号可单独开关。
+	ResetCreditAuto ResetCreditAuto
 	// TimezoneRewrite 为 true 时，客户端在请求里上报的本机时区换成账号出口的时区（见 upstream.Request.Timezone）：
 	// 绑定的代理的时区（手动指定的，没有时用测出的），直连或代理没有时用 TimezoneDefault（IANA 名），再没有就不改。
 	// 默认开：出口在别处时，上游看到的 IP 和时区对得上。
@@ -93,6 +95,7 @@ func DefaultPolicy() Policy {
 		KeyQueue:              10,
 		KeyQueueWait:          30 * time.Second,
 		TimezoneRewrite:       true,
+		ResetCreditAuto:       ResetCreditAuto{Lead: time.Hour},
 	}
 }
 

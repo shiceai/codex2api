@@ -35,4 +35,5 @@ export const notifyEvents: { key: NotifyEvent; label: string; description: strin
   { key: 'quota_pool', label: '号池额度快用完', description: '启用账号平均用到告警线，每档一次' },
   { key: 'plan_expiring', label: '订阅快到期', description: '按提前天数，每次到期一次' },
   { key: 'plan_expired', label: '订阅已过期', description: '套餐降成 Free 时' },
+  { key: 'reset_credit', label: '自动使用重置卡', description: '每用掉一张一次' },
 ]

@@ -129,4 +129,27 @@ func TestAccountResetCredits(t *testing.T) {
 	if err := s.SetAccountResetCredits(ctx, 999, 1); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("账号不存在时应返回 ErrNotFound，实际 %v", err)
 	}
+
+	// 自动使用：没设时跟随全局（nil），开、关、清除覆盖都能读回。
+	auto := func(id int64) *bool {
+		got, err := s.GetAccount(ctx, enc, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.AutoResetCredits
+	}
+	if v := auto(a.ID); v != nil {
+		t.Fatalf("没设时应跟随全局，实际 %v", *v)
+	}
+	for _, want := range []*bool{new(true), new(false), nil} {
+		if err := s.SetAccountAutoResetCredits(ctx, a.ID, want); err != nil {
+			t.Fatal(err)
+		}
+		if got := auto(a.ID); (got == nil) != (want == nil) || (got != nil && *got != *want) {
+			t.Fatalf("自动使用应为 %v，实际 %v", want, got)
+		}
+	}
+	if err := s.SetAccountAutoResetCredits(ctx, 999, nil); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("账号不存在时应返回 ErrNotFound，实际 %v", err)
+	}
 }

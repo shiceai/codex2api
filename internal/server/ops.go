@@ -29,6 +29,7 @@ import (
 const (
 	taskQuotaRefresh = "quota_refresh"
 	taskWindowOpen   = "window_open"
+	taskResetCredit  = "reset_credit"
 	taskProxyCheck   = "proxy_check"
 	taskUsagePurge   = "usage_purge"
 	taskPriceSync    = "price_sync"
@@ -36,13 +37,14 @@ const (
 	taskHubVersion   = "hub_version"
 )
 
-// taskOrder 里的官方版本检查只在上游适配实现了 upstream.VersionChecker 时登记。
-var taskOrder = []string{taskQuotaRefresh, taskWindowOpen, taskProxyCheck, taskUsagePurge, taskPriceSync, taskUpdateCheck, taskHubVersion}
+// taskOrder 里的官方版本检查只在上游适配实现了 upstream.VersionChecker 时登记，自动用卡只在上游有额度重置卡时登记。
+var taskOrder = []string{taskQuotaRefresh, taskWindowOpen, taskResetCredit, taskProxyCheck, taskUsagePurge, taskPriceSync, taskUpdateCheck, taskHubVersion}
 
 // taskNames 是体检说明里任务的写法。
 var taskNames = map[string]string{
 	taskQuotaRefresh: "额度刷新",
 	taskWindowOpen:   "窗口开窗",
+	taskResetCredit:  "自动用卡",
 	taskProxyCheck:   "代理测试",
 	taskUsagePurge:   "用量清理",
 	taskPriceSync:    "价格同步",

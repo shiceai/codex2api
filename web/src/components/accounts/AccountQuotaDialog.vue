@@ -13,7 +13,8 @@ import AccountResetCredits from './AccountResetCredits.vue'
 // 账号详情里的"重置卡"打开；account 为空时关闭。用了卡触发 changed，由账号页刷新列表（窗口跟着更新）；
 // 底部"额度设置"触发 settings，由账号页在上面叠开额度设置弹窗。
 const account = defineModel<Account | null>('account', { required: true })
-defineProps<{ lowQuota: number; quotaRefresh: number }>()
+// resetCreditAuto 是自动使用重置卡的全局开关。
+defineProps<{ lowQuota: number; quotaRefresh: number; resetCreditAuto: boolean }>()
 const emit = defineEmits<{ changed: []; settings: [] }>()
 
 // 关闭时保留最后显示的账号，淡出动画里不变空。
@@ -36,7 +37,7 @@ watch(account, (a) => a && (shown.value = a), { immediate: true })
       <div class="space-y-2.5 rounded-lg border px-4 py-3 text-sm">
         <QuotaWindowList :account="shown" :low-quota="lowQuota" />
       </div>
-      <AccountResetCredits v-if="shown.reset_credits != null" :account="shown" @changed="emit('changed')" />
+      <AccountResetCredits v-if="shown.reset_credits != null" :account="shown" :auto-global="resetCreditAuto" @changed="emit('changed')" />
     </div>
     <template #footer>
       <Button variant="outline" class="sm:mr-auto" @click="emit('settings')">额度设置</Button>
