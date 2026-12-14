@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shiceai/codex2api/internal/mockupstream"
 	"github.com/shiceai/codex2api/internal/store"
@@ -98,6 +99,29 @@ func TestImageFailover(t *testing.T) {
 		if e.gen("a") != 1 || e.gen("b") != 1 {
 			t.Fatalf("%d：a、b 各应调用 1 次：%d %d", code, e.gen("a"), e.gen("b"))
 		}
+	}
+}
+
+// 生图额度用完（429 usage_limit_reached）只冷却这个号的生图模型：生图的限额和账号的额度窗口是两回事，对话的模型照常可用，
+// 上游没给恢复时间时按默认时长冷却，不等额度窗口重置。
+func TestImageQuotaCooldown(t *testing.T) {
+	e := newEnv(t, "a", "b")
+	e.setPlan("b", "Mock Free")
+	e.setQuota("a", upstream.QuotaWindow{Name: "每周", Remaining: 0.5, Reset: time.Now().Add(72 * time.Hour)})
+	e.up.Script("a", mockupstream.QuotaExhausted)
+	_, _, _, err := e.generateReq(context.Background(), imageReq(""))
+	if re := relayError(t, err); re.Status != http.StatusTooManyRequests {
+		t.Fatalf("唯一能生图的号额度用完应返回 429：%+v", re)
+	}
+	cds := e.relay.Cooldowns()[e.ids["a"]]
+	if len(cds) != 1 || cds[0].Model != imageModel {
+		t.Fatalf("只应冷却生图模型：%+v", cds)
+	}
+	if left := time.Until(cds[0].Until); left > quotaCooldown || left < quotaCooldown-time.Minute {
+		t.Fatalf("冷却时长应是默认的 %v，实际 %v", quotaCooldown, left)
+	}
+	if _, _, key, err := e.generate(standard, false); err != nil {
+		t.Fatalf("对话应照常可用：%s %v", key, err)
 	}
 }
 

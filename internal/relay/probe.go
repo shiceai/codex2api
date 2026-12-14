@@ -89,7 +89,7 @@ func (r *Relay) probe(ctx context.Context, lease *pool.Lease, req Request, tr *t
 		if errors.As(err, &tf) {
 			// 取令牌时上游拒绝（凭据失效等）：和生成请求一样处理账号。
 			d := decide(*tf, cfg.policy, time.Now())
-			cooldown, _ := r.applyDecision(ctx, lease.Account, lease.Model, *tf, d, cfg.policy)
+			cooldown, _ := r.applyDecision(ctx, lease.Account, lease.Model, *tf, d, cfg.policy, false)
 			res.Status, res.CooldownMs = tf.Status, cooldown.Milliseconds()
 			res.Kind, res.Message, res.Disabled = string(tf.Kind), tf.Message, d.disable
 			return res
@@ -140,7 +140,7 @@ func (r *Relay) probe(ctx context.Context, lease *pool.Lease, req Request, tr *t
 	now := time.Now()
 	p := cfg.policy
 	d := decide(ue, p, now)
-	cooldown, _ := r.applyDecision(ctx, lease.Account, lease.Model, ue, d, p)
+	cooldown, _ := r.applyDecision(ctx, lease.Account, lease.Model, ue, d, p, false)
 	tr.add(c.try, lease, started, ue.Status, string(ue.Kind), ue.Message, cooldown)
 	r.recordFailure(ctx, req, tr, c, ue)
 	res.Status = ue.Status

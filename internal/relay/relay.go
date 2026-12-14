@@ -652,7 +652,7 @@ func (r *Relay) generate(ctx context.Context, req Request, cfg *runtimeConfig, t
 			if errors.As(err, &tf) {
 				// 取令牌时上游拒绝（凭据失效、账号被停用等）：按上游失败处理这个账号，换号。
 				d := decide(*tf, p, time.Now())
-				cooldown, _ := r.applyDecision(ctx, lease.Account, lease.Model, *tf, d, p)
+				cooldown, _ := r.applyDecision(ctx, lease.Account, lease.Model, *tf, d, p, req.Op.Image())
 				log.WarnContext(ctx, "取访问令牌失败", "status", tf.Status, "kind", tf.Kind, "reason", tf.Reason,
 					"cooldown", cooldown, "disable", d.disable, "message", tf.Message)
 				tr.add(n, lease, attemptStart, tf.Status, string(tf.Kind), tf.Message, cooldown)
@@ -786,7 +786,7 @@ func (r *Relay) generate(ctx context.Context, req Request, cfg *runtimeConfig, t
 			try--
 			continue
 		}
-		cooldown, until := r.applyDecision(ctx, lease.Account, lease.Model, ue, d, p)
+		cooldown, until := r.applyDecision(ctx, lease.Account, lease.Model, ue, d, p, req.Op.Image())
 		if ue.Kind == upstream.KindServerError || ue.Kind == upstream.KindRateLimit {
 			r.pool.NoteFailure(lease.Account.ID) // 账号近期的失败率，智能选号用
 		}
@@ -892,9 +892,11 @@ func firstFrame(up *upstream.Call, stream bool) (io.Reader, error) {
 	}
 }
 
-// applyDecision 执行决定里对账号的处理：冷却（额度耗尽时账号的全部模型一起冷却）或停用。
+// applyDecision 执行决定里对账号的处理：冷却（额度耗尽时和它共用额度的模型一起冷却）或停用。image 为真时是生图、
+// 改图的失败：生图的限额和账号的额度窗口是两回事（生图响应头报的是生图自己的限额，未实抓核对），额度耗尽只冷却这个
+// 生图模型，上游没给恢复时间时按默认时长，不按额度窗口的重置时间。
 // 返回实际施加的冷却时长和截止时间（没冷却时为零值）。
-func (r *Relay) applyDecision(ctx context.Context, account *pool.Account, model string, ue upstream.Failure, d decision, p Policy) (time.Duration, time.Time) {
+func (r *Relay) applyDecision(ctx context.Context, account *pool.Account, model string, ue upstream.Failure, d decision, p Policy, image bool) (time.Duration, time.Time) {
 	id := account.ID
 	if d.disable != "" {
 		r.disableAccount(ctx, id, d.disable)
@@ -904,7 +906,7 @@ func (r *Relay) applyDecision(ctx context.Context, account *pool.Account, model 
 	if d.backoff {
 		cooldown = rateLimitBackoff(r.pool.NoteRateLimit(id), p)
 	}
-	if ue.Kind == upstream.KindQuotaExhausted && ue.ResetAt.IsZero() {
+	if ue.Kind == upstream.KindQuotaExhausted && ue.ResetAt.IsZero() && !image {
 		// 上游没给恢复时间：冷却到这个模型额度窗口的重置时间（额度快照里有时），刷新额度时发现恢复了会提前解除。
 		if reset := account.QuotaReset(model); reset.After(time.Now()) {
 			cooldown = untilReset(reset, time.Now())
@@ -912,7 +914,10 @@ func (r *Relay) applyDecision(ctx context.Context, account *pool.Account, model 
 	}
 	var until time.Time
 	if cooldown > 0 {
-		models := cooledModels(account, model, ue.Kind)
+		models := []string{model}
+		if !image {
+			models = cooledModels(account, model, ue.Kind)
+		}
 		until = time.Now().Add(cooldown)
 		r.pool.Cooldown(ctx, id, until, string(ue.Kind), models...)
 	}
@@ -1184,7 +1189,7 @@ func (r *Relay) midStreamError(resp *Response, ue upstream.Failure) time.Duratio
 	ctx := logx.WithRequestID(context.Background(), resp.requestID)
 	lease, p := resp.call.lease, resp.cfg.policy
 	d := decide(ue, p, time.Now())
-	cooldown, _ := r.applyDecision(ctx, lease.Account, lease.Model, ue, d, p)
+	cooldown, _ := r.applyDecision(ctx, lease.Account, lease.Model, ue, d, p, resp.req.Op.Image())
 	slog.WarnContext(ctx, "上游在流式中途返回错误",
 		"account_id", lease.Account.ID, "model", lease.Model,
 		"status", ue.Status, "kind", ue.Kind, "reason", ue.Reason, "cooldown", cooldown, "disable", d.disable, "message", ue.Message)
