@@ -593,12 +593,12 @@ function demoRequestSummary(client: ClientKind, m: DemoModel): UsageRequestSumma
 // 套餐和默认并发上限，同服务端的 Codex 适配（internal/codex/catalog.go 的 codexPlans）。
 const plan = (id: string, name: string, group: string, codes: string[], concurrency: number): PlanInfo => ({ id, name, group, codes, concurrency, accounts: 0 })
 const demoPlans: PlanInfo[] = [
-  plan('free', 'Free', '个人', ['free'], 2),
-  plan('go', 'Go', '个人', ['go'], 2),
-  plan('plus', 'Plus', '个人', ['plus'], 5),
-  plan('pro100', 'Pro 100', '个人', ['prolite'], 8),
+  plan('free', 'Free', '个人', ['free'], 1),
+  plan('go', 'Go', '个人', ['go'], 1),
+  plan('plus', 'Plus', '个人', ['plus'], 2),
+  plan('pro100', 'Pro 100', '个人', ['prolite'], 5),
   plan('pro200', 'Pro 200', '个人', ['pro'], 10),
-  plan('pro500', 'Pro 500', '个人', ['promax'], 15),
+  plan('pro500', 'Pro 500', '个人', ['promax'], 20),
   plan('business', 'Business', '团队和企业', ['team', 'self_serve_business_usage_based'], 5),
   plan('business_premium', 'Business Premium', '团队和企业', ['self_serve_business_prolite'], 8),
   plan('enterprise', 'Enterprise', '团队和企业', ['enterprise', 'hc', 'business', 'ent26', 'hc_consumption', 'law', 'finserv', 'enterprise_cbp_usage_based'], 10),

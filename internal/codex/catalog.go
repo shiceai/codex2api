@@ -213,12 +213,12 @@ func windowName(secs int64) string {
 // codexPlans 是 Codex 的套餐（显示名同官方 CLI 0.177.4 的 /status），按管理端显示的顺序；Codes 是归到它的上游套餐代码
 // （令牌声明、额度接口的 plan_type，同 CLI 认的写法和别名）。默认并发上限按额度大小定，Legacy 是以前归到的档次。
 var codexPlans = []upstream.Plan{
-	{ID: upstream.TierFree, Name: "Free", Group: "个人", Codes: []string{"free"}, Concurrency: 2, Legacy: "free"},
-	{ID: "go", Name: "Go", Group: "个人", Codes: []string{"go"}, Concurrency: 2, Legacy: "free"},
-	{ID: "plus", Name: "Plus", Group: "个人", Codes: []string{"plus"}, Concurrency: 5, Legacy: "pro"},
-	{ID: "pro100", Name: "Pro 100", Group: "个人", Codes: []string{"prolite"}, Concurrency: 8, Legacy: "ultra"},
+	{ID: upstream.TierFree, Name: "Free", Group: "个人", Codes: []string{"free"}, Concurrency: 1, Legacy: "free"},
+	{ID: "go", Name: "Go", Group: "个人", Codes: []string{"go"}, Concurrency: 1, Legacy: "free"},
+	{ID: "plus", Name: "Plus", Group: "个人", Codes: []string{"plus"}, Concurrency: 2, Legacy: "pro"},
+	{ID: "pro100", Name: "Pro 100", Group: "个人", Codes: []string{"prolite"}, Concurrency: 5, Legacy: "ultra"},
 	{ID: "pro200", Name: "Pro 200", Group: "个人", Codes: []string{"pro"}, Concurrency: 10, Legacy: "ultra"},
-	{ID: "pro500", Name: "Pro 500", Group: "个人", Codes: []string{"promax"}, Concurrency: 15, Legacy: "ultra"},
+	{ID: "pro500", Name: "Pro 500", Group: "个人", Codes: []string{"promax"}, Concurrency: 20, Legacy: "ultra"},
 	{ID: "business", Name: "Business", Group: "团队和企业", Codes: []string{"team", "self_serve_business_usage_based"},
 		Concurrency: 5, Legacy: "pro"},
 	{ID: "business_premium", Name: "Business Premium", Group: "团队和企业", Codes: []string{"self_serve_business_prolite"},

@@ -365,11 +365,12 @@ Responses 是上游的格式，请求体基本原样发出，只按 Codex 的要
 
 | 套餐 | 默认并发 |
 | --- | --- |
-| Free、Go | 2 |
-| Plus、Business、Edu、Edu Plus、Academic Researchers | 5 |
-| Pro 100、Business Premium、Edu Pro、Academic Researchers Plus | 8 |
+| Free、Go | 1 |
+| Plus | 2 |
+| Pro 100、Business、Edu、Edu Plus、Academic Researchers | 5 |
+| Business Premium、Edu Pro、Academic Researchers Plus | 8 |
 | Pro 200、Enterprise、Enterprise (Automation) | 10 |
-| Pro 500 | 15 |
+| Pro 500 | 20 |
 | 认不出或还没查到套餐的 | 5 |
 
 重置优先只看用过、还没到重置时间的额度窗口，还没用过额度的账号排在后面：
