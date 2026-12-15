@@ -96,12 +96,6 @@ type Snapshot struct {
 // TierFree 是免费套餐的 ID（见 Snapshot.Tier）：通用层据此认出降成免费的账号、不提醒免费账号的订阅到期。
 const TierFree = "free"
 
-// TierPro、TierUltra 是以前的套餐档次，上游适配改成列出套餐（PlanLister）后删掉。
-const (
-	TierPro   = "pro"
-	TierUltra = "ultra"
-)
-
 // Plan 是适配列出的一个套餐：账号没单独设置并发上限时按套餐取默认值，管理端按套餐逐个设置。
 type Plan struct {
 	// ID 是套餐 ID（Snapshot.Tier 填它），Name 是显示名，Group 是管理端分组显示的组名。

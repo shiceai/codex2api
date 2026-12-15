@@ -31,7 +31,8 @@ var httpImageHeaderOrder = []string{
 
 // CanImage 报告这个套餐能不能生图：Free 不能（官方 CLI 对 Free 账号不提供生图工具），其余（含不知道的）能。
 func (a *Adapter) CanImage(plan string) bool {
-	return plan != planName("free")
+	free, _ := planOf("free")
+	return plan != free
 }
 
 // ImageModel 返回没填模型时用的生图模型：官方 CLI 的生图工具发的模型（实抓 0.177.1）。

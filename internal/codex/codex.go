@@ -206,7 +206,7 @@ func (a *Adapter) snapshot(ctx context.Context, hc *http.Client, c *credential, 
 			plan = u.PlanType
 		}
 	}
-	snap.Plan, snap.Tier = planName(plan), planTier(plan)
+	snap.Plan, snap.Tier = planOf(plan)
 	return snap, nil
 }
 

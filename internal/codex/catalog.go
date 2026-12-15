@@ -210,35 +210,52 @@ func windowName(secs int64) string {
 	return fmt.Sprintf("%d 分钟", max(secs/60, 1))
 }
 
-// planNames 是套餐的显示名（同官方 /status 的叫法）。
-var planNames = map[string]string{
-	"free": "Free", "go": "Go", "plus": "Plus", "pro": "Pro", "prolite": "ProLite", "promax": "ProMax",
-	"team": "Business", "self_serve_business_usage_based": "Business", "self_serve_business_prolite": "Business Premium",
-	"business": "Enterprise", "ent26": "Enterprise", "enterprise": "Enterprise", "hc": "Enterprise",
-	"enterprise_cbp_usage_based": "Enterprise", "enterprise_cbp_automation": "Enterprise (Automation)",
-	"edu": "Edu", "education": "Edu", "edu_plus": "Edu Plus", "edu_pro": "Edu Pro",
-	"sci": "Academic Researchers", "sci_plus": "Academic Researchers Plus",
+// codexPlans 是 Codex 的套餐（显示名同官方 CLI 0.177.4 的 /status），按管理端显示的顺序；Codes 是归到它的上游套餐代码
+// （令牌声明、额度接口的 plan_type，同 CLI 认的写法和别名）。默认并发上限按额度大小定，Legacy 是以前归到的档次。
+var codexPlans = []upstream.Plan{
+	{ID: upstream.TierFree, Name: "Free", Group: "个人", Codes: []string{"free"}, Concurrency: 2, Legacy: "free"},
+	{ID: "go", Name: "Go", Group: "个人", Codes: []string{"go"}, Concurrency: 2, Legacy: "free"},
+	{ID: "plus", Name: "Plus", Group: "个人", Codes: []string{"plus"}, Concurrency: 5, Legacy: "pro"},
+	{ID: "pro100", Name: "Pro 100", Group: "个人", Codes: []string{"prolite"}, Concurrency: 8, Legacy: "ultra"},
+	{ID: "pro200", Name: "Pro 200", Group: "个人", Codes: []string{"pro"}, Concurrency: 10, Legacy: "ultra"},
+	{ID: "pro500", Name: "Pro 500", Group: "个人", Codes: []string{"promax"}, Concurrency: 15, Legacy: "ultra"},
+	{ID: "business", Name: "Business", Group: "团队和企业", Codes: []string{"team", "self_serve_business_usage_based"},
+		Concurrency: 5, Legacy: "pro"},
+	{ID: "business_premium", Name: "Business Premium", Group: "团队和企业", Codes: []string{"self_serve_business_prolite"},
+		Concurrency: 8, Legacy: "pro"},
+	{ID: "enterprise", Name: "Enterprise", Group: "团队和企业", Codes: []string{"enterprise", "hc", "business", "ent26",
+		"hc_consumption", "law", "finserv", "enterprise_cbp_usage_based"}, Concurrency: 10, Legacy: "ultra"},
+	{ID: "enterprise_automation", Name: "Enterprise (Automation)", Group: "团队和企业",
+		Codes: []string{"enterprise_cbp_automation"}, Concurrency: 10, Legacy: "ultra"},
+	{ID: "edu", Name: "Edu", Group: "教育和科研", Codes: []string{"edu", "education"}, Concurrency: 5, Legacy: "pro"},
+	{ID: "edu_plus", Name: "Edu Plus", Group: "教育和科研", Codes: []string{"edu_plus"}, Concurrency: 5, Legacy: "pro"},
+	{ID: "edu_pro", Name: "Edu Pro", Group: "教育和科研", Codes: []string{"edu_pro"}, Concurrency: 8, Legacy: "pro"},
+	{ID: "academic", Name: "Academic Researchers", Group: "教育和科研", Codes: []string{"sci"}, Concurrency: 5, Legacy: "pro"},
+	{ID: "academic_plus", Name: "Academic Researchers Plus", Group: "教育和科研", Codes: []string{"sci_plus"},
+		Concurrency: 8, Legacy: "pro"},
 }
 
-func planName(plan string) string {
-	plan = strings.ToLower(strings.TrimSpace(plan))
-	if n, ok := planNames[plan]; ok {
-		return n
+// planByCode 是上游套餐代码到套餐的索引。
+var planByCode = func() map[string]*upstream.Plan {
+	m := map[string]*upstream.Plan{}
+	for i := range codexPlans {
+		for _, code := range codexPlans[i].Codes {
+			m[code] = &codexPlans[i]
+		}
 	}
-	return plan
+	return m
+}()
+
+// Plans 列出 Codex 的套餐（按套餐设置默认并发上限）。
+func (a *Adapter) Plans() []upstream.Plan {
+	return slices.Clone(codexPlans)
 }
 
-// planTier 把套餐归到通用的档次（决定默认并发上限）：Free、Go 是 free；Pro 系列和企业版是 ultra；其余付费是 pro。
-// 不知道的套餐为空。
-func planTier(plan string) string {
-	switch plan = strings.ToLower(strings.TrimSpace(plan)); {
-	case plan == "":
-		return ""
-	case plan == "free" || plan == "go":
-		return upstream.TierFree
-	case plan == "pro" || plan == "prolite" || plan == "promax" || strings.HasPrefix(plan, "enterprise") ||
-		plan == "business" || plan == "ent26" || plan == "hc":
-		return upstream.TierUltra
+// planOf 返回上游套餐代码的显示名和套餐 ID：认不出的显示原代码、ID 为空（按其他套餐算）；没有代码时都为空。
+func planOf(code string) (name, id string) {
+	code = strings.ToLower(strings.TrimSpace(code))
+	if p, ok := planByCode[code]; ok {
+		return p.Name, p.ID
 	}
-	return upstream.TierPro
+	return code, ""
 }

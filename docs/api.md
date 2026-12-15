@@ -350,9 +350,17 @@ Responses 是上游的格式，请求体基本原样发出，只按 Codex 的要
 - **关闭**：每个请求按选号方式选账号。
 
 对话还没有绑定账号、或绑定的账号这次接不了时，按选号方式选：轮询（默认）、智能（按负载、剩余额度、近期失败率和流式首字
-延迟打分）或重置优先（先用额度最快重置的账号）。每个账号同时处理的请求数有上限，默认按套餐档次：Free、Go 为 2，
-Plus、Team 等为 5，Pro、Business、Enterprise 为 10（设置里分别是 Free、Pro、Ultra 三档），可以在"设置 → 账号调度"里改，
-也可以按账号单独设。
+延迟打分）或重置优先（先用额度最快重置的账号）。每个账号同时处理的请求数有上限，默认按套餐取，每个套餐可以在
+"设置 → 账号调度"里单独改，也可以按账号单独设。套餐名同官方 CLI 的 `/status`，默认值：
+
+| 套餐 | 默认并发 |
+| --- | --- |
+| Free、Go | 2 |
+| Plus、Business、Edu、Edu Plus、Academic Researchers | 5 |
+| Pro 100、Business Premium、Edu Pro、Academic Researchers Plus | 8 |
+| Pro 200、Enterprise、Enterprise (Automation) | 10 |
+| Pro 500 | 15 |
+| 认不出或还没查到套餐的 | 5 |
 
 重置优先只看用过、还没到重置时间的额度窗口，还没用过额度的账号排在后面：
 

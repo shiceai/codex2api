@@ -293,7 +293,7 @@ func TestImportWithRefreshToken(t *testing.T) {
 		t.Fatalf("凭据不对：%+v %v", c, err)
 	}
 	s := imp.Snapshot
-	if s.Email != "alice@example.com" || s.Plan != "Pro" || s.Tier != upstream.TierUltra {
+	if s.Email != "alice@example.com" || s.Plan != "Pro 200" || s.Tier != "pro200" {
 		t.Fatalf("快照不对（额度接口的套餐优先）：%+v", s)
 	}
 	if len(s.Models) != 3 || s.Models[0].ID != "gpt-5.5-codex-mini" || s.Models[1].ID != "gpt-5.5" || s.Models[1].MaxInputTokens != 272000 ||
@@ -561,13 +561,34 @@ func TestClassifyEvent(t *testing.T) {
 
 func TestPlan(t *testing.T) {
 	for plan, want := range map[string][2]string{
-		"free": {"Free", upstream.TierFree}, "plus": {"Plus", upstream.TierPro}, "team": {"Business", upstream.TierPro},
-		"pro": {"Pro", upstream.TierUltra}, "prolite": {"ProLite", upstream.TierUltra}, "enterprise": {"Enterprise", upstream.TierUltra},
-		"": {"", ""}, "mystery": {"mystery", upstream.TierPro},
+		"free": {"Free", upstream.TierFree}, "go": {"Go", "go"}, "plus": {"Plus", "plus"}, "team": {"Business", "business"},
+		"self_serve_business_usage_based": {"Business", "business"}, "self_serve_business_prolite": {"Business Premium", "business_premium"},
+		"pro": {"Pro 200", "pro200"}, " ProLite ": {"Pro 100", "pro100"}, "promax": {"Pro 500", "pro500"},
+		"enterprise": {"Enterprise", "enterprise"}, "business": {"Enterprise", "enterprise"}, "hc_consumption": {"Enterprise", "enterprise"},
+		"enterprise_cbp_automation": {"Enterprise (Automation)", "enterprise_automation"}, "education": {"Edu", "edu"},
+		"sci_plus": {"Academic Researchers Plus", "academic_plus"}, "": {"", ""}, "mystery": {"mystery", ""},
 	} {
-		if got := [2]string{planName(plan), planTier(plan)}; got != want {
+		name, id := planOf(plan)
+		if got := [2]string{name, id}; got != want {
 			t.Errorf("%q: got %v want %v", plan, got, want)
 		}
+	}
+	// 套餐 ID 不重复，每个上游代码只归到一个套餐，免费套餐的 ID 是通用层认的 TierFree。
+	ids, codes := map[string]bool{}, map[string]bool{}
+	for _, p := range (&Adapter{}).Plans() {
+		if ids[p.ID] || p.Name == "" || p.Group == "" || p.Concurrency < 1 || p.Concurrency > 64 {
+			t.Errorf("套餐不对：%+v", p)
+		}
+		ids[p.ID] = true
+		for _, c := range p.Codes {
+			if codes[c] {
+				t.Errorf("代码 %s 归到了两个套餐", c)
+			}
+			codes[c] = true
+		}
+	}
+	if _, id := planOf("free"); id != upstream.TierFree {
+		t.Errorf("免费套餐的 ID 应为 %s：%s", upstream.TierFree, id)
 	}
 }
 
@@ -778,7 +799,7 @@ func TestPlanExpiresClaim(t *testing.T) {
 		"chatgpt_account_id": "acct-1", "chatgpt_plan_type": "plus", "chatgpt_subscription_active_until": "2026-12-14T03:54:50+00:00"}})
 	c := &credential{AccessToken: accessToken(t, until, "plus"), IDToken: id, PlanType: "plus"}
 	snap, err := (&Adapter{}).snapshot(context.Background(), nil, c, defaultProfile(), 0)
-	if err != nil || !snap.PlanExpires.Equal(until) || snap.Tier != upstream.TierPro {
+	if err != nil || !snap.PlanExpires.Equal(until) || snap.Tier != "plus" {
 		t.Fatalf("snapshot: %+v %v", snap, err)
 	}
 	c.IDToken = ""
