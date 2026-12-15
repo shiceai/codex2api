@@ -197,6 +197,20 @@ const affinitySources: Record<string, string> = {
   content: '按对话开头的内容',
 }
 
+// protocolLabel、protocolPath 是用量记录的接口（入站协议）的短名和路径；认不出的按 Responses（库里的默认值）。
+const protocols: Record<string, { label: string; path: string }> = {
+  openai_responses: { label: 'Responses', path: '/v1/responses' },
+  openai: { label: 'Chat', path: '/v1/chat/completions' },
+  anthropic: { label: 'Anthropic', path: '/v1/messages' },
+  openai_images: { label: 'Images', path: '/v1/images' },
+}
+export function protocolLabel(p: string): string {
+  return (protocols[p] ?? protocols.openai_responses!).label
+}
+export function protocolPath(p: string): string {
+  return (protocols[p] ?? protocols.openai_responses!).path
+}
+
 // clientWS 表示客户端经 WebSocket 连进来（这样的请求都是流式的，列表里用"ws"代替"流"标签）。
 export function clientWS(r: UsageRecord): boolean {
   return r.detail?.transport?.client === 'websocket'

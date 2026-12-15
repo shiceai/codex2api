@@ -10,6 +10,8 @@ import {
   clientWS,
   PROBE_KEY_ID,
   PROBE_KEY_LABEL,
+  protocolLabel,
+  protocolPath,
   rateOf,
   reasoningClass,
   reasoningRemovedText,
@@ -26,15 +28,17 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import HttpStatus from '@/components/HttpStatus.vue'
+import DegradeBadges from './DegradeBadges.vue'
+import DetailFields, { type DetailField } from './DetailFields.vue'
 import LatencyBreakdown from './LatencyBreakdown.vue'
 import TokenBar from './TokenBar.vue'
 import CostBreakdown from './CostBreakdown.vue'
 import { fmtCost, tierLabel } from '@/lib/cost'
 import BaseDialog from '@/components/BaseDialog.vue'
 
-// 用量记录详情弹窗：打开时按 ID 取完整记录。顶部是摘要（状态、模型、类型、推理强度）和四个关键数字，
-// 失败时紧接着给出失败原因；下面按模型、来源、耗时与 Token、尝试记录、请求摘要和上游原始错误（上游返回了错误时）、
-// 上游标识分块，统一"左标签右值"。可下载这条记录的 JSON，存了失败请求的正文时也可下载正文。
+// 用量记录详情弹窗：打开时按 ID 取完整记录。顶部是摘要（状态、模型、类型、推理强度、降智标记）和五个关键数字，
+// 失败时紧接着给出失败原因；下面按请求、来源、耗时与 Token 和费用、尝试记录（换过号或失败时）、请求摘要和上游原始错误
+// （失败时）分块。字段单列、一行一个，值占满标签以外的宽度。可下载这条记录的 JSON，存了失败请求的正文时也可下载正文。
 const id = defineModel<number | null>({ required: true })
 const record = ref<UsageLog | null>(null)
 const error = ref('')
@@ -66,46 +70,34 @@ const stats = computed(() => {
   ]
 })
 
+const amber = 'text-amber-600 dark:text-amber-400'
 
-interface Field {
-  label: string
-  value: string
-  muted?: string // 跟在值后面的灰色补充，如账号 ID
-  wide?: boolean // 占满一行
-  mono?: boolean
-  tone?: string // 值的颜色，如回复不完整时的琥珀色
+// modelField 把请求的、实际发出的、上游返回的模型合成一行：相同的只写一次，走了别名写"请求 → 发出"，
+// 上游换了模型时琥珀色补上换成的模型。
+function modelField(r: UsageLog): DetailField {
+  const sent = r.resolved_model || r.request_model
+  const value = sent.toLowerCase() === r.request_model.toLowerCase() ? r.request_model : `${r.request_model} → ${sent}`
+  if (!servedOther(r)) return { label: '模型', value }
+  return { label: '模型', value, extra: `→ 上游换成 ${r.upstream_model}`, extraTone: amber }
 }
-// inboundAPI 描述客户端调用的接口：OpenAI 的 /v1/responses、/v1/chat/completions、/v1/images（生图、改图）和
-// Anthropic 的 /v1/messages；认不出的按 /v1/responses（库里的默认值）。
-function inboundAPI(r: UsageLog): string {
-  if (r.protocol === 'openai') return r.stream ? 'OpenAI /v1/chat/completions（流式）' : 'OpenAI /v1/chat/completions'
-  if (r.protocol === 'anthropic') return r.stream ? 'Anthropic /v1/messages（流式）' : 'Anthropic /v1/messages'
-  if (r.protocol === 'openai_images') return 'OpenAI /v1/images'
-  return r.stream ? 'OpenAI /v1/responses（流式）' : 'OpenAI /v1/responses'
-}
+
 // transportField 是连接方式一行：客户端和上游各用 HTTP 还是 WebSocket；灰色补充上游的 HTTP 版本，或上游 WebSocket
 // 的连接是复用还是新建、发的是新增内容还是完整对话。
-// tierField 是请求的服务档位：显示档位名，请求里的写法不同时（如 priority）灰字附上。
-function tierField(tier: string): Field {
-  const label = tierLabel(tier)
-  return { label: '服务档位', value: label, muted: label.toLowerCase() === tier ? undefined : tier }
-}
-function transportField(t: UsageTransport): Field {
+function transportField(t: UsageTransport): DetailField {
   const name = (v?: string) => (v === 'websocket' ? 'WebSocket' : 'HTTP')
   const parts = [...(t.client ? [`客户端 ${name(t.client)}`] : []), ...(t.upstream ? [`上游 ${name(t.upstream)}`] : [])]
   const muted = !t.upstream ? undefined : t.upstream === 'websocket' ? upstreamWSText(t) : t.upstream
-  return { label: '连接', value: parts.join(' · '), muted }
+  return { label: '连接', value: parts.join(' → '), muted }
 }
+
+// tierField 是请求的服务档位：显示档位名，请求里的写法不同时（如 priority）灰字附上。
+function tierField(tier: string): DetailField {
+  const label = tierLabel(tier)
+  return { label: '服务档位', value: label, muted: label.toLowerCase() === tier ? undefined : tier }
+}
+
 // stopReasonField 是结束原因一行：中文写法，灰色补充原值；回复不完整的用琥珀色。
-const amber = 'text-amber-600 dark:text-amber-400'
-
-// servedField 是上游报的实际模型：和发出的不同时标琥珀色、注明被换了模型。
-function servedField(r: UsageLog): Field {
-  if (!servedOther(r)) return { label: '上游返回', value: r.upstream_model || '—' }
-  return { label: '上游返回', value: r.upstream_model, muted: '换了模型', tone: amber }
-}
-
-function stopReasonField(d: UsageDetail): Field {
+function stopReasonField(d: UsageDetail): DetailField {
   const info = stopReasonInfo(d.stop_reason, d.upstream_stop_reason)!
   return {
     label: '结束原因',
@@ -115,50 +107,52 @@ function stopReasonField(d: UsageDetail): Field {
   }
 }
 
-const sections = computed(() => {
+const requestInfo = computed<DetailField[]>(() => {
   const r = record.value
   if (!r) return []
-  const account: Field = r.account_email
+  const removed = reasoningRemovedText(r.detail?.reasoning_removed)
+  return [
+    { label: '接口', value: protocolLabel(r.protocol), muted: protocolPath(r.protocol) },
+    modelField(r),
+    ...(r.detail?.transport ? [transportField(r.detail.transport)] : []),
+    ...(tierLabel(r.service_tier) ? [tierField(r.service_tier)] : []),
+    ...(r.web_search_calls > 0 ? [{ label: '联网搜索', value: `${r.web_search_calls} 次` }] : []),
+    ...(r.detail?.stop_reason ? [stopReasonField(r.detail)] : []),
+    ...(removed ? [{ label: '丢了推理', value: removed, tone: amber }] : []),
+  ]
+})
+
+// sourceInfo 是来源：账号、会话粘性、密钥、客户端（IP 和 User-Agent 一行，太长截断）、上游请求 ID。
+const sourceInfo = computed<DetailField[]>(() => {
+  const r = record.value
+  if (!r) return []
+  const account: DetailField = r.account_email
     ? { label: '账号', value: r.account_email, muted: `#${r.account_id}` }
     : { label: '账号', value: '', muted: r.account_id ? `已删除 #${r.account_id}` : '—' }
   const keyName = r.api_key_name || (r.api_key_prefix ? `${r.api_key_prefix}…` : '')
-  const key: Field = keyName
+  const key: DetailField = keyName
     ? { label: '密钥', value: keyName, muted: `#${r.api_key_id}` }
     : r.api_key_id === PROBE_KEY_ID
       ? { label: '密钥', value: '', muted: `${PROBE_KEY_LABEL}（管理端）` }
       : { label: '密钥', value: '', muted: `已删除 #${r.api_key_id}` }
+  const responseID = r.detail?.response_id ?? ''
   return [
-    {
-      title: '模型',
-      fields: [
-        { label: '请求模型', value: r.request_model },
-        { label: '实际发出', value: r.resolved_model || '—' },
-        servedField(r),
-        ...(reasoningRemovedText(r.detail?.reasoning_removed)
-          ? [{ label: '丢了推理', value: reasoningRemovedText(r.detail?.reasoning_removed), tone: amber }]
-          : []),
-        { label: '接口', value: inboundAPI(r) },
-        ...(tierLabel(r.service_tier) ? [tierField(r.service_tier)] : []),
-        ...(r.web_search_calls > 0 ? [{ label: '联网搜索', value: `${r.web_search_calls} 次` }] : []),
-        ...(r.detail?.transport ? [transportField(r.detail.transport)] : []),
-        ...(r.detail?.stop_reason ? [stopReasonField(r.detail)] : []),
-      ] as Field[],
-    },
-    {
-      title: '来源',
-      fields: [
-        account,
-        ...(r.detail?.affinity ? [{ label: '会话', ...affinityText(r.detail.affinity) }] : []),
-        key,
-        { label: '客户端 IP', value: r.client_ip || '—' },
-        { label: 'User-Agent', value: r.user_agent || '—', wide: true },
-      ] as Field[],
-    },
+    account,
+    ...(r.detail?.affinity ? [{ label: '会话', ...affinityText(r.detail.affinity) }] : []),
+    key,
+    { label: '客户端', value: r.client_ip || '—', muted: r.user_agent || undefined, truncate: true, title: r.user_agent || undefined },
+    ...(responseID ? [{ label: '上游请求 ID', value: responseID, mono: true, truncate: true, title: responseID, copy: responseID }] : []),
   ]
 })
 
+// attempts 是尝试记录：只有一次、成功了的不列（顶部已经写着）。
+const attempts = computed(() => {
+  const list = record.value?.detail?.attempts ?? []
+  return list.length > 1 || list.some((a) => a.result !== 'success') ? list : []
+})
+
 // requestFields 是失败请求的结构摘要（不含文字内容）。
-const requestFields = computed<Field[]>(() => {
+const requestFields = computed<DetailField[]>(() => {
   const q: UsageRequestSummary | undefined = record.value?.detail?.request
   if (!q) return []
   const roleNames: Record<string, string> = { user: '用户', assistant: '助手' }
@@ -184,9 +178,9 @@ const requestFields = computed<Field[]>(() => {
     { label: '对话', value: `${q.turns} 条`, muted: roles },
     { label: '文字', value: `${fmtNum(q.text_chars)} 字` },
     { label: '系统提示', value: q.system_chars ? `${fmtNum(q.system_chars)} 字` : '无' },
-    { label: '图片文件', value: media || '无', wide: true },
+    { label: '图片文件', value: media || '无' },
     { label: '工具', value: tools || '无', muted: calls },
-    ...(generation ? [{ label: '生成参数', value: generation, wide: true }] : []),
+    ...(generation ? [{ label: '生成参数', value: generation }] : []),
   ]
 })
 
@@ -201,18 +195,11 @@ const rawError = computed(() => {
   }
 })
 
-const identifiers = computed(() => {
-  const d = record.value?.detail
-  return [
-    { label: '上游请求 ID', value: d?.response_id ?? '' },
-  ].filter((it) => it.value)
-})
-
-const copied = ref('')
-async function copy(label: string, value: string) {
+const copied = ref(false)
+async function copyRequestID(value: string) {
   if (!(await copyText(value))) return
-  copied.value = label
-  setTimeout(() => copied.value === label && (copied.value = ''), 1500)
+  copied.value = true
+  setTimeout(() => (copied.value = false), 1500)
 }
 
 function saveJSON(data: unknown, name: string) {
@@ -255,8 +242,8 @@ async function downloadBody() {
             <span aria-hidden="true">·</span>
             <span>请求 ID</span>
             <span class="font-mono text-xs">{{ record.request_id }}</span>
-            <Button variant="ghost" size="icon-xs" aria-label="复制请求 ID" @click="copy('request', record.request_id)">
-              <Check v-if="copied === 'request'" /><Copy v-else />
+            <Button variant="ghost" size="icon-xs" aria-label="复制请求 ID" @click="copyRequestID(record.request_id)">
+              <Check v-if="copied" /><Copy v-else />
             </Button>
           </template>
         </template>
@@ -277,6 +264,7 @@ async function downloadBody() {
             {{ reasoningText(record.reasoning) }}
           </Badge>
           <Badge v-if="tierLabel(record.service_tier)" variant="outline" class="text-muted-foreground">{{ tierLabel(record.service_tier) }}</Badge>
+          <DegradeBadges :record="record" />
         </div>
         <dl class="mt-3 grid grid-cols-3 gap-4 rounded-lg bg-muted/50 px-4 py-3 sm:grid-cols-5">
           <div v-for="s in stats" :key="s.label" :title="s.note || undefined">
@@ -296,35 +284,35 @@ async function downloadBody() {
         </Alert>
 
         <div class="mt-5 divide-y border-t">
-          <section v-for="sec in sections" :key="sec.title" class="py-4 last:pb-0">
-            <h3 class="mb-2.5 text-sm font-semibold">{{ sec.title }}</h3>
-            <dl class="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
-              <div v-for="f in sec.fields" :key="f.label" :class="['flex min-w-0 gap-3', f.wide && 'sm:col-span-2']">
-                <dt class="w-20 shrink-0 text-muted-foreground">{{ f.label }}</dt>
-                <dd :class="['min-w-0 wrap-anywhere', f.tone]">
-                  {{ f.value }}<span v-if="f.muted" :class="['text-muted-foreground', f.value && 'ml-1.5']">{{ f.muted }}</span>
-                </dd>
-              </div>
-            </dl>
+          <section class="py-4">
+            <h3 class="mb-2.5 text-sm font-semibold">请求</h3>
+            <DetailFields :fields="requestInfo" />
           </section>
 
+          <section class="py-4">
+            <h3 class="mb-2.5 text-sm font-semibold">来源</h3>
+            <DetailFields :fields="sourceInfo" />
+          </section>
+
+          <!-- 耗时在左，Token 和费用在右，两边高度相近 -->
           <section class="grid gap-x-8 gap-y-5 py-4 last:pb-0 sm:grid-cols-2">
             <div>
               <h3 class="mb-2.5 text-sm font-semibold">耗时</h3>
               <LatencyBreakdown :record="record" />
             </div>
-            <div>
-              <h3 class="mb-2.5 text-sm font-semibold">Token</h3>
-              <TokenBar :record="record" />
+            <div class="space-y-5">
+              <div>
+                <h3 class="mb-2.5 text-sm font-semibold">Token</h3>
+                <TokenBar :record="record" />
+              </div>
+              <div>
+                <h3 class="mb-2.5 text-sm font-semibold">费用 <span class="font-normal text-muted-foreground">按官方价估算，不扣费</span></h3>
+                <CostBreakdown :record="record" />
+              </div>
             </div>
           </section>
 
-          <section class="py-4 last:pb-0">
-            <h3 class="mb-2.5 text-sm font-semibold">费用 <span class="font-normal text-muted-foreground">按官方价估算，不扣费</span></h3>
-            <CostBreakdown :record="record" class="sm:max-w-80" />
-          </section>
-
-          <section v-if="record.detail?.attempts?.length" class="py-4 last:pb-0">
+          <section v-if="attempts.length" class="py-4 last:pb-0">
             <h3 class="mb-2 text-sm font-semibold">尝试记录</h3>
             <div class="overflow-x-auto">
               <table class="w-full text-xs whitespace-nowrap tabular-nums">
@@ -340,7 +328,7 @@ async function downloadBody() {
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="a in record.detail.attempts" :key="a.try" class="border-b last:border-0" :title="a.error || ''">
+                  <tr v-for="a in attempts" :key="a.try" class="border-b last:border-0" :title="a.error || ''">
                     <td class="py-1.5 pr-3">{{ a.try }}</td>
                     <td class="max-w-48 truncate py-1.5 pr-3">{{ a.account || `#${a.account_id}` }}</td>
                     <td class="py-1.5 pr-3">{{ a.model }}</td>
@@ -361,15 +349,9 @@ async function downloadBody() {
 
           <section v-if="requestFields.length" class="py-4 last:pb-0">
             <h3 class="mb-2.5 text-sm font-semibold">请求摘要 <span class="font-normal text-muted-foreground">不含文字内容</span></h3>
-            <dl class="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
-              <div v-for="f in requestFields" :key="f.label" :class="['flex min-w-0 gap-3', f.wide && 'sm:col-span-2']">
-                <dt class="w-20 shrink-0 text-muted-foreground">{{ f.label }}</dt>
-                <dd class="min-w-0 wrap-anywhere">
-                  {{ f.value }}<span v-if="f.muted" :class="['text-muted-foreground', f.value && 'ml-1.5']">{{ f.muted }}</span>
-                </dd>
-              </div>
-              <div class="flex min-w-0 items-center gap-3 sm:col-span-2">
-                <dt class="w-20 shrink-0 text-muted-foreground">正文</dt>
+            <DetailFields :fields="requestFields">
+              <div class="flex min-w-0 items-center gap-3">
+                <dt class="w-20 shrink-0 text-muted-foreground sm:w-24">正文</dt>
                 <dd class="min-w-0">
                   <Button v-if="record.detail?.request_body === 'saved'" variant="outline" size="xs" :disabled="downloading" @click="downloadBody">
                     <Download />下载
@@ -378,7 +360,7 @@ async function downloadBody() {
                   <span v-else class="text-muted-foreground">没开保存（设置 → 数据）</span>
                 </dd>
               </div>
-            </dl>
+            </DetailFields>
           </section>
 
           <section v-if="rawError" class="py-4 last:pb-0">
@@ -386,19 +368,6 @@ async function downloadBody() {
             <pre class="rounded-lg bg-muted/50 px-3 py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere">{{
               rawError
             }}</pre>
-          </section>
-
-          <section v-if="identifiers.length" class="py-4 last:pb-0">
-            <h3 class="mb-2 text-sm font-semibold">上游标识</h3>
-            <dl class="space-y-1 text-sm">
-              <div v-for="it in identifiers" :key="it.label" class="flex min-w-0 items-center gap-3">
-                <dt class="w-20 shrink-0 text-muted-foreground">{{ it.label }}</dt>
-                <dd class="min-w-0 flex-1 truncate font-mono text-xs">{{ it.value }}</dd>
-                <Button variant="ghost" size="icon-xs" class="text-muted-foreground" :aria-label="`复制${it.label}`" @click="copy(it.label, it.value)">
-                  <Check v-if="copied === it.label" /><Copy v-else />
-                </Button>
-              </div>
-            </dl>
           </section>
         </div>
       </template>
