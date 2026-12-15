@@ -306,7 +306,7 @@ async function downloadBody() {
                 <TokenBar :record="record" />
               </div>
               <div>
-                <h3 class="mb-2.5 text-sm font-semibold">费用 <span class="font-normal text-muted-foreground">按官方价估算，不扣费</span></h3>
+                <h3 class="mb-2.5 text-sm font-semibold">费用</h3>
                 <CostBreakdown :record="record" />
               </div>
             </div>
