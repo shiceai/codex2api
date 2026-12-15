@@ -41,8 +41,7 @@ const (
 
 	wsIdleTimeout = 30 * time.Minute
 	wsMaxAge      = 55 * time.Minute
-	// wsIdlePerAccount 是每个账号最多留的空闲连接数，超出时关掉闲置最久的：没有会话标识的客户端按对话开头的内容认对话，
-	// 一次性的请求多时，每个都会留下一条只用过一次的连接。
+	// wsIdlePerAccount 是调度设置没给（upstream.Request.WebSocketIdle 为 0）时每个账号最多留的空闲连接数。
 	wsIdlePerAccount = 16
 	wsDialTimeout    = 30 * time.Second
 	// wsReadLimit 是上游没给单条消息上限（x-codex-websocket-max-message-bytes，实抓是 128 MiB）时读消息的上限。
@@ -195,6 +194,9 @@ type wsPool struct {
 	conns    map[wsKey]*wsConn
 	dialing  map[wsKey]bool
 	breakers map[*http.Client]*wsBreaker
+	// idleMax 是每个账号最多留的空闲连接数，超出时关掉闲置最久的：没有会话标识的客户端按对话开头的内容认对话，一次性的
+	// 请求多时，每个都会留下一条只用过一次的连接。取最近一个请求带的设置，0 时按 wsIdlePerAccount。
+	idleMax int
 }
 
 // wsDialer 建一条连接；origin 为 true 表示失败算出口的（连不上、5xx、协议错误），计入熔断。
@@ -202,10 +204,11 @@ type wsDialer func(ctx context.Context) (c *wsConn, origin bool, err error)
 
 // acquire 取 key 的连接，取到时连接归调用方独占，用完调 release 或 discard。reused 表示连接之前用过（可以续接）。
 // 没有连接时建连，最多等 wait，等不到的连接建好后留在池里。search 表示这次声明了联网搜索：已有的连接第一帧没声明时
-// 换一条（见包说明）。返回 nil 时这次走 HTTP，why 是原因。
-func (p *wsPool) acquire(ctx context.Context, key wsKey, hc *http.Client, fp [32]byte, search bool, wait time.Duration, dial wsDialer) (conn *wsConn, reused bool, why string) {
+// 换一条（见包说明）。idle 是每个账号最多留的空闲连接数（见 wsPool.idleMax）。返回 nil 时这次走 HTTP，why 是原因。
+func (p *wsPool) acquire(ctx context.Context, key wsKey, hc *http.Client, fp [32]byte, search bool, wait time.Duration, idle int, dial wsDialer) (conn *wsConn, reused bool, why string) {
 	now := time.Now()
 	p.mu.Lock()
+	p.idleMax = idle
 	if p.conns == nil {
 		p.conns, p.dialing, p.breakers = map[wsKey]*wsConn{}, map[wsKey]bool{}, map[*http.Client]*wsBreaker{}
 	}
@@ -316,19 +319,23 @@ func (p *wsPool) release(c *wsConn) {
 	p.trimLocked(c.key.account)
 }
 
-// trimLocked 让账号的空闲连接不超过 wsIdlePerAccount，多出的关掉闲置最久的。
+// trimLocked 让账号的空闲连接不超过 idleMax，多出的关掉闲置最久的。
 func (p *wsPool) trimLocked(account int64) {
+	limit := p.idleMax
+	if limit <= 0 {
+		limit = wsIdlePerAccount
+	}
 	var idle []*wsConn
 	for _, c := range p.conns {
 		if c.key.account == account && !c.busy {
 			idle = append(idle, c)
 		}
 	}
-	if len(idle) <= wsIdlePerAccount {
+	if len(idle) <= limit {
 		return
 	}
 	sort.Slice(idle, func(i, j int) bool { return idle[i].idleSince.Before(idle[j].idleSince) })
-	for _, c := range idle[:len(idle)-wsIdlePerAccount] {
+	for _, c := range idle[:len(idle)-limit] {
 		p.removeLocked(c)
 		c.shut()
 	}

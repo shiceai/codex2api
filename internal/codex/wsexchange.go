@@ -46,7 +46,7 @@ func (a *Adapter) sendWS(ctx context.Context, hc *http.Client, acc upstream.Acco
 	}
 	search := declaresSearch(body)
 	start := time.Now()
-	conn, reused, why := a.ws.acquire(ctx, key, hc, handshakeDigest(hs), search, req.WebSocketWait, func(dctx context.Context) (*wsConn, bool, error) {
+	conn, reused, why := a.ws.acquire(ctx, key, hc, handshakeDigest(hs), search, req.WebSocketWait, req.WebSocketIdle, func(dctx context.Context) (*wsConn, bool, error) {
 		return a.dialWS(dctx, hc, hs, acc.ID)
 	})
 	if conn == nil {
