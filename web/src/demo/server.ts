@@ -591,7 +591,7 @@ function demoRequestSummary(client: ClientKind, m: DemoModel): UsageRequestSumma
 // --- 设置 ---
 
 // 套餐和默认并发上限，同服务端的 Codex 适配（internal/codex/catalog.go 的 codexPlans）。
-const plan = (id: string, name: string, group: string, codes: string[], concurrency: number): PlanInfo => ({ id, name, group, codes, concurrency })
+const plan = (id: string, name: string, group: string, codes: string[], concurrency: number): PlanInfo => ({ id, name, group, codes, concurrency, accounts: 0 })
 const demoPlans: PlanInfo[] = [
   plan('free', 'Free', '个人', ['free'], 2),
   plan('go', 'Go', '个人', ['go'], 2),
@@ -1573,7 +1573,11 @@ on('POST', '/usage/retention/run', () => {
   return retentionView()
 })
 
-on('GET', '/settings/scheduling', (): SchedulingResponse => ({ settings: scheduling, defaults: schedulingDefaults, plans: demoPlans }))
+// planViews 是套餐列表，带上号池里各套餐的启用账号数。
+function planViews(): PlanInfo[] {
+  return demoPlans.map((p) => ({ ...p, accounts: accounts.filter((a) => a.status === 'enabled' && a.tier === p.id).length }))
+}
+on('GET', '/settings/scheduling', (): SchedulingResponse => ({ settings: scheduling, defaults: schedulingDefaults, plans: planViews() }))
 on('PUT', '/settings/scheduling', (_m, _q, b): SchedulingResponse => {
   const given = b as Partial<Scheduling>
   const open = { ...scheduling, ...given }
@@ -1585,7 +1589,7 @@ on('PUT', '/settings/scheduling', (_m, _q, b): SchedulingResponse => {
   // 给了 concurrency_plans 时整个替换，和服务端一样。
   scheduling = { ...scheduling, ...given }
   scheduling.sticky = scheduling.sticky_mode !== 'off'
-  return { settings: scheduling, defaults: schedulingDefaults, plans: demoPlans }
+  return { settings: scheduling, defaults: schedulingDefaults, plans: planViews() }
 })
 
 // 客户端画像：和服务端一样是三系统的 CLI，内置默认 Linux；UA 的版本同运维页演示数据里的官方版本。

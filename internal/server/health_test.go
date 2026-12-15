@@ -107,7 +107,7 @@ func TestUpstreamErrorsRewritten(t *testing.T) {
 	}
 }
 
-// 调度设置：GET 返回当前值和默认值；PUT 校验范围、落库、立即生效，缺省字段保持原值；重启后从库加载。
+// 调度设置：GET 返回当前值、默认值和套餐（带启用账号数）；PUT 校验范围、落库、立即生效，缺省字段保持原值；重启后从库加载。
 func TestSchedulingSettings(t *testing.T) {
 	svc, st := newTestService(t)
 	srv := httptest.NewServer(svc.Router())
@@ -121,6 +121,12 @@ func TestSchedulingSettings(t *testing.T) {
 	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/settings/scheduling", nil, ""), &got)
 	if len(got.Plans) != 3 || !reflect.DeepEqual(got.Plans[2], planView{ID: "ultra", Name: "Mock Max", Group: "模拟", Codes: []string{"ultra"}, Concurrency: 10}) {
 		t.Fatalf("应列出适配的套餐：%+v", got.Plans)
+	}
+	// 套餐带上号池里的启用账号数（模拟上游的账号默认是 pro）。
+	importTestAccount(t, srv, "tok_plan")
+	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/settings/scheduling", nil, ""), &got)
+	if got.Plans[0].Accounts != 0 || got.Plans[1].ID != "pro" || got.Plans[1].Accounts != 1 {
+		t.Fatalf("套餐的账号数不对：%+v", got.Plans)
 	}
 	if !reflect.DeepEqual(got.Settings, got.Defaults) || len(got.Defaults.ConcurrencyPlans) != 0 || got.Defaults.ConcurrencyPlans == nil ||
 		got.Defaults.Concurrency != 5 ||

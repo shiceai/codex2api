@@ -15,19 +15,26 @@ import (
 	"github.com/shiceai/codex2api/internal/upstream"
 )
 
-// planView 是上游适配列出的一个套餐（见 upstream.Plan），管理端按它逐个设置默认并发上限。
+// planView 是上游适配列出的一个套餐（见 upstream.Plan），管理端按它逐个设置默认并发上限。Accounts 是号池里这个套餐的
+// 启用账号数，管理端默认只列有账号的套餐。
 type planView struct {
 	ID          string   `json:"id"`
 	Name        string   `json:"name"`
 	Group       string   `json:"group"`
 	Codes       []string `json:"codes"`
 	Concurrency int      `json:"concurrency"`
+	Accounts    int      `json:"accounts"`
 }
 
-func planViews(plans []upstream.Plan) []planView {
+func planViews(plans []upstream.Plan, accounts []*pool.Account) []planView {
+	count := map[string]int{}
+	for _, a := range accounts {
+		count[a.Tier]++
+	}
 	out := make([]planView, 0, len(plans))
 	for _, p := range plans {
-		out = append(out, planView{ID: p.ID, Name: p.Name, Group: p.Group, Codes: nonNil(p.Codes), Concurrency: p.Concurrency})
+		out = append(out, planView{ID: p.ID, Name: p.Name, Group: p.Group, Codes: nonNil(p.Codes), Concurrency: p.Concurrency,
+			Accounts: count[p.ID]})
 	}
 	return out
 }
@@ -351,7 +358,7 @@ func (s *Service) adminGetScheduling(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"settings": schedulingFromPolicy(s.relay.Policy()),
 		"defaults": schedulingSetting.defaults(),
-		"plans":    planViews(s.relay.Plans()),
+		"plans":    planViews(s.relay.Plans(), s.relay.Accounts()),
 	})
 }
 

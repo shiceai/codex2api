@@ -24,6 +24,8 @@ import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import SuggestTagsInput from '@/components/SuggestTagsInput.vue'
 import TimezoneCombobox from '@/components/TimezoneCombobox.vue'
+import { ChevronDown } from '@lucide/vue'
+import { cn } from '@/lib/utils'
 
 // 表单按界面上的单位存：额度刷新间隔、会话粘性的闲置失效以分钟显示，其余以秒；接口除建连等待用毫秒外都用秒。
 // 额度刷新间隔 0 表示关闭，表单拆成开关和分钟数，关闭时分钟数保留默认的 15。
@@ -106,16 +108,17 @@ const stickyHints: Record<StickyMode, string> = {
 
 // plans 是上游适配列出的套餐（GET 设置时一起返回）。
 const plans = ref<PlanInfo[]>([])
-// planGroups 是按分组排好的套餐（保持适配给的顺序）。
-const planGroups = computed(() => {
-  const groups: { name: string; plans: PlanInfo[] }[] = []
-  for (const p of plans.value) {
-    const g = groups.find((x) => x.name === p.group)
-    if (g) g.plans.push(p)
-    else groups.push({ name: p.group, plans: [p] })
-  }
-  return groups
-})
+// 并发卡片默认只列号池里有账号的套餐和改过默认值的，点"全部套餐"展开其余的；号池里没有认得出套餐的账号时全部列出。
+const allPlans = ref(false)
+const anyPlanUsed = computed(() => plans.value.some((p) => p.accounts > 0))
+const shownPlans = computed(() =>
+  allPlans.value || !anyPlanUsed.value
+    ? plans.value
+    : plans.value.filter((p) => p.accounts > 0 || (!!form.value && form.value.concPlans[p.id] !== p.concurrency)),
+)
+function planHint(p: PlanInfo): string {
+  return p.accounts > 0 ? `${p.group} · ${p.accounts} 个号` : p.group
+}
 
 function toForm(s: Scheduling): Form {
   return {
@@ -377,54 +380,42 @@ function restoreDefaults() {
   <div v-if="form" class="space-y-6">
     <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
 
-    <!-- 并发：套餐多，单独占满一行；每组的套餐在宽屏上排两到三列，每格是名称和输入框，改过的写出默认值 -->
-    <SettingCard title="并发" description="账号没单独设置时按套餐取，单个账号在账号列表里改" raw>
-      <template #info>
-        <p>一个账号同时处理的请求数，流式请求读完才释放名额。额度小的套餐上限低一些，能少撞限流。</p>
-        <p>套餐按上游给的套餐代码归类，认不出或还没查到套餐的账号用"其他套餐"。各套餐包括的代码：</p>
-        <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
-          <template v-for="p in plans" :key="p.id">
-            <dt>{{ p.name }}</dt>
-            <dd class="wrap-anywhere text-muted-foreground">{{ p.codes.join('、') }}</dd>
-          </template>
-        </dl>
-      </template>
-      <div class="space-y-5">
-        <section v-for="g in planGroups" :key="g.name">
-          <h3 class="mb-1 text-xs text-muted-foreground">{{ g.name }}</h3>
-          <div class="grid gap-x-10 @3xl/main:grid-cols-2 @6xl/main:grid-cols-3">
-            <div v-for="p in g.plans" :key="p.id" class="flex items-center justify-between gap-4 py-1.5">
-              <label :for="`sched-conc-${p.id}`" class="min-w-0 text-sm">{{ p.name }}</label>
-              <div class="flex shrink-0 items-center gap-2">
-                <span v-if="form.concPlans[p.id] !== p.concurrency" class="text-xs text-muted-foreground">默认 {{ p.concurrency }}</span>
-                <UnitInput :id="`sched-conc-${p.id}`" v-model="form.concPlans[p.id]!" unit="个" :min="1" :max="64" />
-              </div>
-            </div>
-          </div>
-        </section>
-        <section>
-          <h3 class="mb-1 text-xs text-muted-foreground">{{ plans.length ? '其他' : '全部账号' }}</h3>
-          <div class="grid gap-x-10 @3xl/main:grid-cols-2 @6xl/main:grid-cols-3">
-            <div class="flex items-center justify-between gap-4 py-1.5">
-              <div class="min-w-0">
-                <label for="sched-conc-other" class="text-sm">{{ plans.length ? '其他套餐' : '每个账号' }}</label>
-                <p v-if="plans.length" class="text-xs text-muted-foreground">认不出或还没查到套餐的</p>
-              </div>
-              <UnitInput id="sched-conc-other" v-model="form.concOther" unit="个" :min="1" :max="64" />
-            </div>
-            <div class="flex items-center justify-between gap-4 py-1.5">
-              <div class="min-w-0">
-                <label for="sched-wait" class="text-sm">并发满时最多等待</label>
-                <p class="text-xs text-muted-foreground">超时返回 429，0 表示不等</p>
-              </div>
-              <UnitInput id="sched-wait" v-model="form.slotWait" unit="秒" :min="0" :max="120" />
-            </div>
-          </div>
-        </section>
-      </div>
-    </SettingCard>
-
     <SettingGrid>
+      <!-- 并发：默认只列有账号的套餐，其余的点卡片头的"全部套餐"展开 -->
+      <SettingCard title="并发" description="账号没单独设置时按套餐取，单个账号在账号列表里改">
+        <template #info>
+          <p>一个账号同时处理的请求数，流式请求读完才释放名额。额度小的套餐上限低一些，能少撞限流。</p>
+          <p>默认只列号池里有账号的套餐和改过默认值的，其余的点"全部套餐"展开。</p>
+          <p>套餐按上游给的套餐代码归类，认不出或还没查到套餐的账号用"其他套餐"。各套餐包括的代码：</p>
+          <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
+            <template v-for="p in plans" :key="p.id">
+              <dt>{{ p.name }}</dt>
+              <dd class="wrap-anywhere text-muted-foreground">{{ p.codes.join('、') }}</dd>
+            </template>
+          </dl>
+        </template>
+        <template v-if="anyPlanUsed" #actions>
+          <Button variant="ghost" size="sm" :aria-expanded="allPlans" @click="allPlans = !allPlans">
+            {{ allPlans ? '收起' : `全部套餐（${plans.length}）` }}
+            <ChevronDown :class="cn('transition-transform', allPlans && 'rotate-180')" />
+          </Button>
+        </template>
+        <SettingRow v-for="p in shownPlans" :key="p.id" :label="p.name" :description="planHint(p)" :input-id="`sched-conc-${p.id}`">
+          <span v-if="form.concPlans[p.id] !== p.concurrency" class="text-xs text-muted-foreground">默认 {{ p.concurrency }}</span>
+          <UnitInput :id="`sched-conc-${p.id}`" v-model="form.concPlans[p.id]!" unit="个" :min="1" :max="64" />
+        </SettingRow>
+        <SettingRow
+          :label="plans.length ? '其他套餐' : '每个账号'"
+          :description="plans.length ? '认不出或还没查到套餐的' : undefined"
+          input-id="sched-conc-other"
+        >
+          <UnitInput id="sched-conc-other" v-model="form.concOther" unit="个" :min="1" :max="64" />
+        </SettingRow>
+        <SettingRow label="并发满时最多等待" description="超时返回 429，0 表示不等" input-id="sched-wait">
+          <UnitInput id="sched-wait" v-model="form.slotWait" unit="秒" :min="0" :max="120" />
+        </SettingRow>
+      </SettingCard>
+
       <SettingCard title="选号">
         <template #info>
           <p>先排除冷却中、并发已满的账号，额度低于避让阈值的先不选。同一对话优先用绑定的账号，没有或它接不了时按选号方式选。</p>

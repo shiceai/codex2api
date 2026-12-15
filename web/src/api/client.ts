@@ -345,6 +345,8 @@ export interface PlanInfo {
   group: string
   codes: string[]
   concurrency: number
+  // accounts 是号池里这个套餐的启用账号数。
+  accounts: number
 }
 export interface AccountList {
   accounts: Account[]
