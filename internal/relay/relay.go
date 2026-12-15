@@ -431,8 +431,8 @@ type Request struct {
 	// 子线程跟着 Session 这个会话的账号走：不分模型，会话还没有绑定时由它绑上，已有的绑定不改（只有主对话自己会改绑）；
 	// 交给上游的对话标识按 Thread 算，各自用自己的连接和续接。
 	Thread string
-	// ContentKey 是没有会话标识时按对话开头的内容算的指纹（入站给，见 server.contentKey）：会话粘性按它认对话，但开头
-	// 一字不差的不同对话也会认成一个，所以只按优先粘（见 waitPrefer），也不当对话标识交给上游（不影响续接）。
+	// ContentKey 是没有会话标识时按对话开头的内容算的指纹（入站给，见 server.contentKey）：会话粘性和交给上游的对话标识
+	// 按它认对话。开头一字不差的不同对话也会认成一个，所以只按优先粘（见 waitPrefer）。
 	ContentKey string
 	// Header 是客户端的请求头（已去掉下游的鉴权头和 Cookie），原样交给上游适配（见 upstream.Request.Header）。
 	Header http.Header

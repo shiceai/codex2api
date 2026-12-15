@@ -1,6 +1,7 @@
 package server
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/shiceai/codex2api/internal/relay"
@@ -48,6 +49,40 @@ func TestContentKey(t *testing.T) {
 		`{"input":[{"role":"user","content":[{"type":"input_image","image_url":"data:x"}]}]}`, `{}`} {
 		if k := contentKey([]byte(b)); k != "" {
 			t.Fatalf("%s: want empty, got %s", b, k)
+		}
+	}
+
+	// 第一条用户消息开头的 <system-reminder> 段不算（不分大小写，可以有几段，可以是单独的内容段）；只有提醒时照算。
+	hello := contentKey([]byte(`{"input":"hello"}`))
+	for _, b := range []string{
+		`{"input":"<system-reminder>today is Monday</system-reminder>\nhello"}`,
+		`{"input":" <SYSTEM-REMINDER>a</SYSTEM-REMINDER><system-reminder>b</system-reminder>hello"}`,
+		`{"input":[{"role":"user","content":[{"type":"input_text","text":"<system-reminder>files: a.go</system-reminder>"},{"type":"input_text","text":"hello"}]}]}`,
+	} {
+		if contentKey([]byte(b)) != hello {
+			t.Fatalf("reminder should be ignored: %s", b)
+		}
+	}
+	r1 := contentKey([]byte(`{"input":"<system-reminder>a</system-reminder>"}`))
+	r2 := contentKey([]byte(`{"input":"<system-reminder>b</system-reminder>"}`))
+	if r1 == "" || r1 == r2 || contentKey([]byte(`{"input":"<system-reminder>a hello"}`)) == hello {
+		t.Fatal("reminder-only or unclosed reminder should be kept")
+	}
+
+	// 提示词只取开头 contentHead 个字（按字符数，不按字节）。
+	prompt := func(field, tail string) string {
+		p := strings.Repeat("中", contentHead-1) + tail
+		if field == "instructions" {
+			return contentKey([]byte(`{"instructions":"` + p + `","input":"hello"}`))
+		}
+		return contentKey([]byte(`{"input":[{"role":"system","content":"` + p + `"},{"role":"user","content":"hello"}]}`))
+	}
+	for _, field := range []string{"instructions", "system"} {
+		if prompt(field, "a") == prompt(field, "b") {
+			t.Fatalf("%s: change within the head should change the key", field)
+		}
+		if prompt(field, "a time 1") != prompt(field, "a time 2") {
+			t.Fatalf("%s: change after the head should not change the key", field)
 		}
 	}
 

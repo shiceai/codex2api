@@ -200,7 +200,7 @@ func TestAffinityKeyScope(t *testing.T) {
 }
 
 // 没有会话标识时按内容指纹粘：同一个指纹的请求粘在同一个账号上，用量详情记"按内容"；内容指纹和同值的会话标识认成不同
-// 对话；按内容认的对话在严格方式下也不等绑定的账号。
+// 对话；按内容认的对话在严格方式下也不等绑定的账号；内容指纹也交给上游当对话标识。
 func TestContentAffinity(t *testing.T) {
 	e := stickyEnv(t, "a", "b")
 	e.setCatalog("a", "m1")
@@ -247,9 +247,20 @@ func TestContentAffinity(t *testing.T) {
 	if !waitPrefer(strict, store.SessionHeader) || waitPrefer(strict, store.SessionContent) || waitPrefer(Policy{Sticky: StickyPreferred}, store.SessionHeader) {
 		t.Fatal("waitPrefer")
 	}
-	// 内容指纹不当对话标识。
-	if conversationID(7, byContent("x").Session) != "" {
-		t.Fatal("content key leaked into the conversation id")
+	// 内容指纹也是交给上游的对话标识（能用上 WebSocket），和同值的会话标识不同；两样都没有时不带对话标识。
+	_, _, rt, err := e.generateReq(context.Background(), byContent("fp conv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := e.up.LastHeader(rt).Get(mockupstream.ConversationHeader); got == "" || got != byContent("fp conv").conversation() ||
+		got == conversationID(0, "fp conv") {
+		t.Fatalf("content conversation id: %q", got)
+	}
+	if _, _, rt, err = e.generateReq(context.Background(), Request{Body: reqBody("m1"), Model: "m1"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.up.LastHeader(rt).Get(mockupstream.ConversationHeader); got != "" {
+		t.Fatalf("no session and no content key should carry no conversation id: %q", got)
 	}
 }
 

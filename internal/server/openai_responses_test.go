@@ -209,7 +209,8 @@ func TestResponsesErrors(t *testing.T) {
 	}
 }
 
-// 通用层把对话标识、WebSocket 开关、建连等待和模型的原样对象交给适配：同一个会话标识得到同一个值、不带原值，没有会话标识时为空；
+// 通用层把对话标识、WebSocket 开关、建连等待和模型的原样对象交给适配：同一个会话标识得到同一个值、不带原值，没有会话标识时
+// 按对话开头的内容算（开头相同的得到同一个值），没有带文字的用户消息时为空；
 // 建连等待跟着调度设置；调度设置关掉 WebSocket 后不再允许。
 func TestUpstreamConversation(t *testing.T) {
 	up := mockupstream.NewServer()
@@ -239,8 +240,16 @@ func TestUpstreamConversation(t *testing.T) {
 	if c := send(`{"model":"mock-standard","input":"hi","prompt_cache_key":"conv-2"}`); c.Get(mockupstream.ConversationHeader) == conv {
 		t.Fatal("different sessions share a conversation")
 	}
-	if d := send(`{"model":"mock-standard","input":"hi"}`); d.Get(mockupstream.ConversationHeader) != "" {
-		t.Fatalf("no session: %v", d)
+	d := send(`{"model":"mock-standard","input":"hi"}`).Get(mockupstream.ConversationHeader)
+	if d == "" || d == conv {
+		t.Fatalf("no session should use the content conversation: %q", d)
+	}
+	next := `{"model":"mock-standard","input":[{"role":"user","content":"hi"},{"role":"assistant","content":"ok"},{"role":"user","content":"more"}]}`
+	if e := send(next).Get(mockupstream.ConversationHeader); e != d {
+		t.Fatalf("later turn by content: %q vs %q", e, d)
+	}
+	if f := send(`{"model":"mock-standard","input":[{"role":"developer","content":"x"}]}`); f.Get(mockupstream.ConversationHeader) != "" {
+		t.Fatalf("no user text: %v", f)
 	}
 
 	var sched struct {

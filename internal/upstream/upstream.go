@@ -170,7 +170,7 @@ type Request struct {
 	// 没有客户端时（账号检测）为 nil。
 	Header http.Header
 	// Conversation 是通用层认出的对话（同一个 API Key 的同一个会话标识得到同一个值，不含原值），适配可以按它复用连接、
-	// 续接上一轮；没有会话标识时为空。
+	// 续接上一轮。没有会话标识时按对话开头的内容认，开头相同的不同对话会是同一个值，续接前要核对历史；也认不出时为空。
 	Conversation string
 	// WebSocket 为 true 时允许适配用 WebSocket 这类长连接发（调度设置的开关），适配不支持时忽略。
 	WebSocket bool

@@ -102,7 +102,7 @@ const (
 	SessionPromptCacheKey  = "prompt_cache_key"  // OpenAI 请求体的 prompt_cache_key
 	SessionCodexTurn       = "codex_turn"        // 请求头 X-Codex-Turn-Metadata 里的 session_id（Codex CLI 生图时带）
 	SessionCodexSubagent   = "codex_subagent"    // Codex CLI 子线程（子代理、审查等）带的主对话会话 ID，跟着主对话的账号
-	SessionContent         = "content"           // 没有会话标识时按对话开头的内容（只用来选号，见 relay.Request.ContentKey）
+	SessionContent         = "content"           // 没有会话标识时按对话开头的内容（见 relay.Request.ContentKey）
 )
 
 // UsageCost 是一条用量的费用和算法。单价是美元每百万 token，按百万分之一美元存整数。

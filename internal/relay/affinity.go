@@ -226,12 +226,18 @@ func (r *Relay) affinityDetail(scope pool.Scope, prefer int64, lease *pool.Lease
 	return d
 }
 
-// conversation 是交给上游适配的对话标识（见 conversationID）：子线程按自己的线程，其余按会话标识。
+// conversation 是交给上游适配的对话标识（见 conversationID）：子线程按自己的线程，其余按会话标识，没有会话标识时按对话
+// 开头的内容（开头相同的不同对话会用同一个标识：适配复用连接时同一时刻只跑一个请求，续接核对完整的历史，不会串）。
 func (req Request) conversation() string {
-	if req.Thread != "" {
+	switch {
+	case req.Thread != "":
 		return conversationID(req.APIKeyID, req.Thread)
+	case req.Session != "":
+		return conversationID(req.APIKeyID, req.Session)
+	case req.ContentKey != "":
+		return conversationID(req.APIKeyID, store.SessionContent+"\x00"+req.ContentKey)
 	}
-	return conversationID(req.APIKeyID, req.Session)
+	return ""
 }
 
 // conversationID 是交给上游适配的对话标识（upstream.Request.Conversation）：同一个 Key 的同一个会话标识得到同一个值，
