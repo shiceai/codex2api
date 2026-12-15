@@ -44,7 +44,7 @@ const (
 // DefaultModels 是没单独设置时每个账号的模型目录，第一个是账号检测默认用的。
 var DefaultModels = []string{"mock-mini", "mock-standard", "mock-max"}
 
-// Plan 是账号的套餐：显示名、档次（upstream.Tier*）和订阅到期时间（零值为不知道）。
+// Plan 是账号的套餐：显示名、套餐 ID（见 Adapter.Plans）和订阅到期时间（零值为不知道）。
 type Plan struct {
 	Name, Tier string
 	Expires    time.Time
@@ -315,7 +315,7 @@ func (s *Server) quotaInfo(w http.ResponseWriter, r *http.Request) {
 		windows = DefaultQuota(time.Now())
 	}
 	if !hasPlan {
-		plan = Plan{Name: "Mock Pro", Tier: "pro"}
+		plan = Plan{Name: "Mock Pro", Tier: PlanPro}
 	}
 	var expires int64
 	if !plan.Expires.IsZero() {

@@ -62,7 +62,7 @@ func TestUsageDetailOnSuccess(t *testing.T) {
 	if tm.ConnReused == nil || tm.ConnMs == nil || tm.SentMs == nil || *tm.SentMs > *tm.HeaderMs {
 		t.Fatalf("应记连接和请求发完的时间，且发完不晚于响应头：%+v", tm)
 	}
-	if d.Slot == nil || d.Slot.InUse != 1 || d.Slot.Limit != DefaultPolicy().Concurrency.Pro {
+	if d.Slot == nil || d.Slot.InUse != 1 || d.Slot.Limit != 5 {
 		t.Fatalf("并发快照应为 1 / 默认上限：%+v", d.Slot)
 	}
 	if d.ResponseID != "resp_mock_1" {

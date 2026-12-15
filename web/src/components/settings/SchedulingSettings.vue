@@ -5,6 +5,7 @@ import {
   api,
   errorMessage,
   type ClientProfiles,
+  type PlanInfo,
   type ResetWindow,
   type Scheduling,
   type SchedulingResponse,
@@ -26,10 +27,10 @@ import TimezoneCombobox from '@/components/TimezoneCombobox.vue'
 
 // 表单按界面上的单位存：额度刷新间隔、会话粘性的闲置失效以分钟显示，其余以秒；接口除建连等待用毫秒外都用秒。
 // 额度刷新间隔 0 表示关闭，表单拆成开关和分钟数，关闭时分钟数保留默认的 15。
+// 按套餐的并发上限：表单里每个套餐都有值（没改过的是套餐的默认值），保存时只发和默认值不同的。
 interface Form {
-  concFree: number
-  concPro: number
-  concUltra: number
+  concPlans: Record<string, number>
+  concOther: number
   slotWait: number
   maxAttempts: number
   cooldownWait: number
@@ -102,11 +103,23 @@ const stickyHints: Record<StickyMode, string> = {
   strict: '原账号并发满时先等它，再借号',
 }
 
+// plans 是上游适配列出的套餐（GET 设置时一起返回）。
+const plans = ref<PlanInfo[]>([])
+// planGroups 是按分组排好的套餐（保持适配给的顺序）。
+const planGroups = computed(() => {
+  const groups: { name: string; plans: PlanInfo[] }[] = []
+  for (const p of plans.value) {
+    const g = groups.find((x) => x.name === p.group)
+    if (g) g.plans.push(p)
+    else groups.push({ name: p.group, plans: [p] })
+  }
+  return groups
+})
+
 function toForm(s: Scheduling): Form {
   return {
-    concFree: s.concurrency_free,
-    concPro: s.concurrency_pro,
-    concUltra: s.concurrency_ultra,
+    concPlans: Object.fromEntries(plans.value.map((p) => [p.id, s.concurrency_plans[p.id] ?? p.concurrency])),
+    concOther: s.concurrency,
     slotWait: s.slot_wait,
     maxAttempts: s.max_attempts,
     cooldownWait: s.cooldown_wait,
@@ -143,11 +156,15 @@ function toForm(s: Scheduling): Form {
 }
 function toApi(f: Form): Scheduling {
   const r = Math.round
+  // 按套餐 ID 排序（和服务端返回的 JSON 一致，比较有没有改动时用），只留和默认值不同的。
+  const changed: Record<string, number> = {}
+  for (const p of [...plans.value].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+    const v = r(f.concPlans[p.id] ?? p.concurrency)
+    if (v !== p.concurrency) changed[p.id] = v
+  }
   return {
-    concurrency_free: r(f.concFree),
-    concurrency_pro: r(f.concPro),
-    concurrency_ultra: r(f.concUltra),
-    concurrency: r(f.concPro),
+    concurrency_plans: changed,
+    concurrency: r(f.concOther),
     slot_wait: r(f.slotWait),
     max_attempts: r(f.maxAttempts),
     cooldown_wait: r(f.cooldownWait),
@@ -212,7 +229,7 @@ const problem = computed(() => {
   const f = form.value
   if (!f) return ''
   const checks: [boolean, string][] = [
-    [inRange(f.concFree, 1, 64) && inRange(f.concPro, 1, 64) && inRange(f.concUltra, 1, 64), '并发上限应在 1～64'],
+    [Object.values(f.concPlans).every((v) => inRange(v, 1, 64)) && inRange(f.concOther, 1, 64), '并发上限应在 1～64'],
     [inRange(f.slotWait, 0, 120), '等待时间应在 0～120 秒'],
     [inRange(f.keyQueue, 0, 100), '每个密钥最多排队 0～100 个'],
     [inRange(f.keyQueueWait, 0, 120), '密钥排队等待应在 0～120 秒'],
@@ -238,9 +255,11 @@ const problem = computed(() => {
 })
 
 function apply(res: SchedulingResponse) {
+  plans.value = res.plans
   form.value = toForm(res.settings)
   defaults.value = res.defaults
-  saved.value = JSON.stringify(res.settings)
+  // 按表单换算一遍再存：库里有已不在套餐列表里的套餐时，不当作有改动。
+  saved.value = JSON.stringify(toApi(form.value))
 }
 
 function handle(e: unknown) {
@@ -350,10 +369,57 @@ function restoreDefaults() {
 }
 </script>
 
-<!-- 设置页"账号调度"标签：选号（选号方式、会话粘性）、并发、密钥排队、代理、客户端画像、流式、额度、重试与冷却、封禁保护。 -->
+<!-- 设置页"账号调度"标签：并发（按套餐）、选号（选号方式、会话粘性）、密钥排队、代理、客户端画像、流式、额度、重试与冷却、封禁保护。 -->
 <template>
   <div v-if="form" class="space-y-6">
     <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
+
+    <!-- 并发：套餐多，单独占满一行；每组的套餐在宽屏上排两到三列，每格是名称和输入框，改过的写出默认值 -->
+    <SettingCard title="并发" description="账号没单独设置时按套餐取，单个账号在账号列表里改" raw>
+      <template #info>
+        <p>一个账号同时处理的请求数，流式请求读完才释放名额。额度小的套餐上限低一些，能少撞限流。</p>
+        <p>套餐按上游给的套餐代码归类，认不出或还没查到套餐的账号用"其他套餐"。各套餐包括的代码：</p>
+        <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
+          <template v-for="p in plans" :key="p.id">
+            <dt>{{ p.name }}</dt>
+            <dd class="wrap-anywhere text-muted-foreground">{{ p.codes.join('、') }}</dd>
+          </template>
+        </dl>
+      </template>
+      <div class="space-y-5">
+        <section v-for="g in planGroups" :key="g.name">
+          <h3 class="mb-1 text-xs text-muted-foreground">{{ g.name }}</h3>
+          <div class="grid gap-x-10 @3xl/main:grid-cols-2 @6xl/main:grid-cols-3">
+            <div v-for="p in g.plans" :key="p.id" class="flex items-center justify-between gap-4 py-1.5">
+              <label :for="`sched-conc-${p.id}`" class="min-w-0 text-sm">{{ p.name }}</label>
+              <div class="flex shrink-0 items-center gap-2">
+                <span v-if="form.concPlans[p.id] !== p.concurrency" class="text-xs text-muted-foreground">默认 {{ p.concurrency }}</span>
+                <UnitInput :id="`sched-conc-${p.id}`" v-model="form.concPlans[p.id]!" unit="个" :min="1" :max="64" />
+              </div>
+            </div>
+          </div>
+        </section>
+        <section>
+          <h3 class="mb-1 text-xs text-muted-foreground">{{ plans.length ? '其他' : '全部账号' }}</h3>
+          <div class="grid gap-x-10 @3xl/main:grid-cols-2 @6xl/main:grid-cols-3">
+            <div class="flex items-center justify-between gap-4 py-1.5">
+              <div class="min-w-0">
+                <label for="sched-conc-other" class="text-sm">{{ plans.length ? '其他套餐' : '每个账号' }}</label>
+                <p v-if="plans.length" class="text-xs text-muted-foreground">认不出或还没查到套餐的</p>
+              </div>
+              <UnitInput id="sched-conc-other" v-model="form.concOther" unit="个" :min="1" :max="64" />
+            </div>
+            <div class="flex items-center justify-between gap-4 py-1.5">
+              <div class="min-w-0">
+                <label for="sched-wait" class="text-sm">并发满时最多等待</label>
+                <p class="text-xs text-muted-foreground">超时返回 429，0 表示不等</p>
+              </div>
+              <UnitInput id="sched-wait" v-model="form.slotWait" unit="秒" :min="0" :max="120" />
+            </div>
+          </div>
+        </section>
+      </div>
+    </SettingCard>
 
     <SettingGrid>
       <SettingCard title="选号">
@@ -392,25 +458,6 @@ function restoreDefaults() {
         </SettingRow>
         <SettingRow label="闲置多久后不再粘" description="超过后当作新对话" input-id="sched-sticky-ttl">
           <UnitInput id="sched-sticky-ttl" v-model="form.stickyMin" unit="分钟" :min="5" :max="1440" :disabled="form.stickyMode === 'off'" />
-        </SettingRow>
-      </SettingCard>
-
-      <SettingCard title="并发">
-        <template #info>
-          <p>一个账号同时处理的请求数，流式请求读完才释放名额。按账号套餐的档次取默认上限（档次由上游的套餐归类）：免费套餐的额度小，上限低一些能少撞限流。</p>
-          <p>账号列表里可以给单个账号另设上限，没设的用这里的值。还没查到套餐的账号按 Pro。</p>
-        </template>
-        <SettingRow label="Free 账号的并发上限" input-id="sched-conc-free">
-          <UnitInput id="sched-conc-free" v-model="form.concFree" unit="个" :min="1" :max="64" />
-        </SettingRow>
-        <SettingRow label="Pro 账号的并发上限" description="还没查到套餐的也按它" input-id="sched-conc-pro">
-          <UnitInput id="sched-conc-pro" v-model="form.concPro" unit="个" :min="1" :max="64" />
-        </SettingRow>
-        <SettingRow label="Ultra 账号的并发上限" input-id="sched-conc-ultra">
-          <UnitInput id="sched-conc-ultra" v-model="form.concUltra" unit="个" :min="1" :max="64" />
-        </SettingRow>
-        <SettingRow label="并发满时最多等待" description="超时返回 429，0 表示不等" input-id="sched-wait">
-          <UnitInput id="sched-wait" v-model="form.slotWait" unit="秒" :min="0" :max="120" />
         </SettingRow>
       </SettingCard>
 

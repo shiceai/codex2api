@@ -103,23 +103,24 @@ func (f *fixture) setWindows(id int64, tier string, windows ...upstream.QuotaWin
 	f.reload()
 }
 
-// 并发上限按账号的套餐档次取默认值，还没查过额度的按 Pro；账号单独设了上限时用它。
-func TestLimitByTier(t *testing.T) {
+// 并发上限按账号的套餐取默认值，没列到的套餐和还没查过额度的按其他套餐；账号单独设了上限时用它。
+func TestLimitByPlan(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	ids := map[string]int64{}
-	for name, tier := range map[string]string{"free": upstream.TierFree, "pro": upstream.TierPro, "ultra": upstream.TierUltra} {
+	for name, tier := range map[string]string{"free": upstream.TierFree, "plus": "plus", "pro": "pro", "gone": "gone"} {
 		ids[name] = f.addAccount(name+"@example.com", store.StatusEnabled, "m")
 		f.setQuota(ids[name], tier, 1, time.Now().Add(time.Hour))
 	}
 	ids["unknown"] = f.addAccount("unknown@example.com", store.StatusEnabled, "m")
-	f.pool.SetDefaultConcurrency(TierConcurrency{Free: 2, Pro: 6, Ultra: 12})
+	plans := []upstream.Plan{{ID: upstream.TierFree, Concurrency: 2}, {ID: "plus", Concurrency: 5}, {ID: "pro", Concurrency: 10}}
+	f.pool.SetDefaultConcurrency(PlanConcurrency(plans, Concurrency{Plans: map[string]int{"plus": 7, "gone": 30}, Other: 6}))
 	f.reload()
 	limits := map[int64]int{}
 	for _, a := range f.pool.Accounts() {
 		limits[a.ID] = f.pool.Limit(a)
 	}
-	for name, want := range map[string]int{"free": 2, "pro": 6, "ultra": 12, "unknown": 6} {
+	for name, want := range map[string]int{"free": 2, "plus": 7, "pro": 10, "gone": 6, "unknown": 6} {
 		if got := limits[ids[name]]; got != want {
 			t.Errorf("%s 账号的上限应为 %d，实际 %d", name, want, got)
 		}
@@ -139,5 +140,5 @@ func TestLimitByTier(t *testing.T) {
 // setLeft 把账号剩余额度的比例设成 left（重置在 10 天后）。
 func (f *fixture) setLeft(id int64, left float64) {
 	f.t.Helper()
-	f.setQuota(id, upstream.TierPro, left, time.Now().Add(240*time.Hour))
+	f.setQuota(id, "pro", left, time.Now().Add(240*time.Hour))
 }

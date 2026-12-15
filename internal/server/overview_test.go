@@ -97,7 +97,7 @@ func TestOverviewDetails(t *testing.T) {
 		ov.ByAccount[0].Requests != 2 || ov.ByAccount[0].Errors != 1 {
 		t.Fatalf("by account = %+v", ov.ByAccount)
 	}
-	if p := ov.Pool; p.Total != 1 || p.Available != 1 || p.Slots <= 0 || p.ConcurrencyDefaults.Pro <= 0 {
+	if p := ov.Pool; p.Total != 1 || p.Available != 1 || p.Slots <= 0 || p.LimitMin != p.Slots || p.LimitMax != p.Slots {
 		t.Fatalf("pool = %+v", p)
 	}
 	if h := ov.Hourly[0]; h.FirstTokenP50 == nil || *h.FirstTokenP50 != 800 || h.LatencyP50 == nil || *h.LatencyP50 != 2000 || h.CachedTokens != 40 {

@@ -16,8 +16,8 @@ func TestLowQuotaAvoidance(t *testing.T) {
 	b := f.addAccount("b@example.com", "enabled", "claude-sonnet-4.5")
 	c := f.addAccount("c@example.com", "enabled", "claude-sonnet-4.5") // 没有额度信息，视为正常
 	reset := time.Now().Add(240 * time.Hour)
-	f.setQuota(a, upstream.TierPro, 0.05, reset)
-	f.setQuota(b, upstream.TierPro, 0.6, reset)
+	f.setQuota(a, "pro", 0.05, reset)
+	f.setQuota(b, "pro", 0.6, reset)
 
 	// 未设置阈值时不避让。
 	if got := f.selectIDs("claude-sonnet-4.5", 6); got[a] != 2 || got[b] != 2 || got[c] != 2 {
@@ -41,8 +41,8 @@ func TestLowQuotaAllLow(t *testing.T) {
 	f := newFixture(t)
 	a := f.addAccount("a@example.com", "enabled", "m")
 	b := f.addAccount("b@example.com", "enabled", "m")
-	f.setQuota(a, upstream.TierPro, 0.02, time.Now().Add(time.Hour))
-	f.setQuota(b, upstream.TierPro, 0, time.Now().Add(time.Hour))
+	f.setQuota(a, "pro", 0.02, time.Now().Add(time.Hour))
+	f.setQuota(b, "pro", 0, time.Now().Add(time.Hour))
 	f.pool.SetLowQuota(0.1)
 	if got := f.selectIDs("m", 4); got[a] != 2 || got[b] != 2 {
 		t.Fatalf("all low: want no avoidance, got %v", got)
@@ -56,8 +56,8 @@ func TestReconcileCooldowns(t *testing.T) {
 	a := f.addAccount("a@example.com", "enabled", "m1", "m2")
 	b := f.addAccount("b@example.com", "enabled", "m1")
 	reset := time.Now().Add(240 * time.Hour)
-	f.setQuota(a, upstream.TierPro, 0.9, reset)
-	f.setQuota(b, upstream.TierPro, 0, reset)
+	f.setQuota(a, "pro", 0.9, reset)
+	f.setQuota(b, "pro", 0, reset)
 	time.Sleep(5 * time.Millisecond)
 
 	quota := string(upstream.KindQuotaExhausted)
@@ -71,8 +71,8 @@ func TestReconcileCooldowns(t *testing.T) {
 	}
 
 	time.Sleep(5 * time.Millisecond)
-	f.setQuota(a, upstream.TierPro, 0.9, reset)
-	f.setQuota(b, upstream.TierPro, 0, reset)
+	f.setQuota(a, "pro", 0.9, reset)
+	f.setQuota(b, "pro", 0, reset)
 	if n := f.pool.ReconcileCooldowns(ctx); n != 1 {
 		t.Fatalf("cleared %d cooldowns, want 1", n)
 	}
@@ -98,7 +98,7 @@ func TestModelScopedQuota(t *testing.T) {
 	a := f.addAccount("a@example.com", "enabled", "m-big", "m-small", "m-other")
 	b := f.addAccount("b@example.com", "enabled", "m-big", "m-small", "m-other")
 	reset := time.Now().Add(time.Hour)
-	f.setWindows(a, upstream.TierPro,
+	f.setWindows(a, "pro",
 		upstream.QuotaWindow{Name: "big", Models: []string{"m-big", "m-small"}, Remaining: 0.02, Reset: reset},
 		upstream.QuotaWindow{Name: "other", Models: []string{"m-other"}, Remaining: 0.8, Reset: reset})
 	f.pool.SetLowQuota(0.1)
@@ -122,7 +122,7 @@ func TestModelScopedQuota(t *testing.T) {
 		t.Fatalf("tightest window: %v %v", left, ok)
 	}
 
-	f.setWindows(a, upstream.TierPro,
+	f.setWindows(a, "pro",
 		upstream.QuotaWindow{Name: "week", Remaining: 0.5, Reset: reset},
 		upstream.QuotaWindow{Name: "big", Models: []string{"m-big"}, Remaining: 0.5, Reset: reset})
 	for _, x := range f.pool.Accounts() {
@@ -143,10 +143,10 @@ func TestQuotaCap(t *testing.T) {
 	a := f.addAccount("a@example.com", "enabled", "m", "spark")
 	b := f.addAccount("b@example.com", "enabled", "m", "spark")
 	resetA, resetB := time.Now().Add(2*time.Hour), time.Now().Add(time.Hour)
-	f.setWindows(a, upstream.TierPro,
+	f.setWindows(a, "pro",
 		upstream.QuotaWindow{Name: "5 小时", Remaining: 0.1, Reset: resetA},
 		upstream.QuotaWindow{Name: "spark 5 小时", Models: []string{"spark"}, Remaining: 0.5, Reset: resetA})
-	f.setQuota(b, upstream.TierPro, 0.3, resetB)
+	f.setQuota(b, "pro", 0.3, resetB)
 	limit := func(n int) *int { return &n }
 	patch := func(id int64, window string, n int) {
 		t.Helper()
@@ -201,7 +201,7 @@ func TestQuotaCap(t *testing.T) {
 	}
 
 	// 重置时间过了（额度还没刷新）不算到上限。
-	f.setWindows(b, upstream.TierPro, upstream.QuotaWindow{Name: "5 小时", Remaining: 0, Reset: time.Now().Add(-time.Minute)})
+	f.setWindows(b, "pro", upstream.QuotaWindow{Name: "5 小时", Remaining: 0, Reset: time.Now().Add(-time.Minute)})
 	patch(b, "5 小时", 10)
 	if got := f.selectIDs("m", 4); got[b] != 2 {
 		t.Fatalf("reset passed: %v", got)

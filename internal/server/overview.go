@@ -39,7 +39,7 @@ type healthBucketView struct {
 }
 
 // accountUsageView 是一个账号今日的用量。Name 是账号名称（没有时是邮箱，再没有是打码的 Key），账号已删除时
-// Name、Email 为空；Plan 是订阅名（还没查过额度为空），Tier 是套餐档次（见 pool.PlanTier）。
+// Name、Email 为空；Plan 是订阅名（还没查过额度为空），Tier 是套餐 ID（见 upstream.PlanLister）。
 type accountUsageView struct {
 	store.AccountUsageStat
 	Name     string `json:"name"`
@@ -66,8 +66,9 @@ type poolView struct {
 	// Slots 是能接请求的账号（可用、冷却、预热）的并发上限之和（预热中的按压低后的），InFlight 是进行中的请求数。
 	Slots    int `json:"slots"`
 	InFlight int `json:"in_flight"`
-	// ConcurrencyDefaults 是账号没有单独设置时按套餐档次的并发上限（设置 → 账号调度）。
-	ConcurrencyDefaults pool.TierConcurrency `json:"concurrency_defaults"`
+	// LimitMin、LimitMax 是能接请求的账号里单个账号并发上限（同 Slots 的算法）的最小、最大值，没有这样的账号时为 0。
+	LimitMin int `json:"limit_min"`
+	LimitMax int `json:"limit_max"`
 }
 
 func (s *Service) adminOverview(w http.ResponseWriter, r *http.Request) {
@@ -267,7 +268,7 @@ func classifyAccount(a *store.Account, snap accountSnapshot, requireProxy bool) 
 func (s *Service) poolStatus(accounts []*store.Account, inflight map[int64]int) poolView {
 	policy := s.relay.Policy()
 	snap := accountSnapshot{cooldowns: s.relay.Cooldowns(), paused: s.relay.Paused(), warmup: s.relay.WarmupStatus()}
-	v := poolView{Total: len(accounts), ConcurrencyDefaults: policy.Concurrency}
+	v := poolView{Total: len(accounts)}
 	for _, n := range inflight {
 		v.InFlight += n
 	}
@@ -297,6 +298,10 @@ func (s *Service) poolStatus(accounts []*store.Account, inflight map[int64]int) 
 			limit = warm.Limit
 		}
 		v.Slots += limit
+		if v.LimitMin == 0 || limit < v.LimitMin {
+			v.LimitMin = limit
+		}
+		v.LimitMax = max(v.LimitMax, limit)
 	}
 	return v
 }

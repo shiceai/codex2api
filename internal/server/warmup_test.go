@@ -5,8 +5,6 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"testing"
-
-	"github.com/shiceai/codex2api/internal/pool"
 )
 
 // 新号预热的情况随账号列表和 /live 返回：预热关闭时没有；开启后刚导入的账号给出进度、压低后的上限和间隔。
@@ -38,7 +36,7 @@ func TestWarmupVisibleOnAccounts(t *testing.T) {
 		t.Fatal("刚导入的账号应在预热中")
 	}
 	// 号龄几乎为 0、还没有成功：进度约 0，上限压到 1（正常是 Pro 档的默认值），间隔约 1.5 秒。
-	if w.Progress > 0.01 || w.Limit != 1 || w.Normal != pool.DefaultConcurrency.Pro || w.IntervalMs < 1480 || w.IntervalMs > 1500 ||
+	if w.Progress > 0.01 || w.Limit != 1 || w.Normal != 5 || w.IntervalMs < 1480 || w.IntervalMs > 1500 ||
 		w.SuccessTarget != 20 || w.AgeTarget != 120 {
 		t.Fatalf("预热情况不对：%+v", w)
 	}

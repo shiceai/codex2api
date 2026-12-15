@@ -5,13 +5,15 @@ import (
 
 	"github.com/shiceai/codex2api/internal/pool"
 	"github.com/shiceai/codex2api/internal/store"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
 // Policy 是管理端可调的调度与容错设置，整体替换、立即生效（见 Relay.SetPolicy）。
 // 判断上游返回了什么、怎么守住账号安全的规则不在这里，写死在 decide 里。
 type Policy struct {
-	// Concurrency 是每个账号按套餐档次的默认并发上限，账号可单独设置。
-	Concurrency pool.TierConcurrency
+	// Concurrency 是账号没单独设置时按套餐的并发上限：Plans 是改过的套餐（没改的用适配给的默认值，见
+	// upstream.PlanLister），Other 是没列到的套餐（含还没查到套餐的）。账号可单独设置。
+	Concurrency pool.Concurrency
 	// SlotWait 是支持该模型的账号并发都满时，等名额的最长时间。
 	SlotWait time.Duration
 	// MaxAttempts 是单次请求最多尝试的次数（同一账号的重试也算一次）。
@@ -74,7 +76,7 @@ type Policy struct {
 // 写 4,000 token 以上就超过 2 分钟）；300 秒约够写 1 万 token。
 func DefaultPolicy() Policy {
 	return Policy{
-		Concurrency:           pool.DefaultConcurrency,
+		Concurrency:           pool.Concurrency{Other: pool.DefaultOtherConcurrency},
 		SlotWait:              30 * time.Second,
 		MaxAttempts:           3,
 		CooldownWait:          30 * time.Second,
@@ -114,12 +116,22 @@ func requestTimezone(p Policy, a *store.Account) string {
 func (r *Relay) SetPolicy(p Policy) {
 	r.updateConfig(func(c *runtimeConfig) {
 		c.policy = p
-		r.pool.SetDefaultConcurrency(p.Concurrency)
+		r.pool.SetDefaultConcurrency(pool.PlanConcurrency(r.plans, p.Concurrency))
 		r.pool.SetLowQuota(p.LowQuota)
 		r.pool.SetRequireProxy(p.RequireProxy)
 		r.pool.SetStrategy(p.Strategy)
 		r.pool.SetResetFirst(p.ResetFirst)
 	})
+}
+
+// Plans 返回上游适配列出的套餐（见 upstream.PlanLister），没列时为 nil。
+func (r *Relay) Plans() []upstream.Plan {
+	return r.plans
+}
+
+// ConcurrencyDefaults 返回生效的按套餐的默认并发上限（适配的默认值叠上改过的）。
+func (r *Relay) ConcurrencyDefaults() pool.Concurrency {
+	return pool.PlanConcurrency(r.plans, r.Policy().Concurrency)
 }
 
 // ConcurrencyLimit 返回号池里某账号当前生效的并发上限；账号不在号池里（停用、不存在）时返回 0。

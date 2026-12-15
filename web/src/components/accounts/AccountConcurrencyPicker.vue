@@ -1,26 +1,24 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
-import { api, type Account, type Tier, type WarmupState } from '@/api/client'
-import { tierLabel } from '@/lib/plan'
+import { nextTick, ref, watch } from 'vue'
+import { api, type Account, type WarmupState } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 
 // 账号的并发上限：触发按钮显示"进行中 / 上限"（各处写法不同，用默认插槽传入；悬停出浅灰底），点击弹出小面板（shadcn Popover），
-// 先写现状（进行中几个、上限、预热中压低到多少或跟随套餐默认），下面填 1～64 保存，留空跟随账号套餐档次的默认值
+// 先写现状（进行中几个、上限、预热中压低到多少或跟随套餐默认），下面填 1～64 保存，留空跟随账号套餐的默认值
 // （设置 → 账号调度）。
 // 账号列表的并发列、手机卡片、账号详情共用。
 const props = defineProps<{
   account: Account
   inFlight: number
-  // limit 是此刻生效的上限（预热中是压低后的），defaultConcurrency 是账号套餐档次（tier）的默认上限。
+  // limit 是此刻生效的上限（预热中是压低后的），defaultConcurrency 是账号套餐的默认上限，follow 是跟随它的写法
+  // （"跟随 Pro 100 默认"，见 followDefault）。
   limit: number
   defaultConcurrency: number
-  tier?: Tier
+  follow: string
   warmup?: WarmupState
 }>()
-// 跟随的默认值写成"Pro 默认"这类，认不出档次的按 Pro。
-const followText = computed(() => `${tierLabel(props.tier)} 默认`)
 // class 等属性落到触发按钮上（Popover 根不渲染元素）。
 defineOptions({ inheritAttrs: false })
 const emit = defineEmits<{ changed: [] }>()
@@ -40,7 +38,7 @@ async function save() {
   const raw = String(input.value).trim()
   const n = raw === '' ? 0 : Number(raw)
   if (!Number.isInteger(n) || n < 0 || n > 64) {
-    error.value = `填 1～64 的整数，留空跟随 ${followText.value}`
+    error.value = `填 1～64 的整数，留空${props.follow}`
     return
   }
   if (n === (props.account.max_concurrency || 0)) {
@@ -80,7 +78,7 @@ async function save() {
         <p class="font-semibold">并发上限</p>
         <p class="text-xs text-muted-foreground">
           进行中 {{ inFlight }} 个<template v-if="warmup">，新号预热中暂时压低到 {{ warmup.limit }}，正常 {{ warmup.normal }}</template
-          ><template v-else-if="!account.max_concurrency">，跟随 {{ followText }} {{ defaultConcurrency }}</template
+          ><template v-else-if="!account.max_concurrency">，{{ follow }} {{ defaultConcurrency }}</template
           ><template v-else>，上限 {{ limit }}</template>
         </p>
       </div>
@@ -96,13 +94,13 @@ async function save() {
             max="64"
             step="1"
             aria-label="并发上限"
-            :placeholder="`跟随 ${followText}（${defaultConcurrency}）`"
+            :placeholder="`${follow}（${defaultConcurrency}）`"
             class="h-8"
           />
           <Button type="submit" size="sm" :disabled="saving">保存</Button>
         </div>
         <p v-if="error" class="text-xs text-destructive">{{ error }}</p>
-        <p v-else class="text-xs text-muted-foreground">1～64，留空跟随 {{ followText }}</p>
+        <p v-else class="text-xs text-muted-foreground">1～64，留空{{ follow }}</p>
       </form>
     </PopoverContent>
   </Popover>

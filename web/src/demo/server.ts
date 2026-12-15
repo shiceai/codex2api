@@ -14,6 +14,7 @@ import type {
   ApiKey,
   AutoReset,
   ClientProfile,
+  Concurrency,
   ClientProfiles,
   ApiKeySettings,
   Cooldown,
@@ -36,6 +37,7 @@ import type {
   OpsStatus,
   OpsTask,
   Overview,
+  PlanInfo,
   PoolStatus,
   Price,
   PriceBand,
@@ -163,7 +165,7 @@ function quota(fiveHour: number, weekly: number): { quota: QuotaWindow[]; quota_
 }
 function newAccount(id: number, email: string, name: string, proxyId: number, extra: Partial<DemoAccount> = {}): DemoAccount {
   return {
-    id, email, name, hint: `${hex(4)}…${hex(4)}`, plan: 'Plus', tier: 'pro', plan_expires_at: start + between(10, 28) * DAY, status: 'enabled',
+    id, email, name, hint: `${hex(4)}…${hex(4)}`, plan: 'Plus', tier: 'plus', plan_expires_at: start + between(10, 28) * DAY, status: 'enabled',
     max_concurrency: 0, cooldowns: [], models: catalog.models, models_refreshed_at: start - between(2, 14) * MIN,
     proxy_id: proxyId, proxy_paused_until: 0, ...quota(between(40, 95) / 100, between(30, 90) / 100), synced_at: start - between(1, 5) * DAY,
     created_at: start - between(5, 9) * DAY, group_id: 0, tags: [], quota_settings: {}, profile: '', reset_credits: 0, auto_reset_credits: '', ...extra,
@@ -171,7 +173,7 @@ function newAccount(id: number, email: string, name: string, proxyId: number, ex
 }
 let accounts: DemoAccount[] = [
   // 有两张额度重置卡（账号详情里能使用）
-  newAccount(1, 'alice@example.com', 'Alice', 1, { group_id: 1, tags: ['主力', '美国'], plan: 'Pro', tier: 'ultra', ...quota(0.82, 0.64), reset_credits: 2 }),
+  newAccount(1, 'alice@example.com', 'Alice', 1, { group_id: 1, tags: ['主力', '美国'], plan: 'Pro 100', tier: 'pro100', ...quota(0.82, 0.64), reset_credits: 2 }),
   newAccount(2, 'bob@example.com', 'Bob', 2, {
     group_id: 1, tags: ['主力'], ...quota(0.55, 0.71),
     max_concurrency: 5,
@@ -584,8 +586,28 @@ function demoRequestSummary(client: ClientKind, m: DemoModel): UsageRequestSumma
 
 // --- 设置 ---
 
+// 套餐和默认并发上限，同服务端的 Codex 适配（internal/codex/catalog.go 的 codexPlans）。
+const plan = (id: string, name: string, group: string, codes: string[], concurrency: number): PlanInfo => ({ id, name, group, codes, concurrency })
+const demoPlans: PlanInfo[] = [
+  plan('free', 'Free', '个人', ['free'], 2),
+  plan('go', 'Go', '个人', ['go'], 2),
+  plan('plus', 'Plus', '个人', ['plus'], 5),
+  plan('pro100', 'Pro 100', '个人', ['prolite'], 8),
+  plan('pro200', 'Pro 200', '个人', ['pro'], 10),
+  plan('pro500', 'Pro 500', '个人', ['promax'], 15),
+  plan('business', 'Business', '团队和企业', ['team', 'self_serve_business_usage_based'], 5),
+  plan('business_premium', 'Business Premium', '团队和企业', ['self_serve_business_prolite'], 8),
+  plan('enterprise', 'Enterprise', '团队和企业', ['enterprise', 'hc', 'business', 'ent26', 'hc_consumption', 'law', 'finserv', 'enterprise_cbp_usage_based'], 10),
+  plan('enterprise_automation', 'Enterprise (Automation)', '团队和企业', ['enterprise_cbp_automation'], 10),
+  plan('edu', 'Edu', '教育和科研', ['edu', 'education'], 5),
+  plan('edu_plus', 'Edu Plus', '教育和科研', ['edu_plus'], 5),
+  plan('edu_pro', 'Edu Pro', '教育和科研', ['edu_pro'], 8),
+  plan('academic', 'Academic Researchers', '教育和科研', ['sci'], 5),
+  plan('academic_plus', 'Academic Researchers Plus', '教育和科研', ['sci_plus'], 8),
+]
+
 const schedulingDefaults: Scheduling = {
-  concurrency_free: 2, concurrency_pro: 5, concurrency_ultra: 10, concurrency: 5, slot_wait: 30,
+  concurrency_plans: {}, concurrency: 5, slot_wait: 30,
   max_attempts: 3, cooldown_wait: 30, rate_limit_base: 60, rate_limit_max: 300, server_error_cooldown: 30,
   quota_refresh: 900, low_quota: 10, stream_idle: 300,
   require_proxy: false, strategy: 'round_robin', reset_window: 'long', reset_tolerance_minutes: 0, sticky: true, sticky_mode: 'strict', sticky_ttl: 3600,
@@ -596,10 +618,12 @@ const schedulingDefaults: Scheduling = {
   reset_credit_auto: false, reset_credit_max_remaining: 0, reset_credit_lead_minutes: 60,
 }
 let scheduling: Scheduling = { ...schedulingDefaults }
-// 按套餐档次的默认并发上限，和服务端一样认不出档次的按 Pro。
-const concurrencyDefaults = () => ({ free: scheduling.concurrency_free, pro: scheduling.concurrency_pro, ultra: scheduling.concurrency_ultra })
-const defaultLimit = (a: DemoAccount) =>
-  a.tier === 'free' ? scheduling.concurrency_free : a.tier === 'ultra' ? scheduling.concurrency_ultra : scheduling.concurrency_pro
+// 按套餐的默认并发上限（套餐的默认值叠上改过的），和服务端一样没列到的套餐用其他套餐的。
+const concurrencyDefaults = (): Concurrency => ({
+  plans: Object.fromEntries(demoPlans.map((p) => [p.id, scheduling.concurrency_plans[p.id] ?? p.concurrency])),
+  other: scheduling.concurrency,
+})
+const defaultLimit = (a: DemoAccount) => concurrencyDefaults().plans[a.tier] ?? scheduling.concurrency
 let retention: RetentionSettings = { enabled: true, days: 90 }
 // 告警通知：演示站不真的发送，发送测试直接算成功。
 const notifyDefaults: NotifySettings = {
@@ -863,7 +887,7 @@ function overview(since: number): Overview {
   }
   const pool: PoolStatus = {
     total: accounts.length, available: 0, cooling: 0, warming: 0, paused: 0, disabled: 0, banned: 0, token_invalid: 0, unsynced: 0,
-    slots: 0, in_flight: lv.total, concurrency_defaults: concurrencyDefaults(),
+    slots: 0, in_flight: lv.total, limit_min: 0, limit_max: 0,
   }
   for (const a of accounts) {
     const c = demoClass(a, now)
@@ -879,7 +903,10 @@ function overview(since: number): Overview {
     }
     pool[c]++
     const w = demoWarmup(a, now)
-    pool.slots += w ? w.limit : a.max_concurrency || defaultLimit(a)
+    const limit = w ? w.limit : a.max_concurrency || defaultLimit(a)
+    pool.slots += limit
+    pool.limit_min = pool.limit_min ? Math.min(pool.limit_min, limit) : limit
+    pool.limit_max = Math.max(pool.limit_max, limit)
   }
   return {
     today: summarize(day),
@@ -1541,7 +1568,7 @@ on('POST', '/usage/retention/run', () => {
   return retentionView()
 })
 
-on('GET', '/settings/scheduling', (): SchedulingResponse => ({ settings: scheduling, defaults: schedulingDefaults }))
+on('GET', '/settings/scheduling', (): SchedulingResponse => ({ settings: scheduling, defaults: schedulingDefaults, plans: demoPlans }))
 on('PUT', '/settings/scheduling', (_m, _q, b): SchedulingResponse => {
   const given = b as Partial<Scheduling>
   const open = { ...scheduling, ...given }
@@ -1550,14 +1577,10 @@ on('PUT', '/settings/scheduling', (_m, _q, b): SchedulingResponse => {
     if (err) fail(400, `定时开窗的 cron 表达式无效：${open.window_open_cron.length > 1 ? `第 ${i + 1} 条：` : ''}${err}`)
   }
   if (open.window_open_enabled && (!open.window_open_cron.length || !open.window_open_model)) fail(400, '开启定时开窗时至少要有一条 cron 表达式，并选模型')
+  // 给了 concurrency_plans 时整个替换，和服务端一样。
   scheduling = { ...scheduling, ...given }
-  // 只给了统一的上限（旧客户端）时三档都用它；统一的上限跟着写成 Pro 档，和服务端一样。
-  if (given.concurrency !== undefined && given.concurrency_free === undefined && given.concurrency_pro === undefined && given.concurrency_ultra === undefined) {
-    scheduling.concurrency_free = scheduling.concurrency_pro = scheduling.concurrency_ultra = given.concurrency
-  }
-  scheduling.concurrency = scheduling.concurrency_pro
   scheduling.sticky = scheduling.sticky_mode !== 'off'
-  return { settings: scheduling, defaults: schedulingDefaults }
+  return { settings: scheduling, defaults: schedulingDefaults, plans: demoPlans }
 })
 
 // 客户端画像：和服务端一样是三系统的 CLI，内置默认 Linux；UA 的版本同运维页演示数据里的官方版本。

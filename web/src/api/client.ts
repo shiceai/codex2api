@@ -207,9 +207,9 @@ export interface Account {
   name: string
   // hint 是凭据的标识（打过码，不含凭据），列表里没有邮箱和名称时用它称呼账号。
   hint: string
-  // plan 是套餐的显示名，tier 是套餐档次（决定没单独设置时的并发上限），还没查过额度时为空。
+  // plan 是套餐的显示名，tier 是套餐 ID（决定没单独设置时的并发上限，见 PlanInfo），还没查过额度或认不出的套餐为空。
   plan: string
-  tier: Tier
+  tier: string
   // plan_expires_at 是订阅的到期时间（Unix 毫秒，付费套餐当前周期的结束），不知道时为 0。
   plan_expires_at: number
   status: string
@@ -217,7 +217,7 @@ export interface Account {
   // state 是账号此刻在号池里的状态：ok 正常（含预热中）、cooling 有模型在冷却、paused 暂停（代理问题）、pending 待处理
   // （停用），和概览的号池状态一致，账号页按它筛选。
   state: AccountState
-  // 单独设置的并发上限，0 表示按套餐档次的默认值（列表接口的 concurrency_defaults）。
+  // 单独设置的并发上限，0 表示按套餐的默认值（列表接口的 concurrency_defaults）。
   max_concurrency: number
   // 取视图时该账号进行中的生成请求数（实时并发占用）；要实时刷新用 /api/admin/live（见 lib/live）。
   in_flight: number
@@ -311,8 +311,6 @@ export interface AccountGroup {
   created_at: number
   updated_at: number
 }
-// Tier 是账号的套餐档次（后端 upstream.Tier*）：上游适配把套餐归到其中一档，认不出时为空（按 pro 取默认并发）。
-export type Tier = 'free' | 'pro' | 'ultra' | ''
 // QuotaWindow 是一个额度窗口：一段时间内能用的量，用完后到重置时间恢复。name 是显示名（如"5 小时""每周"），
 // models 是适用的模型（没有表示全部模型），remaining 是剩余比例（0～1），reset_at 是下次重置（Unix 毫秒），
 // period_ms 是窗口长度；不知道的没有。
@@ -335,15 +333,22 @@ export interface Cooldown {
   until: number
   reason: string
 }
-// TierConcurrency 是按套餐档次的默认并发上限：账号没单独设置时按它的档次取，认不出档次的按 pro。
-export interface TierConcurrency {
-  free: number
-  pro: number
-  ultra: number
+// Concurrency 是账号没单独设置时的并发上限：plans 按账号的套餐（tier）取，没列到的套餐（含还没查到的）用 other。
+export interface Concurrency {
+  plans: Record<string, number>
+  other: number
+}
+// PlanInfo 是上游适配列出的一个套餐：显示名、分组、归到它的上游套餐代码和默认并发上限。
+export interface PlanInfo {
+  id: string
+  name: string
+  group: string
+  codes: string[]
+  concurrency: number
 }
 export interface AccountList {
   accounts: Account[]
-  concurrency_defaults: TierConcurrency
+  concurrency_defaults: Concurrency
   // 避让阈值（百分比）：剩余额度（适用窗口里最紧的）低于它的账号选号时先避开。
   low_quota: number
   // 后台刷新额度的间隔（秒，0 为不刷新），用来提示额度可能已过期。
@@ -654,13 +659,13 @@ export interface HealthBucket {
   caller: number
 }
 // AccountUsage 是一个账号今日的用量；name 是名称（没有时是邮箱或凭据标识），账号已删除时 name、email 为空；plan 是
-// 套餐的显示名（还没查过额度为空），tier 是套餐档次。
+// 套餐的显示名（还没查过额度为空），tier 是套餐 ID。
 export interface AccountUsage {
   account_id: number
   name: string
   email: string
   plan: string
-  tier?: Tier
+  tier?: string
   requests: number
   errors: number
   total_tokens: number
@@ -682,7 +687,9 @@ export interface PoolStatus {
   unsynced: number
   slots: number
   in_flight: number
-  concurrency_defaults: TierConcurrency // 账号没有单独设置时按套餐档次的并发上限
+  // limit_min、limit_max 是能接请求的账号里单个账号并发上限的最小、最大值，没有时为 0。
+  limit_min: number
+  limit_max: number
 }
 // UsageTotals 是全部用量的累计（含已按保留期清理掉的），since 是统计起点。
 export type UsageTotals = UsageSummary & { since: number }
@@ -734,10 +741,9 @@ export interface WarmupState {
 }
 // Scheduling 是调度与容错设置，时长都以秒为单位；quota_refresh 为 0 表示关闭后台刷新，low_quota 是百分比，stream_idle（流式空闲超时）为 0 表示不断开。
 export interface Scheduling {
-  // 按套餐档次的默认并发上限；concurrency 是升级前统一的上限，服务端按 Pro 档写，留给撤销升级后的旧版本。
-  concurrency_free: number
-  concurrency_pro: number
-  concurrency_ultra: number
+  // concurrency_plans 是改过默认并发上限的套餐（套餐 ID 到上限，没列的用套餐的默认值），保存时整个替换；concurrency 是
+  // 没列到的套餐（含还没查到套餐的）的上限。
+  concurrency_plans: Record<string, number>
   concurrency: number
   slot_wait: number
   max_attempts: number
@@ -791,6 +797,8 @@ export type ResetWindow = 'long' | 'short'
 export interface SchedulingResponse {
   settings: Scheduling
   defaults: Scheduling
+  // plans 是上游适配列出的套餐（按套餐设置默认并发上限），没列时为空。
+  plans: PlanInfo[]
 }
 // Warmup 是新号预热与请求节奏设置：间隔用毫秒、号龄用分钟。
 export interface Warmup {

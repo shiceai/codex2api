@@ -5,33 +5,50 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"time"
 
 	"github.com/shiceai/codex2api/internal/pool"
 	"github.com/shiceai/codex2api/internal/relay"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
+
+// planView 是上游适配列出的一个套餐（见 upstream.Plan），管理端按它逐个设置默认并发上限。
+type planView struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Group       string   `json:"group"`
+	Codes       []string `json:"codes"`
+	Concurrency int      `json:"concurrency"`
+}
+
+func planViews(plans []upstream.Plan) []planView {
+	out := make([]planView, 0, len(plans))
+	for _, p := range plans {
+		out = append(out, planView{ID: p.ID, Name: p.Name, Group: p.Group, Codes: nonNil(p.Codes), Concurrency: p.Concurrency})
+	}
+	return out
+}
 
 // schedulingView 是调度与容错设置的读写形态，时长除注明的外都以秒为单位，LowQuota 是百分比。
 type schedulingView struct {
-	// ConcurrencyFree、ConcurrencyPro、ConcurrencyUltra 是按套餐档次的默认并发上限（见 pool.TierConcurrency）。
-	// Concurrency 是升级前统一的上限：读到只有它的设置时三档都用它（见 UnmarshalJSON），保存时写成 Pro 档，
-	// 撤销在线升级后的旧版本照样能读。
-	ConcurrencyFree     int  `json:"concurrency_free"`
-	ConcurrencyPro      int  `json:"concurrency_pro"`
-	ConcurrencyUltra    int  `json:"concurrency_ultra"`
-	Concurrency         int  `json:"concurrency"`
-	SlotWait            int  `json:"slot_wait"`
-	MaxAttempts         int  `json:"max_attempts"`
-	CooldownWait        int  `json:"cooldown_wait"`
-	RateLimitBase       int  `json:"rate_limit_base"`
-	RateLimitMax        int  `json:"rate_limit_max"`
-	ServerErrorCooldown int  `json:"server_error_cooldown"`
-	QuotaRefresh        int  `json:"quota_refresh"`
-	LowQuota            int  `json:"low_quota"`
-	StreamIdle          int  `json:"stream_idle"`
-	RequireProxy        bool `json:"require_proxy"`
+	// ConcurrencyPlans 是改过默认并发上限的套餐（套餐 ID 到上限，没列的用适配给的默认值，见 relay.Policy.Concurrency），
+	// 保存时整个替换；Concurrency 是没列到的套餐（含还没查到套餐的）的上限。升级前按三档（concurrency_free 等）存的设置
+	// 读进 legacy，加载时带到各套餐（见 applyLegacy）。
+	ConcurrencyPlans    map[string]int `json:"concurrency_plans"`
+	Concurrency         int            `json:"concurrency"`
+	SlotWait            int            `json:"slot_wait"`
+	MaxAttempts         int            `json:"max_attempts"`
+	CooldownWait        int            `json:"cooldown_wait"`
+	RateLimitBase       int            `json:"rate_limit_base"`
+	RateLimitMax        int            `json:"rate_limit_max"`
+	ServerErrorCooldown int            `json:"server_error_cooldown"`
+	QuotaRefresh        int            `json:"quota_refresh"`
+	LowQuota            int            `json:"low_quota"`
+	StreamIdle          int            `json:"stream_idle"`
+	RequireProxy        bool           `json:"require_proxy"`
 	// Strategy 是选号方式（pool.Strategy*）。ResetWindow、ResetToleranceMinutes 是重置优先比较的窗口
 	// （pool.ResetWindow*）和容差（分钟，见 pool.ResetFirst），旧库里没有时按默认（长周期、0）。
 	Strategy              string `json:"strategy"`
@@ -68,6 +85,31 @@ type schedulingView struct {
 	ResetCreditAuto         bool `json:"reset_credit_auto"`
 	ResetCreditMaxRemaining int  `json:"reset_credit_max_remaining"`
 	ResetCreditLeadMinutes  int  `json:"reset_credit_lead_minutes"`
+
+	// legacy 是升级前按档次（free、pro、ultra）改过的并发上限（和当时的默认值不同的才有）。
+	legacy map[string]int
+}
+
+// legacyConcurrency 是升级前三档的默认并发上限：和它相同的是没改过的，升级后用套餐的新默认值。
+var legacyConcurrency = map[string]int{"free": 2, "pro": 5, "ultra": 10}
+
+// applyLegacy 把升级前按档次改过的并发上限带到那一档的各个套餐（见 upstream.Plan.Legacy），套餐已经单独设了的不动。
+func (v *schedulingView) applyLegacy(plans []upstream.Plan) {
+	if len(v.legacy) == 0 {
+		return
+	}
+	set := maps.Clone(v.ConcurrencyPlans)
+	if set == nil {
+		set = map[string]int{}
+	}
+	for _, pl := range plans {
+		if n, ok := v.legacy[pl.Legacy]; ok {
+			if _, done := set[pl.ID]; !done {
+				set[pl.ID] = n
+			}
+		}
+	}
+	v.ConcurrencyPlans, v.legacy = set, nil
 }
 
 // schedulingSetting 存在 settings 的 scheduling 键，默认值是 relay.DefaultPolicy。
@@ -85,10 +127,8 @@ func dur(s int) time.Duration { return time.Duration(s) * time.Second }
 
 func schedulingFromPolicy(p relay.Policy) schedulingView {
 	return schedulingView{
-		ConcurrencyFree:         p.Concurrency.Free,
-		ConcurrencyPro:          p.Concurrency.Pro,
-		ConcurrencyUltra:        p.Concurrency.Ultra,
-		Concurrency:             p.Concurrency.Pro,
+		ConcurrencyPlans:        nonNilMap(p.Concurrency.Plans),
+		Concurrency:             p.Concurrency.Other,
 		SlotWait:                secs(p.SlotWait),
 		MaxAttempts:             p.MaxAttempts,
 		CooldownWait:            secs(p.CooldownWait),
@@ -123,6 +163,15 @@ func schedulingFromPolicy(p relay.Policy) schedulingView {
 	}
 }
 
+// nonNilMap 复制一份（不和设置共用），空的在 JSON 里是 {} 而不是 null。
+func nonNilMap(m map[string]int) map[string]int {
+	c := maps.Clone(m)
+	if c == nil {
+		c = map[string]int{}
+	}
+	return c
+}
+
 // nonNil 让空列表在 JSON 里是 [] 而不是 null。
 func nonNil(s []string) []string {
 	if s == nil {
@@ -133,7 +182,7 @@ func nonNil(s []string) []string {
 
 func (v schedulingView) policy() relay.Policy {
 	return relay.Policy{
-		Concurrency:   pool.TierConcurrency{Free: v.ConcurrencyFree, Pro: v.ConcurrencyPro, Ultra: v.ConcurrencyUltra},
+		Concurrency:   pool.Concurrency{Plans: maps.Clone(v.ConcurrencyPlans), Other: v.Concurrency},
 		SlotWait:      dur(v.SlotWait),
 		MaxAttempts:   v.MaxAttempts,
 		CooldownWait:  dur(v.CooldownWait),
@@ -166,21 +215,25 @@ func (v schedulingView) policy() relay.Policy {
 }
 
 // UnmarshalJSON 在已有值上解码，并让 Sticky 和 StickyMode 一致：给了 sticky_mode 时按它设 Sticky；
-// 只有旧的 sticky 时（升级前存的设置）按它换算，开着的是严格（新的默认），关着的是关闭。
+// 只有旧的 sticky 时（升级前存的设置）按它换算，开着的是严格（新的默认），关着的是关闭。给了 concurrency_plans 时整个
+// 替换（不和已有的合并）；没给、只有升级前的三档时把改过的记进 legacy。
 func (v *schedulingView) UnmarshalJSON(b []byte) error {
 	type plain schedulingView
 	var given struct {
-		Sticky           *bool   `json:"sticky"`
-		StickyMode       *string `json:"sticky_mode"`
-		Concurrency      *int    `json:"concurrency"`
-		ConcurrencyFree  *int    `json:"concurrency_free"`
-		ConcurrencyPro   *int    `json:"concurrency_pro"`
-		ConcurrencyUltra *int    `json:"concurrency_ultra"`
-	}
-	if err := json.Unmarshal(b, (*plain)(v)); err != nil {
-		return err
+		Sticky           *bool           `json:"sticky"`
+		StickyMode       *string         `json:"sticky_mode"`
+		ConcurrencyPlans json.RawMessage `json:"concurrency_plans"`
+		ConcurrencyFree  *int            `json:"concurrency_free"`
+		ConcurrencyPro   *int            `json:"concurrency_pro"`
+		ConcurrencyUltra *int            `json:"concurrency_ultra"`
 	}
 	if err := json.Unmarshal(b, &given); err != nil {
+		return err
+	}
+	if given.ConcurrencyPlans != nil {
+		v.ConcurrencyPlans = nil
+	}
+	if err := json.Unmarshal(b, (*plain)(v)); err != nil {
 		return err
 	}
 	switch {
@@ -191,11 +244,16 @@ func (v *schedulingView) UnmarshalJSON(b []byte) error {
 	case given.Sticky != nil:
 		v.StickyMode = relay.StickyOff
 	}
-	// 只给了统一的并发上限（升级前存的设置，或只改这一项的旧客户端）：三档都用它，升级不改变行为。
-	if given.Concurrency != nil && given.ConcurrencyFree == nil && given.ConcurrencyPro == nil && given.ConcurrencyUltra == nil {
-		v.ConcurrencyFree, v.ConcurrencyPro, v.ConcurrencyUltra = *given.Concurrency, *given.Concurrency, *given.Concurrency
+	if given.ConcurrencyPlans == nil {
+		for tier, n := range map[string]*int{"free": given.ConcurrencyFree, "pro": given.ConcurrencyPro, "ultra": given.ConcurrencyUltra} {
+			if n != nil && *n != legacyConcurrency[tier] && *n >= 1 && *n <= 64 {
+				if v.legacy == nil {
+					v.legacy = map[string]int{}
+				}
+				v.legacy[tier] = *n
+			}
+		}
 	}
-	v.Concurrency = v.ConcurrencyPro
 	return nil
 }
 
@@ -209,9 +267,7 @@ func (v schedulingView) validate() error {
 		val      int
 		min, max int
 	}{
-		{"concurrency_free", v.ConcurrencyFree, 1, 64},
-		{"concurrency_pro", v.ConcurrencyPro, 1, 64},
-		{"concurrency_ultra", v.ConcurrencyUltra, 1, 64},
+		{"concurrency", v.Concurrency, 1, 64},
 		{"slot_wait", v.SlotWait, 0, 120},
 		{"max_attempts", v.MaxAttempts, 1, 10},
 		{"cooldown_wait", v.CooldownWait, 0, 120},
@@ -231,6 +287,17 @@ func (v schedulingView) validate() error {
 	for _, c := range checks {
 		if c.val < c.min || c.val > c.max {
 			return fmt.Errorf("%s must be between %d and %d", c.name, c.min, c.max)
+		}
+	}
+	if len(v.ConcurrencyPlans) > 100 {
+		return fmt.Errorf("concurrency_plans has too many plans")
+	}
+	for id, n := range v.ConcurrencyPlans {
+		if id == "" || len(id) > 64 {
+			return fmt.Errorf("concurrency_plans has an invalid plan id")
+		}
+		if n < 1 || n > 64 {
+			return fmt.Errorf("concurrency_plans.%s must be between 1 and 64", id)
 		}
 	}
 	switch v.Strategy {
@@ -269,6 +336,7 @@ func (s *Service) loadScheduling(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	v.applyLegacy(s.relay.Plans())
 	s.relay.SetPolicy(v.policy())
 	return nil
 }
@@ -277,6 +345,7 @@ func (s *Service) adminGetScheduling(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"settings": schedulingFromPolicy(s.relay.Policy()),
 		"defaults": schedulingSetting.defaults(),
+		"plans":    planViews(s.relay.Plans()),
 	})
 }
 

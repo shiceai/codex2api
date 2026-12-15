@@ -6,7 +6,7 @@ import AccountGroupPicker from './AccountGroupPicker.vue'
 import AccountTagsPicker from './AccountTagsPicker.vue'
 import { cn, fmtAgo, fmtDuration, fmtNum, fmtShortTime, fmtSpan, fmtTime } from '@/lib/utils'
 import { quotaStale } from '@/lib/quota'
-import { accountLabel, planExpiry, tierLabel } from '@/lib/plan'
+import { accountLabel, planExpiry } from '@/lib/plan'
 import { fmtCost } from '@/lib/cost'
 import { resultLabel } from '@/lib/usage'
 import { Button } from '@/components/ui/button'
@@ -33,8 +33,9 @@ const account = defineModel<Account | null>('account', { required: true })
 const props = defineProps<{
   lowQuota: number
   quotaRefresh: number
-  // defaultConcurrency 是账号套餐档次的默认并发上限（账号没单独设置时用它）。
+  // defaultConcurrency 是账号套餐的默认并发上限（账号没单独设置时用它），follow 是跟随它的写法（见 followDefault）。
   defaultConcurrency: number
+  follow: string
   inFlight: number
   // warmup 是新号预热的情况（预热中并发上限被压低），没在预热时为空。
   warmup?: WarmupState
@@ -109,7 +110,7 @@ function fmtRate(success: number, attempts: number): string {
 const concurrencyText = computed(() =>
   shown.value?.max_concurrency
     ? String(shown.value.max_concurrency)
-    : `${props.defaultConcurrency}（跟随 ${tierLabel(shown.value?.tier)} 默认）`,
+    : `${props.defaultConcurrency}（${props.follow}）`,
 )
 </script>
 
@@ -260,7 +261,7 @@ const concurrencyText = computed(() =>
                     :in-flight="inFlight"
                     :limit="warmup?.limit ?? (shown.max_concurrency || defaultConcurrency)"
                     :default-concurrency="defaultConcurrency"
-                    :tier="shown.tier"
+                    :follow="follow"
                     :warmup="warmup"
                     class="-ml-1.5"
                     @changed="emit('changed')"

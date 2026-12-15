@@ -11,7 +11,7 @@ import (
 // setReset 把账号的剩余额度比例和重置时间写进额度快照，然后重新加载。
 func (f *fixture) setReset(id int64, _ string, remaining float64, reset time.Time) {
 	f.t.Helper()
-	f.setQuota(id, upstream.TierPro, remaining, reset)
+	f.setQuota(id, "pro", remaining, reset)
 }
 
 // 失败率按 alpha 计入，不再有结果时每 15 分钟减半；首字延迟取平滑值。
@@ -135,8 +135,8 @@ func TestResetFirstWindow(t *testing.T) {
 		return upstream.QuotaWindow{Name: name, Remaining: left, Reset: now.Add(reset), Period: period}
 	}
 	// A 的 5 小时窗口剩得最少、2 小时后重置；B 的每周额度明天重置、还剩 40%。
-	f.setWindows(a, upstream.TierPro, window("5 小时", 5*time.Hour, 0.2, 2*time.Hour), window("每周", week, 0.7, 6*24*time.Hour))
-	f.setWindows(b, upstream.TierPro, window("5 小时", 5*time.Hour, 0.9, 4*time.Hour), window("每周", week, 0.4, 24*time.Hour))
+	f.setWindows(a, "pro", window("5 小时", 5*time.Hour, 0.2, 2*time.Hour), window("每周", week, 0.7, 6*24*time.Hour))
+	f.setWindows(b, "pro", window("5 小时", 5*time.Hour, 0.9, 4*time.Hour), window("每周", week, 0.4, 24*time.Hour))
 	f.pool.SetStrategy(StrategyResetFirst)
 
 	if got := f.selectIDs("m", 3); got[b] != 3 {
@@ -147,7 +147,7 @@ func TestResetFirstWindow(t *testing.T) {
 		t.Fatalf("按短周期应选 5 小时额度先重置的 a：%v", got)
 	}
 	// B 的每周窗口没用过：不拿 5 小时窗口凑，排在后面。
-	f.setWindows(b, upstream.TierPro, window("5 小时", 5*time.Hour, 0.9, 4*time.Hour), window("每周", week, 1, 24*time.Hour))
+	f.setWindows(b, "pro", window("5 小时", 5*time.Hour, 0.9, 4*time.Hour), window("每周", week, 1, 24*time.Hour))
 	f.pool.SetResetFirst(ResetFirst{Window: ResetWindowLong})
 	if got := f.selectIDs("m", 3); got[a] != 3 {
 		t.Fatalf("b 的每周额度没用过，应选 a：%v", got)
@@ -163,7 +163,7 @@ func TestResetFirstTolerance(t *testing.T) {
 	now := time.Now()
 	week := 7 * 24 * time.Hour
 	set := func(id int64, left float64, reset time.Duration) {
-		f.setWindows(id, upstream.TierPro, upstream.QuotaWindow{Name: "每周", Remaining: left, Reset: now.Add(reset), Period: week})
+		f.setWindows(id, "pro", upstream.QuotaWindow{Name: "每周", Remaining: left, Reset: now.Add(reset), Period: week})
 	}
 	set(a, 0.3, 10*time.Hour)
 	set(b, 0.6, 10*time.Hour+17*time.Minute)

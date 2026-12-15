@@ -15,10 +15,10 @@ import {
   type ClientProfiles,
   type Proxy,
   type RecheckResult,
-  type TierConcurrency,
+  type Concurrency,
   type WarmupState,
 } from '@/api/client'
-import { accountLabel, tierDefault } from '@/lib/plan'
+import { accountLabel, followDefault, planDefault } from '@/lib/plan'
 import { fmtAgo } from '@/lib/utils'
 import { allTags, fetchGroups, hasTag } from '@/lib/groups'
 import { modelCount, modelOptions, resolvable } from '@/lib/models'
@@ -91,9 +91,10 @@ const live = useLive()
 function inFlightOf(a: Account): number {
   return live.loaded.value ? (live.inFlight.value[String(a.id)] ?? 0) : (a.in_flight ?? 0)
 }
-// 按套餐档次的默认并发上限（设置页 → 账号调度），账号没单独设置时按它的档次取（defaultFor）。
-const concurrencyDefaults = ref<TierConcurrency>({ free: 0, pro: 0, ultra: 0 })
-const defaultFor = (a: Account) => tierDefault(concurrencyDefaults.value, a.tier)
+// 按套餐的默认并发上限（设置页 → 账号调度），账号没单独设置时按它的套餐取（defaultFor），followOf 是跟随它的写法。
+const concurrencyDefaults = ref<Concurrency>({ plans: {}, other: 0 })
+const defaultFor = (a: Account) => planDefault(concurrencyDefaults.value, a.tier)
+const followOf = (a: Account) => followDefault(concurrencyDefaults.value, a)
 // 账号此刻的新号预热情况：/live 取到后以它为准（不在表里就是没在预热），还没取到时用列表里带的快照。
 function warmupOf(a: Account): WarmupState | undefined {
   return live.loaded.value ? live.warmup.value[String(a.id)] : a.warmup
@@ -581,7 +582,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
                 :in-flight="inFlightOf(a)"
                 :limit="limitOf(a)"
                 :default-concurrency="defaultFor(a)"
-                :tier="a.tier"
+                :follow="followOf(a)"
                 :warmup="warmupOf(a)"
                 @changed="load"
               >
@@ -686,7 +687,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
                   :in-flight="inFlightOf(a)"
                   :limit="limitOf(a)"
                   :default-concurrency="defaultFor(a)"
-                  :tier="a.tier"
+                  :follow="followOf(a)"
                   :warmup="warmupOf(a)"
                   @changed="load"
                 />
@@ -792,6 +793,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
       :low-quota="lowQuota"
       :quota-refresh="quotaRefresh"
       :default-concurrency="detail ? defaultFor(detail) : 0"
+      :follow="detail ? followOf(detail) : ''"
       :in-flight="detail ? inFlightOf(detail) : 0"
       :warmup="detail ? warmupOf(detail) : undefined"
       :syncing="!!detail && busy === detail.id"

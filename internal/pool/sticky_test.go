@@ -4,8 +4,6 @@ import (
 	"context"
 	"testing"
 	"time"
-
-	"github.com/shiceai/codex2api/internal/upstream"
 )
 
 // 严格粘性：优先账号并发已满时先等它的名额，不借别的账号；等不到再借。不等时（waitPrefer 为 false）直接借。
@@ -69,7 +67,7 @@ func TestRecoverable(t *testing.T) {
 	f.cooldown(ids["long"], "claude-haiku-4.5", time.Hour)
 	f.pool.Pause(ids["paused"], time.Now().Add(time.Minute))
 	f.pool.Pause(ids["pausedLong"], time.Now().Add(time.Hour))
-	f.setQuota(ids["low"], upstream.TierPro, 0.05, time.Now().Add(time.Hour))
+	f.setQuota(ids["low"], "pro", 0.05, time.Now().Add(time.Hour))
 	f.pool.SetLowQuota(0.1)
 
 	want := map[string]bool{"ok": true, "short": true, "long": false, "paused": true, "pausedLong": false, "low": false}

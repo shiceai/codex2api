@@ -22,7 +22,7 @@ func TestRefreshQuotas(t *testing.T) {
 	e.up.SetCatalog("a", "m1", "m2", "m3")
 	reset := time.Now().Add(3 * time.Hour).Truncate(time.Millisecond)
 	e.up.SetQuota("a", mockupstream.Window{Name: "5 小时", Remaining: 0.6, Reset: reset, Period: 5 * time.Hour})
-	e.up.SetPlan("a", mockupstream.Plan{Name: "Mock Max", Tier: upstream.TierUltra})
+	e.up.SetPlan("a", mockupstream.Plan{Name: "Mock Max", Tier: mockupstream.PlanMax})
 	id := e.ids["a"]
 
 	// 撞了额度耗尽的冷却，随后查到的额度还有剩余，冷却提前解除。
@@ -47,7 +47,7 @@ func TestRefreshQuotas(t *testing.T) {
 		t.Fatalf("models not refreshed: %+v", models)
 	}
 	q0 := upstream.UnmarshalQuota(a.QuotaJSON)
-	if len(q0) != 1 || q0[0].Remaining != 0.6 || !q0[0].Reset.Equal(reset) || a.Plan != "Mock Max" || a.Tier != upstream.TierUltra {
+	if len(q0) != 1 || q0[0].Remaining != 0.6 || !q0[0].Reset.Equal(reset) || a.Plan != "Mock Max" || a.Tier != mockupstream.PlanMax {
 		t.Fatalf("quota not saved: %s %q %q", a.QuotaJSON, a.Plan, a.Tier)
 	}
 	if a.ModelsRefreshedAt == 0 || a.QuotaRefreshedAt == 0 {
@@ -58,7 +58,7 @@ func TestRefreshQuotas(t *testing.T) {
 	}
 	// 号池已重新加载，选号能看到新额度和档次。
 	acc := e.relay.pool.Accounts()[0]
-	if left, ok := acc.QuotaLeft("m1"); !ok || left != 0.6 || acc.Tier != upstream.TierUltra || e.relay.pool.Limit(acc) != 10 {
+	if left, ok := acc.QuotaLeft("m1"); !ok || left != 0.6 || acc.Tier != mockupstream.PlanMax || e.relay.pool.Limit(acc) != 10 {
 		t.Fatalf("pool not reloaded: %v %v %q", left, ok, acc.Tier)
 	}
 
@@ -221,7 +221,7 @@ func TestRefreshPlanExpiry(t *testing.T) {
 	events := e.collectEvents()
 	id := e.ids["a"]
 	expires := time.Now().Add(72 * time.Hour).Truncate(time.Millisecond)
-	e.up.SetPlan("a", mockupstream.Plan{Name: "Mock Plus", Tier: upstream.TierPro, Expires: expires})
+	e.up.SetPlan("a", mockupstream.Plan{Name: "Mock Plus", Tier: mockupstream.PlanPro, Expires: expires})
 	refresh := func() {
 		t.Helper()
 		a, err := e.store.GetAccount(ctx, e.enc, id)
@@ -234,7 +234,7 @@ func TestRefreshPlanExpiry(t *testing.T) {
 	}
 	refresh()
 	a, _ := e.store.GetAccount(ctx, e.enc, id)
-	if a.Tier != upstream.TierPro || a.PlanExpiresAt != expires.UnixMilli() {
+	if a.Tier != mockupstream.PlanPro || a.PlanExpiresAt != expires.UnixMilli() {
 		t.Fatalf("after refresh: tier %q expires %d", a.Tier, a.PlanExpiresAt)
 	}
 	if got := events.of(EventPlanExpired); len(got) != 0 {
@@ -258,7 +258,7 @@ func TestRefreshPlanExpiry(t *testing.T) {
 	}
 
 	// 停用的账号降级不报。
-	e.up.SetPlan("a", mockupstream.Plan{Name: "Mock Plus", Tier: upstream.TierPro})
+	e.up.SetPlan("a", mockupstream.Plan{Name: "Mock Plus", Tier: mockupstream.PlanPro})
 	refresh()
 	if err := e.store.SetAccountStatus(ctx, id, store.StatusDisabled, ""); err != nil {
 		t.Fatal(err)

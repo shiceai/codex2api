@@ -116,10 +116,14 @@ func TestSchedulingSettings(t *testing.T) {
 	var got struct {
 		Settings schedulingView `json:"settings"`
 		Defaults schedulingView `json:"defaults"`
+		Plans    []planView     `json:"plans"`
 	}
 	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/settings/scheduling", nil, ""), &got)
-	if !reflect.DeepEqual(got.Settings, got.Defaults) || got.Defaults.ConcurrencyFree != 2 || got.Defaults.ConcurrencyPro != 5 ||
-		got.Defaults.ConcurrencyUltra != 10 || got.Defaults.Concurrency != 5 ||
+	if len(got.Plans) != 3 || !reflect.DeepEqual(got.Plans[2], planView{ID: "ultra", Name: "Mock Max", Group: "模拟", Codes: []string{"ultra"}, Concurrency: 10}) {
+		t.Fatalf("应列出适配的套餐：%+v", got.Plans)
+	}
+	if !reflect.DeepEqual(got.Settings, got.Defaults) || len(got.Defaults.ConcurrencyPlans) != 0 || got.Defaults.ConcurrencyPlans == nil ||
+		got.Defaults.Concurrency != 5 ||
 		got.Defaults.QuotaRefresh != 900 || got.Defaults.LowQuota != 10 || got.Defaults.Strategy != pool.StrategyRoundRobin ||
 		got.Defaults.ResetWindow != pool.ResetWindowLong || got.Defaults.ResetToleranceMinutes != 0 ||
 		!got.Defaults.TimezoneRewrite || got.Defaults.TimezoneDefault != "" {
@@ -129,8 +133,9 @@ func TestSchedulingSettings(t *testing.T) {
 	for _, bad := range []string{
 		`{"concurrency":0}`,
 		`{"concurrency":65}`,
-		`{"concurrency_free":0}`,
-		`{"concurrency_ultra":65}`,
+		`{"concurrency_plans":{"pro":0}}`,
+		`{"concurrency_plans":{"pro":65}}`,
+		`{"concurrency_plans":{"":5}}`,
 		`{"rate_limit_base":120,"rate_limit_max":60}`,
 		`{"max_attempts":11}`,
 		`{"quota_refresh":60}`,
@@ -152,13 +157,11 @@ func TestSchedulingSettings(t *testing.T) {
 		`{"concurrency":4,"server_error_cooldown":0,"quota_refresh":0,"low_quota":20,"strategy":"smart","timezone_default":"Asia/Tokyo",`+
 			`"reset_window":"short","reset_tolerance_minutes":90}`)
 	decode(t, resp, &got)
-	// 只给统一的并发上限（旧客户端、升级前存的设置）：三档都用它。
-	if got.Settings.ConcurrencyFree != 4 || got.Settings.ConcurrencyPro != 4 || got.Settings.ConcurrencyUltra != 4 || got.Settings.Concurrency != 4 ||
-		got.Settings.ServerErrorCooldown != 0 || got.Settings.MaxAttempts != 3 {
+	if got.Settings.Concurrency != 4 || len(got.Settings.ConcurrencyPlans) != 0 || got.Settings.ServerErrorCooldown != 0 || got.Settings.MaxAttempts != 3 {
 		t.Fatalf("应只改给出的字段：%+v", got.Settings)
 	}
 	p := svc.relay.Policy()
-	if p.Concurrency != pool.UniformConcurrency(4) || p.ServerErrorCooldown != 0 || p.QuotaRefresh != 0 || p.LowQuota != 0.2 || p.Strategy != pool.StrategySmart ||
+	if !reflect.DeepEqual(p.Concurrency, pool.Concurrency{Plans: map[string]int{}, Other: 4}) || p.ServerErrorCooldown != 0 || p.QuotaRefresh != 0 || p.LowQuota != 0.2 || p.Strategy != pool.StrategySmart ||
 		!p.TimezoneRewrite || p.TimezoneDefault != "Asia/Tokyo" ||
 		p.ResetFirst != (pool.ResetFirst{Window: pool.ResetWindowShort, Tolerance: 90 * time.Minute}) {
 		t.Fatalf("修改应立即生效：%+v", p)
@@ -170,24 +173,48 @@ func TestSchedulingSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer other.Close(context.Background())
-	if p := other.relay.Policy(); p.Concurrency != pool.UniformConcurrency(4) {
+	if p := other.relay.Policy(); p.Concurrency.Other != 4 || len(p.Concurrency.Plans) != 0 {
 		t.Fatalf("重启后应从库加载：%+v", p)
 	}
 
-	// 按档次分别设置：统一的上限跟着写成 Pro 档（撤销升级后的旧版本读它），重启后照样生效。
-	resp = doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil, `{"concurrency_free":3,"concurrency_pro":8,"concurrency_ultra":16}`)
+	// 按套餐设置：给出的整个替换（不和原来的合并），生效的上限叠在适配的默认值上，重启后照样生效。
+	resp = doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil, `{"concurrency_plans":{"free":3,"ultra":16}}`)
 	decode(t, resp, &got)
-	want := pool.TierConcurrency{Free: 3, Pro: 8, Ultra: 16}
-	if got.Settings.Concurrency != 8 || svc.relay.Policy().Concurrency != want {
-		t.Fatalf("按档次设置：%+v %+v", got.Settings, svc.relay.Policy().Concurrency)
+	resp = doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil, `{"concurrency_plans":{"ultra":12,"gone":9}}`)
+	decode(t, resp, &got)
+	want := pool.Concurrency{Plans: map[string]int{"free": 2, "pro": 5, "ultra": 12}, Other: 4}
+	if !reflect.DeepEqual(got.Settings.ConcurrencyPlans, map[string]int{"ultra": 12, "gone": 9}) || !reflect.DeepEqual(svc.relay.ConcurrencyDefaults(), want) {
+		t.Fatalf("按套餐设置：%+v %+v", got.Settings, svc.relay.ConcurrencyDefaults())
 	}
 	again, err := NewService(context.Background(), svc.cfg, st, svc.enc, svc.relay.Upstream())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer again.Close(context.Background())
-	if p := again.relay.Policy(); p.Concurrency != want {
-		t.Fatalf("重启后按档次的上限应从库加载：%+v", p.Concurrency)
+	if c := again.relay.ConcurrencyDefaults(); !reflect.DeepEqual(c, want) {
+		t.Fatalf("重启后按套餐的上限应从库加载：%+v", c)
+	}
+}
+
+// 升级前按三档存的并发上限：改过的带到那一档的各个套餐，没改过的（和当时的默认值相同）用套餐的新默认值；
+// 统一的上限成为其他套餐的上限。
+func TestSchedulingLegacyConcurrency(t *testing.T) {
+	svc, st := newTestService(t)
+	ctx := context.Background()
+	if err := st.SetSetting(ctx, "scheduling", `{"concurrency_free":3,"concurrency_pro":5,"concurrency_ultra":20,"concurrency":5}`); err != nil {
+		t.Fatal(err)
+	}
+	other, err := NewService(ctx, svc.cfg, st, svc.enc, svc.relay.Upstream())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close(ctx)
+	want := pool.Concurrency{Plans: map[string]int{"free": 3, "pro": 5, "ultra": 20}, Other: 5}
+	if c := other.relay.ConcurrencyDefaults(); !reflect.DeepEqual(c, want) {
+		t.Fatalf("升级前的三档应带到套餐：%+v", c)
+	}
+	if p := other.relay.Policy().Concurrency.Plans; !reflect.DeepEqual(p, map[string]int{"free": 3, "ultra": 20}) {
+		t.Fatalf("只记改过的：%+v", p)
 	}
 }
 
@@ -244,15 +271,16 @@ func TestAccountSettings(t *testing.T) {
 	importAndKey(t, srv)
 
 	var list struct {
-		Accounts            []accountView        `json:"accounts"`
-		ConcurrencyDefaults pool.TierConcurrency `json:"concurrency_defaults"`
+		Accounts            []accountView    `json:"accounts"`
+		ConcurrencyDefaults pool.Concurrency `json:"concurrency_defaults"`
 	}
 	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/accounts", nil, ""), &list)
-	if list.ConcurrencyDefaults != pool.DefaultConcurrency || list.Accounts[0].MaxConcurrency != 0 {
-		t.Fatalf("默认应跟随按档次的默认值：%+v", list)
+	wantDefaults := pool.Concurrency{Plans: map[string]int{"free": 2, "pro": 5, "ultra": 10}, Other: 5}
+	if !reflect.DeepEqual(list.ConcurrencyDefaults, wantDefaults) || list.Accounts[0].MaxConcurrency != 0 || list.Accounts[0].Tier != "pro" {
+		t.Fatalf("默认应跟随按套餐的默认值：%+v", list)
 	}
-	if limit := svc.relay.ConcurrencyLimit(list.Accounts[0].ID); limit != pool.DefaultConcurrency.Pro {
-		t.Fatalf("Pro 账号应按 Pro 档的默认值 %d，实际 %d", pool.DefaultConcurrency.Pro, limit)
+	if limit := svc.relay.ConcurrencyLimit(list.Accounts[0].ID); limit != 5 {
+		t.Fatalf("Mock Pro 账号应按它的默认值 5，实际 %d", limit)
 	}
 	id := strconv.FormatInt(list.Accounts[0].ID, 10)
 
@@ -279,7 +307,7 @@ func TestAccountSettings(t *testing.T) {
 		}
 	}
 	decode(t, doReq(t, srv, http.MethodPut, "/api/admin/accounts/"+id+"/settings", nil, `{"max_concurrency":0}`), &updated)
-	if updated.Account.MaxConcurrency != 0 || svc.relay.ConcurrencyLimit(list.Accounts[0].ID) != pool.DefaultConcurrency.Pro {
+	if updated.Account.MaxConcurrency != 0 || svc.relay.ConcurrencyLimit(list.Accounts[0].ID) != 5 {
 		t.Fatalf("设回 0 应跟随全局：%+v", updated.Account)
 	}
 }

@@ -22,7 +22,7 @@ type Account struct {
 	Identity       string
 	Credential     string
 	CredentialHint string
-	// Plan 是套餐的显示名，Tier 是套餐档次（free、pro、ultra），不知道时为空。
+	// Plan 是套餐的显示名，Tier 是套餐 ID（见 upstream.PlanLister），不知道时为空。
 	Plan           string
 	Tier           string
 	PlanExpiresAt  int64  // 订阅的到期时间（Unix 毫秒，付费套餐当前周期的结束），不知道时为 0

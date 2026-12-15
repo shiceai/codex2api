@@ -346,7 +346,7 @@ func TestPreferAccount(t *testing.T) {
 		t.Fatalf("busy: %d %q", l.Account.ID, l.Affinity)
 	}
 	held.Release()
-	f.pool.SetDefaultConcurrency(DefaultConcurrency)
+	f.pool.SetDefaultConcurrency(UniformConcurrency(DefaultOtherConcurrency))
 
 	f.pool.SetLowQuota(0.1)
 	f.setLeft(b, 0.05)

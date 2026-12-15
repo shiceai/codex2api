@@ -65,7 +65,7 @@ func TestPlanAlertNotify(t *testing.T) {
 		t.Fatalf("新增渠道失败：%d", resp.StatusCode)
 	}
 	expires := time.Now().Add(36 * time.Hour).Truncate(time.Millisecond)
-	up.SetPlan("tok_plan", mockupstream.Plan{Name: "Mock Plus", Tier: upstream.TierPro, Expires: expires})
+	up.SetPlan("tok_plan", mockupstream.Plan{Name: "Mock Plus", Tier: mockupstream.PlanPro, Expires: expires})
 	id := importTestAccount(t, srv, "tok_plan")
 	if titles := hook.waitTitles(t, 1); len(titles) != 1 || titles[0] != "账号订阅快到期" {
 		t.Fatalf("expiring alert: %v", titles)

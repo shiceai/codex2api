@@ -76,7 +76,8 @@ const (
 // Snapshot 是账号在上游的快照。Models、Quota 为 nil 表示这次没取（或上游没给），通用层保留旧的。
 type Snapshot struct {
 	Email string
-	// Plan 是套餐的显示名，Tier 是套餐档次（TierFree 等），决定没单独设置时的并发上限；不知道时为空。
+	// Plan 是套餐的显示名，Tier 是套餐 ID（适配列出的套餐之一，见 PlanLister；免费套餐是 TierFree），决定没单独设置时
+	// 的并发上限；不知道或没列出的套餐为空。
 	Plan string
 	Tier string
 	// PlanExpires 是订阅的到期时间（付费套餐当前周期的结束），不知道时为零值。通用层据此在账号页标出快到期的账号、
@@ -92,12 +93,43 @@ type Snapshot struct {
 	ResetCredits *int
 }
 
-// 套餐档次：通用层按档次取默认并发上限，适配把上游的套餐归到其中一档。
+// TierFree 是免费套餐的 ID（见 Snapshot.Tier）：通用层据此认出降成免费的账号、不提醒免费账号的订阅到期。
+const TierFree = "free"
+
+// TierPro、TierUltra 是以前的套餐档次，上游适配改成列出套餐（PlanLister）后删掉。
 const (
-	TierFree  = "free"
 	TierPro   = "pro"
 	TierUltra = "ultra"
 )
+
+// Plan 是适配列出的一个套餐：账号没单独设置并发上限时按套餐取默认值，管理端按套餐逐个设置。
+type Plan struct {
+	// ID 是套餐 ID（Snapshot.Tier 填它），Name 是显示名，Group 是管理端分组显示的组名。
+	ID    string
+	Name  string
+	Group string
+	// Codes 是归到这个套餐的上游套餐代码，管理端说明里列出。
+	Codes []string
+	// Concurrency 是默认并发上限。
+	Concurrency int
+	// Legacy 是这个套餐以前归到的档次（free、pro、ultra）：升级前按三档改过的并发上限带到这一档的各个套餐。新加的套餐
+	// 为空。
+	Legacy string
+}
+
+// PlanLister 是适配可以另外实现的接口：按套餐分别设置默认并发上限。不实现时所有账号用"其他套餐"的上限。
+type PlanLister interface {
+	// Plans 按管理端显示的顺序列出套餐。
+	Plans() []Plan
+}
+
+// Plans 返回适配列出的套餐，没实现 PlanLister 时为 nil。
+func Plans(up Upstream) []Plan {
+	if l, ok := up.(PlanLister); ok {
+		return l.Plans()
+	}
+	return nil
+}
 
 // Model 是模型目录里的一个模型。目录按适配推荐的顺序排，第一个是账号检测默认用的模型（便宜、快）。
 type Model struct {

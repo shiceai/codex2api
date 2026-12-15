@@ -1,14 +1,15 @@
-// 账号套餐和档次的写法：账号页的套餐标签、并发设置、概览的账号区共用。
-import type { Account, Tier, TierConcurrency } from '@/api/client'
+// 账号套餐的写法：账号页的套餐标签、并发设置、概览的账号区共用。
+import type { Account, Concurrency } from '@/api/client'
 
-// tierLabel 是按档次的设置（如默认并发上限）里账号所属的档次名称：认不出档次的按 Pro。
-export function tierLabel(tier: Tier | undefined): string {
-  return tier === 'free' ? 'Free' : tier === 'ultra' ? 'Ultra' : 'Pro'
+// planDefault 返回账号没单独设置时按套餐的默认并发上限：套餐（tier）有单独的上限时用它，其余用其他套餐的（和后端
+// pool.Concurrency.For 一致）。
+export function planDefault(defaults: Concurrency, tier: string | undefined): number {
+  return (tier && defaults.plans[tier]) || defaults.other
 }
 
-// tierDefault 返回账号没单独设置时按套餐档次的默认并发上限，认不出档次的按 Pro（和后端 pool.TierConcurrency.For 一致）。
-export function tierDefault(defaults: TierConcurrency, tier: Tier | undefined): number {
-  return tier === 'free' ? defaults.free : tier === 'ultra' ? defaults.ultra : defaults.pro
+// followDefault 是账号跟随的默认并发上限的写法，如"跟随 Pro 100 默认"；套餐没有单独的上限时是"跟随其他套餐默认"。
+export function followDefault(defaults: Concurrency, a: Pick<Account, 'plan' | 'tier'>): string {
+  return a.tier && defaults.plans[a.tier] && a.plan ? `跟随 ${a.plan} 默认` : '跟随其他套餐默认'
 }
 
 const dayMs = 24 * 3600 * 1000

@@ -47,32 +47,42 @@ func (e *UnavailableError) Error() string {
 // Is 让 errors.Is(err, ErrNoAccount) 成立。
 func (e *UnavailableError) Is(target error) bool { return target == ErrNoAccount }
 
-// TierConcurrency 是按套餐档次（upstream.Tier*）的默认并发上限：账号没单独设置时按它的档次取，不知道档次的
-// （还没查过额度等）按 Pro。
-type TierConcurrency struct {
-	Free  int `json:"free"`
-	Pro   int `json:"pro"`
-	Ultra int `json:"ultra"`
+// Concurrency 是账号没单独设置时的默认并发上限：按账号的套餐（Account.Tier，见 upstream.PlanLister）取 Plans 里的值，
+// 没列到的套餐（含还没查到套餐的）用 Other。
+type Concurrency struct {
+	Plans map[string]int `json:"plans"`
+	Other int            `json:"other"`
 }
 
-// For 返回某档次（upstream.Tier*）的默认上限，认不出的按 Pro。
-func (c TierConcurrency) For(tier string) int {
-	switch tier {
-	case upstream.TierFree:
-		return c.Free
-	case upstream.TierUltra:
-		return c.Ultra
+// For 返回某套餐的默认上限。
+func (c Concurrency) For(plan string) int {
+	if n := c.Plans[plan]; n > 0 {
+		return n
 	}
-	return c.Pro
+	return c.Other
 }
 
-// UniformConcurrency 返回三档相同的默认上限。
-func UniformConcurrency(n int) TierConcurrency {
-	return TierConcurrency{Free: n, Pro: n, Ultra: n}
+// UniformConcurrency 返回所有套餐相同的默认上限。
+func UniformConcurrency(n int) Concurrency {
+	return Concurrency{Other: n}
 }
 
-// DefaultConcurrency 是新安装时按档次的默认并发上限，可由 SetDefaultConcurrency 修改。
-var DefaultConcurrency = TierConcurrency{Free: 2, Pro: 5, Ultra: 10}
+// DefaultOtherConcurrency 是没列到的套餐的默认并发上限。
+const DefaultOtherConcurrency = 5
+
+// PlanConcurrency 返回生效的默认上限：适配列出的各套餐用 set.Plans 里设了的值，没设的用适配给的默认值；其他套餐用
+// set.Other。set.Plans 里不是适配列出的套餐忽略。
+func PlanConcurrency(plans []upstream.Plan, set Concurrency) Concurrency {
+	c := Concurrency{Plans: make(map[string]int, len(plans)), Other: set.Other}
+	for _, pl := range plans {
+		n := pl.Concurrency
+		if v := set.Plans[pl.ID]; v > 0 {
+			n = v
+		}
+		c.Plans[pl.ID] = n
+	}
+	return c
+}
 
 // strikeReset：距离上一次瞬时限流超过这么久，连续次数从头算。
 const strikeReset = 10 * time.Minute
@@ -291,7 +301,7 @@ type Pool struct {
 	natives map[string]json.RawMessage
 
 	cursor       atomic.Uint64
-	defaultLimit atomic.Pointer[TierConcurrency]
+	defaultLimit atomic.Pointer[Concurrency]
 	// lowQuota 是避让阈值（math.Float64bits 存的比例）：剩余额度低于它的账号先不选，0 表示不避让。
 	lowQuota atomic.Uint64
 	// requireProxy 为 true 时没绑定代理的账号不参与调度。
@@ -331,8 +341,7 @@ func New(st *store.Store, enc store.Encryptor) *Pool {
 		success:   map[int64]int{},
 		nextFree:  map[int64]time.Time{},
 	}
-	defaults := DefaultConcurrency
-	p.defaultLimit.Store(&defaults)
+	p.defaultLimit.Store(&Concurrency{Other: DefaultOtherConcurrency})
 	return p
 }
 
@@ -440,9 +449,9 @@ type candidate struct {
 	model   string
 }
 
-// SetDefaultConcurrency 设置账号没有单独设置时按档次的并发上限，立即生效。有一档不是正数时不改。
-func (p *Pool) SetDefaultConcurrency(c TierConcurrency) {
-	if c.Free > 0 && c.Pro > 0 && c.Ultra > 0 {
+// SetDefaultConcurrency 设置账号没有单独设置时按套餐的并发上限，立即生效。其他套餐的上限不是正数时不改。
+func (p *Pool) SetDefaultConcurrency(c Concurrency) {
+	if c.Other > 0 {
 		p.defaultLimit.Store(&c)
 	}
 }
@@ -452,7 +461,7 @@ func (p *Pool) SetLowQuota(threshold float64) {
 	p.lowQuota.Store(math.Float64bits(threshold))
 }
 
-// Limit 返回账号的并发上限：单独设置的优先，否则按账号的套餐档次取默认值。
+// Limit 返回账号的并发上限：单独设置的优先，否则按账号的套餐取默认值。
 func (p *Pool) Limit(a *Account) int {
 	if a.MaxConcurrency > 0 {
 		return a.MaxConcurrency

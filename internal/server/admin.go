@@ -26,7 +26,7 @@ type accountView struct {
 	Name  string `json:"name"`
 	// Hint 是凭据的称呼（打过码），账号列表里的"标识"。
 	Hint string `json:"hint"`
-	// Plan 是套餐的显示名，Tier 是套餐档次（free、pro、ultra），还没查过额度时为空。
+	// Plan 是套餐的显示名，Tier 是套餐 ID（见 upstream.PlanLister，决定默认并发上限），还没查过额度时为空。
 	Plan string `json:"plan"`
 	Tier string `json:"tier"`
 	// PlanExpiresAt 是订阅的到期时间（Unix 毫秒），不知道时为 0。
@@ -215,8 +215,8 @@ func (s *Service) adminListAccounts(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"accounts": views,
-		// concurrency_defaults 是按套餐档次的默认并发上限（free、pro、ultra），账号没单独设置时按它的档次取，认不出档次按 pro。
-		"concurrency_defaults": s.relay.Policy().Concurrency,
+		// concurrency_defaults 是账号没单独设置时的并发上限：plans 按账号的套餐（tier）取，没列到的套餐用 other。
+		"concurrency_defaults": s.relay.ConcurrencyDefaults(),
 		// low_quota 是避让阈值（百分比），剩余额度低于它的账号在管理端标出。
 		"low_quota": schedulingFromPolicy(s.relay.Policy()).LowQuota,
 		// quota_refresh 是后台刷新额度的间隔（秒，0 为不刷新），管理端据此提示额度可能已过期。

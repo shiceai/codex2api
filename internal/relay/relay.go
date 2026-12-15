@@ -46,7 +46,9 @@ var ErrModelNotFound = pool.ErrModelNotFound
 
 // Relay 持有号池、上游适配和出口。
 type Relay struct {
-	up      upstream.Upstream
+	up upstream.Upstream
+	// plans 是适配列出的套餐（按套餐的默认并发上限），没列时为 nil。
+	plans   []upstream.Plan
 	upKinds map[string]bool // 适配特有的失败分类（见 failures.go）
 	routes  *outbound.Routes
 	pool    *pool.Pool
@@ -107,7 +109,7 @@ func (r *Relay) SetPricing(p *pricing.Service) {
 // New 构造执行层并启动用量写协程，设置为 DefaultPolicy。号池为空，使用前需调用 Reload 和 LoadCooldowns；
 // 用完调用 Close。
 func New(up upstream.Upstream, routes *outbound.Routes, st *store.Store, enc store.Encryptor) *Relay {
-	r := &Relay{up: up, upKinds: adapterKinds(up), routes: routes, pool: pool.New(st, enc), store: st, enc: enc, usage: newUsageWriter(st),
+	r := &Relay{up: up, upKinds: adapterKinds(up), plans: upstream.Plans(up), routes: routes, pool: pool.New(st, enc), store: st, enc: enc, usage: newUsageWriter(st),
 		capture: newCapturer(st), affinity: newAffinityStore(affinityLimit), keyLimits: newKeyLimiter(), tokens: newTokenCache(),
 		quotaHeaders: newQuotaHeaders(), samples: newQuotaSamples(), catalogTags: newCatalogTags()}
 	r.cfg.Store(&runtimeConfig{})

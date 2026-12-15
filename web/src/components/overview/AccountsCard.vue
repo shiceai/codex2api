@@ -84,14 +84,12 @@ const initialOf = (a: AccountUsage) => (a.name || '#').trim().charAt(0).toUpperC
           </div>
         </div>
         <dl class="grid grid-cols-3 gap-2.5">
-          <div
-            class="rounded-xl bg-muted/50 px-3 py-2.5"
-            :title="`账号没有单独设置时按套餐的并发上限：Free ${pool.concurrency_defaults.free}、Pro ${pool.concurrency_defaults.pro}、Ultra ${pool.concurrency_defaults.ultra}（设置 → 账号调度）`"
-          >
-            <dt class="text-xs text-muted-foreground">默认并发</dt>
+          <div class="rounded-xl bg-muted/50 px-3 py-2.5" title="能接请求的账号里单个账号的并发上限（按套餐的默认值或单独设置的）">
+            <dt class="text-xs text-muted-foreground">单号上限</dt>
             <dd class="mt-0.5 text-lg font-semibold tabular-nums">
-              {{ pool.concurrency_defaults.free }}<span class="text-muted-foreground"> / </span>{{ pool.concurrency_defaults.pro
-              }}<span class="text-muted-foreground"> / </span>{{ pool.concurrency_defaults.ultra }}
+              <template v-if="!pool.limit_max">—</template>
+              <template v-else-if="pool.limit_min === pool.limit_max">{{ pool.limit_max }}</template>
+              <template v-else>{{ pool.limit_min }}<span class="text-muted-foreground">～</span>{{ pool.limit_max }}</template>
             </dd>
           </div>
           <div class="rounded-xl bg-muted/50 px-3 py-2.5" title="能接请求的账号的并发上限之和（预热中的按压低后的算）">

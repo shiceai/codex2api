@@ -150,6 +150,21 @@ func (a *Adapter) UseVersion(v string) {
 // VersionLag 返回假上游的最新版本：声明的就是查到的，不会落后。
 func (a *Adapter) VersionLag() (string, time.Time) { return a.ClientVersion(), time.Time{} }
 
+// 模拟上游的套餐 ID（Plan.Tier）：免费、Pro、Max 三档，默认并发上限 2、5、10。
+const (
+	PlanPro = "pro"
+	PlanMax = "ultra"
+)
+
+// Plans 列出模拟上游的套餐。
+func (a *Adapter) Plans() []upstream.Plan {
+	return []upstream.Plan{
+		{ID: upstream.TierFree, Name: "Mock Free", Group: "模拟", Codes: []string{"free"}, Concurrency: 2, Legacy: "free"},
+		{ID: PlanPro, Name: "Mock Pro", Group: "模拟", Codes: []string{"pro"}, Concurrency: 5, Legacy: "pro"},
+		{ID: PlanMax, Name: "Mock Max", Group: "模拟", Codes: []string{"ultra"}, Concurrency: 10, Legacy: "ultra"},
+	}
+}
+
 // Kinds 列出假上游特有的失败分类。
 func (a *Adapter) Kinds() []upstream.Kind { return []upstream.Kind{KindUnsupported} }
 
