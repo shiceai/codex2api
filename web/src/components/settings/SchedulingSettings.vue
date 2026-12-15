@@ -628,7 +628,7 @@ function restoreDefaults() {
           <p>连不上账号绑定的代理时，同一账号 1 秒后可以再试一次，再连不上才暂停它 1 分钟、换号；这次重试也算在最多尝试次数里。</p>
           <p>上游把请求换成其他模型（如账号被标记为有风险）时，这次照常返回，账号的这个模型冷却一段时间并发告警；设成 0 只记录和告警。</p>
         </template>
-        <SettingRow label="单次请求最多尝试" description="限流、5xx、连不上时换号重试" input-id="sched-attempts">
+        <SettingRow label="单次请求最多尝试" description="限流、5xx、连不上时换号重试，1 表示不换号" input-id="sched-attempts">
           <UnitInput id="sched-attempts" v-model="form.maxAttempts" unit="次" :min="1" :max="10" />
         </SettingRow>
         <SettingRow label="冷却时最多等待" description="快恢复时先等再试，0 表示不等" input-id="sched-cooldown-wait">
