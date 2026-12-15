@@ -217,7 +217,7 @@ Responses 是上游的格式，请求体基本原样发出，只按 Codex 的要
   （同 Responses）。
 - **Codex CLI**：服务商配置里加 `X-OpenAI-Actor-Authorization = "proxy-managed"` 请求头后 CLI 才提供生图工具，配置见
   [README](../README.md#在-codex-中使用)。
-- 用量记作 OpenAI Images 接口，输入里图片的部分另记；费用见[用量和费用](#用量和费用)。
+- 用量的接口记作 Images，输入里图片的部分另记；费用见[用量和费用](#用量和费用)。
 
 ## 用量和费用
 

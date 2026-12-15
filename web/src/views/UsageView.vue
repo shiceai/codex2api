@@ -97,7 +97,7 @@ interface DimFilter {
 // 状态：错误按来源分两档，上游错误（上游返回的）和本地错误（网关拦截或中止、连不上上游、客户端断开）。
 const status = ref<'all' | 'success' | 'upstream' | 'local'>('all')
 const stream = ref<'all' | 'stream' | 'sync'>('all')
-const protocol = ref<'all' | 'anthropic' | 'openai' | 'openai_responses' | 'openai_images'>('all')
+const protocol = ref<'all' | 'openai_responses' | 'openai' | 'anthropic' | 'openai_images'>('all')
 const dimFilters = ref<Partial<Record<Dimension, DimFilter>>>({})
 const activeDims = computed(() => (['model', 'account', 'apiKey'] as const).filter((d) => dimFilters.value[d]))
 const requestId = ref('')
@@ -303,21 +303,21 @@ const statusOptions = [
   { value: 'local', label: '本地错误' },
 ] as const
 const streamOptions = [{ value: 'all', label: '全部' }, { value: 'stream', label: '流式' }, { value: 'sync', label: '非流式' }] as const
-// 接口：Anthropic 排第一。
+// 接口：上游的格式 Responses 排第一，认不出的按它显示（库里的默认值）；完整的路径在详情里。
 const protocolLabels: Record<string, string> = {
+  openai_responses: 'Responses',
+  openai: 'Chat',
   anthropic: 'Anthropic',
-  openai: 'OpenAI',
-  openai_responses: 'OpenAI Responses',
-  openai_images: 'OpenAI Images',
+  openai_images: 'Images',
 }
 const protocolOptions = [
   { value: 'all', label: '全部' },
+  { value: 'openai_responses', label: 'Responses' },
+  { value: 'openai', label: 'Chat' },
   { value: 'anthropic', label: 'Anthropic' },
-  { value: 'openai', label: 'OpenAI' },
-  { value: 'openai_responses', label: 'OpenAI Responses' },
-  { value: 'openai_images', label: 'OpenAI Images' },
+  { value: 'openai_images', label: 'Images' },
 ] as const
-const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
+const protocolLabel = (p: string) => protocolLabels[p] ?? 'Responses'
 </script>
 
 <template>
@@ -388,7 +388,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
               <Badge v-if="r.reasoning" variant="outline" :class="reasoningClass(r.reasoning)">{{ reasoningText(r.reasoning) }}</Badge>
               <Badge v-if="tierLabel(r.service_tier)" variant="outline" class="text-muted-foreground">{{ tierLabel(r.service_tier) }}</Badge>
               <Badge v-if="r.stream" variant="outline" class="text-muted-foreground">{{ clientWS(r) ? 'ws' : '流' }}</Badge>
-              <Badge v-if="r.protocol !== 'anthropic'" variant="outline" class="text-muted-foreground">{{ protocolLabel(r.protocol) }}</Badge>
+              <Badge v-if="protocolLabel(r.protocol) !== 'Responses'" variant="outline" class="text-muted-foreground">{{ protocolLabel(r.protocol) }}</Badge>
             </div>
             <UsageStatus :record="r" inline class="shrink-0" />
           </div>

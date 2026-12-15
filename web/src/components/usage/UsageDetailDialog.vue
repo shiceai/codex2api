@@ -75,13 +75,13 @@ interface Field {
   mono?: boolean
   tone?: string // 值的颜色，如回复不完整时的琥珀色
 }
-// inboundAPI 描述客户端调用的接口：Anthropic 的 /v1/messages、OpenAI 的 /v1/chat/completions、/v1/responses 和
-// /v1/images（生图、改图）。
+// inboundAPI 描述客户端调用的接口：OpenAI 的 /v1/responses、/v1/chat/completions、/v1/images（生图、改图）和
+// Anthropic 的 /v1/messages；认不出的按 /v1/responses（库里的默认值）。
 function inboundAPI(r: UsageLog): string {
   if (r.protocol === 'openai') return r.stream ? 'OpenAI /v1/chat/completions（流式）' : 'OpenAI /v1/chat/completions'
-  if (r.protocol === 'openai_responses') return r.stream ? 'OpenAI /v1/responses（流式）' : 'OpenAI /v1/responses'
+  if (r.protocol === 'anthropic') return r.stream ? 'Anthropic /v1/messages（流式）' : 'Anthropic /v1/messages'
   if (r.protocol === 'openai_images') return 'OpenAI /v1/images'
-  return r.stream ? 'Anthropic /v1/messages（流式）' : 'Anthropic /v1/messages'
+  return r.stream ? 'OpenAI /v1/responses（流式）' : 'OpenAI /v1/responses'
 }
 // transportField 是连接方式一行：客户端和上游各用 HTTP 还是 WebSocket；灰色补充上游的 HTTP 版本，或上游 WebSocket
 // 的连接是复用还是新建、发的是新增内容还是完整对话。
