@@ -366,9 +366,8 @@ Responses 是上游的格式，请求体基本原样发出，只按 Codex 的要
 | 套餐 | 默认并发 |
 | --- | --- |
 | Free、Go | 1 |
-| Plus | 2 |
-| Pro 100、Business、Edu、Edu Plus、Academic Researchers | 5 |
-| Business Premium、Edu Pro、Academic Researchers Plus | 8 |
+| Plus、Business、Edu、Edu Plus、Academic Researchers | 2 |
+| Pro 100、Business Premium、Edu Pro、Academic Researchers Plus | 5 |
 | Pro 200、Enterprise、Enterprise (Automation) | 10 |
 | Pro 500 | 20 |
 | 认不出或还没查到套餐的 | 5 |

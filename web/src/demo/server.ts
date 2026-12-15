@@ -599,15 +599,15 @@ const demoPlans: PlanInfo[] = [
   plan('pro100', 'Pro 100', '个人', ['prolite'], 5),
   plan('pro200', 'Pro 200', '个人', ['pro'], 10),
   plan('pro500', 'Pro 500', '个人', ['promax'], 20),
-  plan('business', 'Business', '团队和企业', ['team', 'self_serve_business_usage_based'], 5),
-  plan('business_premium', 'Business Premium', '团队和企业', ['self_serve_business_prolite'], 8),
+  plan('business', 'Business', '团队和企业', ['team', 'self_serve_business_usage_based'], 2),
+  plan('business_premium', 'Business Premium', '团队和企业', ['self_serve_business_prolite'], 5),
   plan('enterprise', 'Enterprise', '团队和企业', ['enterprise', 'hc', 'business', 'ent26', 'hc_consumption', 'law', 'finserv', 'enterprise_cbp_usage_based'], 10),
   plan('enterprise_automation', 'Enterprise (Automation)', '团队和企业', ['enterprise_cbp_automation'], 10),
-  plan('edu', 'Edu', '教育和科研', ['edu', 'education'], 5),
-  plan('edu_plus', 'Edu Plus', '教育和科研', ['edu_plus'], 5),
-  plan('edu_pro', 'Edu Pro', '教育和科研', ['edu_pro'], 8),
-  plan('academic', 'Academic Researchers', '教育和科研', ['sci'], 5),
-  plan('academic_plus', 'Academic Researchers Plus', '教育和科研', ['sci_plus'], 8),
+  plan('edu', 'Edu', '教育和科研', ['edu', 'education'], 2),
+  plan('edu_plus', 'Edu Plus', '教育和科研', ['edu_plus'], 2),
+  plan('edu_pro', 'Edu Pro', '教育和科研', ['edu_pro'], 5),
+  plan('academic', 'Academic Researchers', '教育和科研', ['sci'], 2),
+  plan('academic_plus', 'Academic Researchers Plus', '教育和科研', ['sci_plus'], 5),
 ]
 
 const schedulingDefaults: Scheduling = {
