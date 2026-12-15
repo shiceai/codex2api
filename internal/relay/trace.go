@@ -23,6 +23,8 @@ type trace struct {
 	requestBody string
 	// stopReason、upstreamStop 是响应的结束状态和没完成的原因（见 upstream.Usage），上游没完整返回时为空。
 	stopReason, upstreamStop string
+	// reasoningRemoved 是上游从输入里删掉的推理条目数（按原因，见 upstream.Usage.ReasoningRemoved）。
+	reasoningRemoved map[string]int64
 	// client 是客户端的连接方式（store.TransportHTTP 等），账号检测为空。
 	client string
 }
@@ -86,6 +88,7 @@ func (t *trace) detail(c *call, uerr *store.UsageError, cost *store.UsageCost) j
 
 		StopReason:         t.stopReason,
 		UpstreamStopReason: t.upstreamStop,
+		ReasoningRemoved:   t.reasoningRemoved,
 	}
 	// 账号检测的租约不占并发名额（Limit 为 0），不记并发占用。
 	if c.lease.Limit > 0 {

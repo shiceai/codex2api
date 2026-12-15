@@ -36,4 +36,5 @@ export const notifyEvents: { key: NotifyEvent; label: string; description: strin
   { key: 'plan_expiring', label: '订阅快到期', description: '按提前天数，每次到期一次' },
   { key: 'plan_expired', label: '订阅已过期', description: '套餐降成 Free 时' },
   { key: 'reset_credit', label: '自动使用重置卡', description: '每用掉一张一次' },
+  { key: 'model_reroute', label: '请求被换成其他模型', description: '同号同模型冷却期内一次' },
 ]

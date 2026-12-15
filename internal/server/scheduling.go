@@ -85,6 +85,9 @@ type schedulingView struct {
 	ResetCreditAuto         bool `json:"reset_credit_auto"`
 	ResetCreditMaxRemaining int  `json:"reset_credit_max_remaining"`
 	ResetCreditLeadMinutes  int  `json:"reset_credit_lead_minutes"`
+	// RerouteCooldownHours 是上游把请求换成别的模型后账号这个模型冷却的小时数（见 relay.Policy.RerouteCooldown），
+	// 0 表示不冷却，旧库里没有时按默认（24）。
+	RerouteCooldownHours int `json:"reroute_cooldown_hours"`
 
 	// legacy 是升级前按档次（free、pro、ultra）改过的并发上限（和当时的默认值不同的才有）。
 	legacy map[string]int
@@ -160,6 +163,7 @@ func schedulingFromPolicy(p relay.Policy) schedulingView {
 		ResetCreditAuto:         p.ResetCreditAuto.Enabled,
 		ResetCreditMaxRemaining: int(math.Round(p.ResetCreditAuto.MaxRemaining * 100)),
 		ResetCreditLeadMinutes:  int(p.ResetCreditAuto.Lead / time.Minute),
+		RerouteCooldownHours:    int(p.RerouteCooldown / time.Hour),
 	}
 }
 
@@ -211,6 +215,7 @@ func (v schedulingView) policy() relay.Policy {
 		TimezoneDefault: v.TimezoneDefault,
 		ResetCreditAuto: relay.ResetCreditAuto{Enabled: v.ResetCreditAuto, MaxRemaining: float64(v.ResetCreditMaxRemaining) / 100,
 			Lead: time.Duration(v.ResetCreditLeadMinutes) * time.Minute},
+		RerouteCooldown: time.Duration(v.RerouteCooldownHours) * time.Hour,
 	}
 }
 
@@ -260,7 +265,7 @@ func (v *schedulingView) UnmarshalJSON(b []byte) error {
 // validate 检查取值范围。额度刷新间隔 0 表示关闭，
 // 开启时 5 分钟到 2 小时：太频繁会给上游添无谓的请求。流式空闲超时 0 表示不断开，开启时 30 秒到 10 分钟：
 // 太短会误断正常的长思考。会话粘性的闲置失效 5 分钟到 24 小时。上游 WebSocket 建连最多等 15 秒，再长不如直接走 HTTP。
-// 自动用卡的长周期额度阈值最多 50%（再高就是额度还多时就用卡），到期前最多提前一天。
+// 自动用卡的长周期额度阈值最多 50%（再高就是额度还多时就用卡），到期前最多提前一天。换模型后的冷却最多 7 天。
 func (v schedulingView) validate() error {
 	checks := []struct {
 		name     string
@@ -283,6 +288,7 @@ func (v schedulingView) validate() error {
 		{"reset_tolerance_minutes", v.ResetToleranceMinutes, 0, 1440},
 		{"reset_credit_max_remaining", v.ResetCreditMaxRemaining, 0, 50},
 		{"reset_credit_lead_minutes", v.ResetCreditLeadMinutes, 0, 1440},
+		{"reroute_cooldown_hours", v.RerouteCooldownHours, 0, 168},
 	}
 	for _, c := range checks {
 		if c.val < c.min || c.val > c.max {

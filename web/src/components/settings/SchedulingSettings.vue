@@ -65,6 +65,7 @@ interface Form {
   resetAuto: boolean
   resetMaxRemaining: number
   resetLead: number
+  rerouteHours: number
 }
 const MIN = 60
 // browserTz 是浏览器的时区，定时开窗保存时用它。
@@ -152,6 +153,7 @@ function toForm(s: Scheduling): Form {
     resetAuto: s.reset_credit_auto,
     resetMaxRemaining: s.reset_credit_max_remaining,
     resetLead: s.reset_credit_lead_minutes,
+    rerouteHours: s.reroute_cooldown_hours,
   }
 }
 function toApi(f: Form): Scheduling {
@@ -196,6 +198,7 @@ function toApi(f: Form): Scheduling {
     reset_credit_auto: f.resetAuto,
     reset_credit_max_remaining: r(f.resetMaxRemaining),
     reset_credit_lead_minutes: r(f.resetLead),
+    reroute_cooldown_hours: r(f.rerouteHours),
   }
 }
 
@@ -618,6 +621,7 @@ function restoreDefaults() {
           <p>瞬时限流（上游没给恢复时间）从起始值开始冷却，同一账号连续触发就翻倍，到上限为止。</p>
           <p>账号都在冷却、最早的在等待时间内恢复时，先等它恢复再试，不立即返回 429；等完之后的尝试仍算在最多尝试次数里。</p>
           <p>连不上账号绑定的代理时，同一账号 1 秒后可以再试一次，再连不上才暂停它 1 分钟、换号；这次重试也算在最多尝试次数里。</p>
+          <p>上游把请求换成其他模型（如账号被标记为有风险）时，这次照常返回，账号的这个模型冷却一段时间并发告警；设成 0 只记录和告警。</p>
         </template>
         <SettingRow label="单次请求最多尝试" description="限流、5xx、连不上时换号重试" input-id="sched-attempts">
           <UnitInput id="sched-attempts" v-model="form.maxAttempts" unit="次" :min="1" :max="10" />
@@ -632,6 +636,9 @@ function restoreDefaults() {
         </SettingRow>
         <SettingRow label="5xx 后休息" description="这个模型暂停接请求，0 表示不休息" input-id="sched-5xx">
           <UnitInput id="sched-5xx" v-model="form.serverError" unit="秒" :min="0" :max="3600" />
+        </SettingRow>
+        <SettingRow label="被换模型后冷却" description="这个模型暂停接请求，0 表示只记录告警" input-id="sched-reroute">
+          <UnitInput id="sched-reroute" v-model="form.rerouteHours" unit="小时" :min="0" :max="168" />
         </SettingRow>
       </SettingCard>
 

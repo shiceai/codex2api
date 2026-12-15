@@ -1057,6 +1057,9 @@ func (r *Relay) callAccount(ctx context.Context, cfg *runtimeConfig, lease *pool
 	if !req.Op.Image() {
 		r.noteQuotaHeader(ctx, account, up.Header)
 		r.noteModelsTag(account, up.ModelsTag)
+		if up.Status/100 == 2 {
+			r.noteServedModel(ctx, cfg.policy, account, lease.Model, up.ServedModel)
+		}
 	}
 	switch {
 	case up.Stream != nil && req.Stream:
@@ -1079,6 +1082,7 @@ func usageRecord(requestID string, req Request, tr *trace, c *call) *store.Usage
 		AccountID:     c.lease.Account.ID,
 		RequestModel:  req.requestModel(),
 		ResolvedModel: c.lease.Model,
+		UpstreamModel: c.up.ServedModel,
 		Protocol:      req.Protocol,
 		Reasoning:     req.Reasoning,
 		ServiceTier:   req.ServiceTier,
@@ -1141,6 +1145,7 @@ func (r *Relay) recordUsage(resp *Response) {
 	if usage != nil {
 		fillUsage(rec, usage)
 		resp.trace.stopReason, resp.trace.upstreamStop = usage.Status, usage.IncompleteReason
+		resp.trace.reasoningRemoved = usage.ReasoningRemoved
 		args := []any{"model", c.lease.Model, "input", usage.InputTokens, "cached", usage.CachedTokens}
 		if usage.CacheWriteTokens != nil {
 			args = append(args, "cache_write", *usage.CacheWriteTokens)

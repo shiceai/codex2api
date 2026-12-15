@@ -29,6 +29,31 @@ export const resultLabels: Record<string, string> = {
   model_unsupported: '账号不支持该模型',
   identity_verification: '需要身份验证',
   cloudflare_challenge: 'Cloudflare 拦截',
+  model_rerouted: '被换模型',
+}
+
+// 上游删掉推理的原因（UsageDetail.reasoning_removed 的键）对应的中文名，不认识的原样显示。
+export const reasoningRemovedLabels: Record<string, string> = {
+  model_mismatch: '换了模型',
+  organization_mismatch: '换了组织',
+  end_user_mismatch: '换了用户',
+  prefix_mismatch: '前文对不上',
+  turn_boundary: '跨轮次',
+  unknown: '没写原因',
+}
+
+// servedOther 判断上游把请求换成了别的模型：上游报了实际模型，且和发出的不同（不分大小写）。
+export function servedOther(r: UsageRecord): boolean {
+  return !!r.upstream_model && r.upstream_model.toLowerCase() !== r.resolved_model.toLowerCase()
+}
+
+// reasoningRemovedText 是上游删掉的推理的说明，如"换了模型 2 条、跨轮次 1 条"；没删时为空串。
+export function reasoningRemovedText(removed?: Record<string, number>): string {
+  if (!removed) return ''
+  return Object.entries(removed)
+    .filter(([, n]) => n > 0)
+    .map(([reason, n]) => `${reasoningRemovedLabels[reason] ?? reason} ${n} 条`)
+    .join('、')
 }
 
 // 失败来源：状态列在状态码前标出错误是谁给的（label），悬停说明里写全（hint）。

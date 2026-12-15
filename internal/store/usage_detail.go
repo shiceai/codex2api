@@ -31,6 +31,8 @@ type UsageDetail struct {
 	UpstreamStopReason string `json:"upstream_stop_reason,omitempty"`
 	// Transport 是客户端和上游的连接方式，老记录为空。
 	Transport *UsageTransport `json:"transport,omitempty"`
+	// ReasoningRemoved 是上游从输入里删掉的推理条目数，按原因（如 model_mismatch），没删时为空。
+	ReasoningRemoved map[string]int64 `json:"reasoning_removed,omitempty"`
 }
 
 // UsageTransport 是一次请求的连接方式。Client 是客户端的（http 或 websocket，账号检测没有）；Upstream 是和上游的

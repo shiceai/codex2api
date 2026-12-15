@@ -215,6 +215,9 @@ type Call struct {
 	// ClientHeader 是要回给客户端的响应头（如上游签发、客户端下次要带回来的会话状态），由适配从上游响应里挑出；
 	// 中间格式（Responses）的入站成功时带上，没有时为 nil。
 	ClientHeader http.Header
+	// ServedModel 是上游报的这次实际用的模型，没报时为空。和请求的模型（Request.Model，不分大小写）不同时是上游把
+	// 请求改派到了别的模型：通用层照常返回，记进用量、冷却账号的这个模型、发告警。
+	ServedModel string
 }
 
 // Pinger 是适配可以另外实现的接口：给出测代理延迟用的地址（上游的接入点，不带账号信息、不碰生成和额度接口）。

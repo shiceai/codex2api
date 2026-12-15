@@ -408,7 +408,8 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, _ upstream.Account,
 		return nil, err
 	}
 	call := &upstream.Call{Status: resp.StatusCode, Proto: resp.Proto, Header: resp.Header, Conn: conn, HeaderAt: time.Now(),
-		RequestID: resp.Header.Get("X-Request-Id"), Body: resp.Body, Sent: sent, ModelsTag: resp.Header.Get(ModelsTagHeader)}
+		RequestID: resp.Header.Get("X-Request-Id"), Body: resp.Body, Sent: sent, ModelsTag: resp.Header.Get(ModelsTagHeader),
+		ServedModel: resp.Header.Get(ServedModelHeader)}
 	if v := resp.Header.Get(SessionStateHeader); v != "" {
 		call.ClientHeader = http.Header{SessionStateHeader: {v}}
 	}

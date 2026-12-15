@@ -366,6 +366,23 @@ func (s *Service) relayEventMessage(ctx context.Context, e relay.Event) (notify.
 				{Label: "结果", Value: "账号的额度已重置"},
 			},
 		}, true
+	case relay.EventModelRerouted:
+		account, _ := s.notifyAccount(ctx, e.AccountID)
+		how, throttle := "当次照常返回；没设冷却，账号继续接这个模型的请求", accountThrottle
+		if !e.Until.IsZero() {
+			how, throttle = "当次照常返回；账号的这个模型暂停调度到冷却结束", e.Until.Sub(e.At)
+		}
+		return notify.Message{
+			Event: notify.EventModelReroute, Title: "账号的请求被换成其他模型", At: e.At,
+			Fields: []notify.Field{
+				{Label: "账号", Value: account},
+				{Label: "请求的模型", Value: e.Model},
+				{Label: "上游实际用的", Value: e.Served},
+				{Label: "冷却到", Time: e.Until},
+				{Label: "处理", Value: how},
+			},
+			Key: key(e.Type, fmt.Sprint(e.AccountID, " ", e.Model)), Throttle: throttle,
+		}, true
 	case relay.EventPoolPaused:
 		account, _ := s.notifyAccount(ctx, e.AccountID)
 		return notify.Message{

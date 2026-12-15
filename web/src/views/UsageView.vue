@@ -24,6 +24,7 @@ import LatencyBreakdown from '@/components/usage/LatencyBreakdown.vue'
 import CostBreakdown from '@/components/usage/CostBreakdown.vue'
 import AffinityIcon from '@/components/usage/AffinityIcon.vue'
 import UpstreamWSIcon from '@/components/usage/UpstreamWSIcon.vue'
+import DegradeBadges from '@/components/usage/DegradeBadges.vue'
 import UsageDetailDialog from '@/components/usage/UsageDetailDialog.vue'
 import UsageStatus from '@/components/usage/UsageStatus.vue'
 import UsageSearch from '@/components/usage/UsageSearch.vue'
@@ -383,6 +384,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
               <button type="button" :class="cn('text-sm break-all text-left', clickable)" @click="filterBy('model', 0, r.request_model, r.request_model)">
                 {{ r.request_model }}
               </button>
+              <DegradeBadges :record="r" />
               <Badge v-if="r.reasoning" variant="outline" :class="reasoningClass(r.reasoning)">{{ reasoningText(r.reasoning) }}</Badge>
               <Badge v-if="tierLabel(r.service_tier)" variant="outline" class="text-muted-foreground">{{ tierLabel(r.service_tier) }}</Badge>
               <Badge v-if="r.stream" variant="outline" class="text-muted-foreground">{{ clientWS(r) ? 'ws' : '流' }}</Badge>
@@ -467,6 +469,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
                       <div>上游返回：{{ r.upstream_model || '—' }}</div>
                     </template>
                   </FilterButton>
+                  <DegradeBadges :record="r" />
                   <Badge v-if="tierLabel(r.service_tier)" variant="outline" class="text-muted-foreground">{{ tierLabel(r.service_tier) }}</Badge>
                   <Badge v-if="r.stream" variant="outline" class="text-muted-foreground">{{ clientWS(r) ? 'ws' : '流' }}</Badge>
                 </span>

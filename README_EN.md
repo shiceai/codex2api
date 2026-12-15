@@ -93,9 +93,9 @@ ships with an admin console. It belongs to the same family as [AGY2API](https://
   details: cost estimated at OpenAI's official prices (service tier, long context, cache reads and writes, web search), optional
   downstream billing, per-stage timings and the upstream connection; failed requests show whether the error came from the upstream
   or the gateway, with a request summary and the raw upstream error
-- **Alerts**: suspended accounts, invalid credentials, no available account, quota running low, subscriptions about to expire,
-  reset credits used automatically, pool pauses, failed proxy tests, low disk space and more, sent to a generic webhook,
-  DingTalk, Feishu, WeCom or Telegram
+- **Alerts**: suspended accounts, invalid credentials, no available account, requests switched to another model, quota running
+  low, subscriptions about to expire, reset credits used automatically, pool pauses, failed proxy tests, low disk space and
+  more, sent to a generic webhook, DingTalk, Feishu, WeCom or Telegram
 - **Operations**: a health check that lists what needs attention, background task results, process and host metrics, disk and
   database usage
 - **Admin console**: works on desktop and mobile, light and dark themes; brute-force protection for the admin password, IP allow list

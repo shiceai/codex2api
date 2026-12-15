@@ -506,10 +506,13 @@ function fakeRecord(at: number): UsageRecord {
   if (client === 'codex' && okAccount && base % 17 === 0) return imageRecord(at, keyId, okAccount, ip, ua, base, limit(okAccount))
   // 结束原因：大多完整返回；少数到了输出上限被截断，偶尔被内容过滤
   const incomplete = !ok ? '' : weighted<string>([['', 95], ['max_output_tokens', 4], ['content_filter', 1]])
+  // 降智：偶尔上游把请求换成别的模型；Codex 换号后回放的推理偶尔被上游删掉
+  const served = ok && rand() < 0.01 ? 'gpt-5.2' : ''
+  const removed = ok && client === 'codex' && rand() < 0.03 ? { model_mismatch: between(1, 3) } : undefined
   return {
     id: nextUsageId++, request_id: hex(16), api_key_id: keyId, account_id: okAccount?.id ?? 0,
     protocol: client === 'openai' ? 'openai' : client === 'codex' ? 'openai_responses' : 'anthropic', request_model: client === 'claude_code' || client === 'sdk' || client === 'curl' ? m.alias : m.id,
-    resolved_model: m.id, upstream_model: '', reasoning, service_tier: serviceTier,
+    resolved_model: m.id, upstream_model: served, reasoning, service_tier: serviceTier,
     prompt_tokens: ok ? tokens.prompt : 0, output_tokens: ok ? tokens.output : 0,
     cached_tokens: ok ? tokens.cached : null, cache_write_tokens: ok ? tokens.write : null, cache_write_long_tokens: ok ? 0 : null,
     thoughts_tokens: null, web_search_calls: searches, image_tokens: 0,
@@ -528,6 +531,7 @@ function fakeRecord(at: number): UsageRecord {
       cost,
       stop_reason: ok ? (incomplete ? 'incomplete' : 'completed') : undefined,
       upstream_stop_reason: incomplete || undefined,
+      reasoning_removed: removed,
       transport,
     },
     cost_nanos: cost?.nanos ?? null,
@@ -616,6 +620,7 @@ const schedulingDefaults: Scheduling = {
   window_open_enabled: false, window_open_cron: [], window_open_model: '', window_open_timezone: '',
   timezone_rewrite: true, timezone_default: '',
   reset_credit_auto: false, reset_credit_max_remaining: 0, reset_credit_lead_minutes: 60,
+  reroute_cooldown_hours: 24,
 }
 let scheduling: Scheduling = { ...schedulingDefaults }
 // 按套餐的默认并发上限（套餐的默认值叠上改过的），和服务端一样没列到的套餐用其他套餐的。
@@ -629,7 +634,7 @@ let retention: RetentionSettings = { enabled: true, days: 90 }
 const notifyDefaults: NotifySettings = {
   events: {
     account_banned: true, token_invalid: true, no_account: true, pool_pause: true, proxy_failed: false, new_version: false,
-    disk_low: true, quota_account: false, quota_pool: true, plan_expiring: true, plan_expired: true, reset_credit: true,
+    disk_low: true, quota_account: false, quota_pool: true, plan_expiring: true, plan_expired: true, reset_credit: true, model_reroute: true,
   },
   instance: '',
   timezone: '',

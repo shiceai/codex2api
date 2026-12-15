@@ -68,6 +68,9 @@ type Policy struct {
 	// 默认开：出口在别处时，上游看到的 IP 和时区对得上。
 	TimezoneRewrite bool
 	TimezoneDefault string
+	// RerouteCooldown 是上游把请求改派到别的模型（见 upstream.Call.ServedModel）后，这个账号的这个模型冷却多久；
+	// 0 表示不冷却，只记录和告警。默认 24 小时：改派一般是账号被上游标记（如高风险网络活动），短时间内不会解除。
+	RerouteCooldown time.Duration
 }
 
 // DefaultPolicy 是未配置时的设置。5xx 休息时间按小号池取得较短：一两个号的池子不能因为一次 500
@@ -98,6 +101,7 @@ func DefaultPolicy() Policy {
 		KeyQueueWait:          30 * time.Second,
 		TimezoneRewrite:       true,
 		ResetCreditAuto:       ResetCreditAuto{Lead: time.Hour},
+		RerouteCooldown:       24 * time.Hour,
 	}
 }
 

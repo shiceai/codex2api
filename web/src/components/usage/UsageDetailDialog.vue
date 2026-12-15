@@ -5,7 +5,23 @@ import { api, ApiError, type UsageDetail, type UsageLog, type UsageRequestSummar
 import { copyText } from '@/lib/clipboard'
 import { toastError } from '@/lib/toast'
 import { fmtBytes, fmtDuration, fmtNum, fmtSpan, fmtTime } from '@/lib/utils'
-import { affinityText, clientWS, PROBE_KEY_ID, PROBE_KEY_LABEL, rateOf, reasoningClass, reasoningText, resultLabel, sourceHints, stopReasonInfo, stopReasonRaw, upstreamWSText, waitOf } from '@/lib/usage'
+import {
+  affinityText,
+  clientWS,
+  PROBE_KEY_ID,
+  PROBE_KEY_LABEL,
+  rateOf,
+  reasoningClass,
+  reasoningRemovedText,
+  reasoningText,
+  resultLabel,
+  servedOther,
+  sourceHints,
+  stopReasonInfo,
+  stopReasonRaw,
+  upstreamWSText,
+  waitOf,
+} from '@/lib/usage'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -81,13 +97,21 @@ function transportField(t: UsageTransport): Field {
   return { label: '连接', value: parts.join(' · '), muted }
 }
 // stopReasonField 是结束原因一行：中文写法，灰色补充原值；回复不完整的用琥珀色。
+const amber = 'text-amber-600 dark:text-amber-400'
+
+// servedField 是上游报的实际模型：和发出的不同时标琥珀色、注明被换了模型。
+function servedField(r: UsageLog): Field {
+  if (!servedOther(r)) return { label: '上游返回', value: r.upstream_model || '—' }
+  return { label: '上游返回', value: r.upstream_model, muted: '换了模型', tone: amber }
+}
+
 function stopReasonField(d: UsageDetail): Field {
   const info = stopReasonInfo(d.stop_reason, d.upstream_stop_reason)!
   return {
     label: '结束原因',
     value: info.label,
     muted: stopReasonRaw(d.stop_reason, d.upstream_stop_reason),
-    tone: info.short ? 'text-amber-600 dark:text-amber-400' : undefined,
+    tone: info.short ? amber : undefined,
   }
 }
 
@@ -109,7 +133,10 @@ const sections = computed(() => {
       fields: [
         { label: '请求模型', value: r.request_model },
         { label: '实际发出', value: r.resolved_model || '—' },
-        { label: '上游返回', value: r.upstream_model || '—' },
+        servedField(r),
+        ...(reasoningRemovedText(r.detail?.reasoning_removed)
+          ? [{ label: '丢了推理', value: reasoningRemovedText(r.detail?.reasoning_removed), tone: amber }]
+          : []),
         { label: '接口', value: inboundAPI(r) },
         ...(tierLabel(r.service_tier) ? [tierField(r.service_tier)] : []),
         ...(r.web_search_calls > 0 ? [{ label: '联网搜索', value: `${r.web_search_calls} 次` }] : []),

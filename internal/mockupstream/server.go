@@ -95,6 +95,9 @@ type Server struct {
 	// 和它用掉的卡。
 	credits  map[string][]ResetCredit
 	redeemed map[string]string
+	// served 是账号的生成响应报的实际模型（见 SetServedModel），removed 是响应里报删掉的推理的原因（见 SetReasoningRemoved）。
+	served  map[string]string
+	removed map[string][]string
 	// ControlDelay 是控制面请求（额度、模型目录）回复前先等的时间，测并发刷新用。
 	ControlDelay time.Duration
 }
@@ -112,7 +115,8 @@ func NewServer() *Server {
 		headerQuota: map[string][]Window{},
 		plans:       map[string]Plan{}, gen: map[string]int{}, control: map[string]int{}, bodies: map[string]map[string]any{},
 		headers: map[string]http.Header{}, failCtl: map[string]int{}, revoked: map[string]bool{}, codes: map[string]oauthCode{},
-		clientVersion: DefaultClientVersion, credits: map[string][]ResetCredit{}, redeemed: map[string]string{}}
+		clientVersion: DefaultClientVersion, credits: map[string][]ResetCredit{}, redeemed: map[string]string{},
+		served: map[string]string{}, removed: map[string][]string{}}
 }
 
 // DefaultClientVersion 是假上游默认给的官方客户端最新版本。带 mock- 前缀，开发库换接真实上游时不会被当成官方版本。
@@ -201,6 +205,23 @@ func (s *Server) SetHeaderQuota(token string, windows ...Window) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.headerQuota[token] = windows
+}
+
+// ServedModelHeader 是生成响应头里上游报的实际模型（见 SetServedModel）。
+const ServedModelHeader = "X-Mock-Served-Model"
+
+// SetServedModel 让账号的生成响应在 ServedModelHeader 里报实际用的模型（和请求的不同就是改派了），空串时不报。
+func (s *Server) SetServedModel(token, model string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.served[token] = model
+}
+
+// SetReasoningRemoved 让账号的 response.completed 在 input_transformations 里报删掉了推理，每个原因一条。
+func (s *Server) SetReasoningRemoved(token string, reasons ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.removed[token] = reasons
 }
 
 // SetPlan 设置账号的套餐。
@@ -467,6 +488,7 @@ func (s *Server) generate(w http.ResponseWriter, r *http.Request) {
 		s.revoked[token] = true
 	}
 	hq, hasHQ := s.headerQuota[token]
+	served, removed := s.served[token], s.removed[token]
 	tag := ""
 	if s.modelsTag {
 		tag = catalogTag(s.catalogFor(token))
@@ -480,6 +502,9 @@ func (s *Server) generate(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Mock-Quota", string(raw))
 	}
 	w.Header().Set(SessionStateHeader, "state-"+token)
+	if served != "" {
+		w.Header().Set(ServedModelHeader, served)
+	}
 	if token == "" {
 		status = InvalidToken
 	}
@@ -488,6 +513,7 @@ func (s *Server) generate(w http.ResponseWriter, r *http.Request) {
 	_, reasoning := body["reasoning"]
 	text := fmt.Sprintf("Hello from %s (%s).", token, model)
 	ev := newEvents(w, fmt.Sprintf("resp_mock_%d", seq), model)
+	ev.removed = removed
 	switch status {
 	case http.StatusOK:
 		ev.start()
@@ -593,6 +619,8 @@ type events struct {
 	id      string
 	model   string
 	started bool
+	// removed 是 response.completed 的 input_transformations 里报删掉的推理的原因。
+	removed []string
 }
 
 func newEvents(w http.ResponseWriter, id, model string) *events {
@@ -645,6 +673,13 @@ func (e *events) completed(text string, reasoning bool) {
 			"cache_write_tokens_details": map[string]any{"ttl_30m_tokens": 0, "ttl_12h_tokens": 0}},
 		"output_tokens": 7, "output_tokens_details": map[string]any{"reasoning_tokens": thoughts},
 		"total_tokens": 37,
+	}
+	if len(e.removed) > 0 {
+		var ts []any
+		for _, r := range e.removed {
+			ts = append(ts, map[string]any{"type": "reasoning", "action": "removed", "reason": r})
+		}
+		resp["input_transformations"] = ts
 	}
 	e.send("response.completed", map[string]any{"response": resp})
 }

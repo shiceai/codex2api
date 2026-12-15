@@ -17,7 +17,8 @@ type UsageRecord struct {
 	RequestModel string `json:"request_model"`
 	// ResolvedModel 是解析后实际发给上游的模型 ID。
 	ResolvedModel string `json:"resolved_model"`
-	// UpstreamModel 是上游响应里报告的模型，上游不报时为空。
+	// UpstreamModel 是上游报的这次实际用的模型（见 upstream.Call.ServedModel），上游不报时为空；和 ResolvedModel 不同
+	// 时是上游把请求改派到了别的模型。
 	UpstreamModel string `json:"upstream_model"`
 	// Protocol 是入站接口：anthropic、openai、openai_responses（见 Protocol* 常量）。
 	Protocol string `json:"protocol"`

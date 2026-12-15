@@ -51,7 +51,7 @@ func TestStreamCompleted(t *testing.T) {
 }
 
 // 用量的细项：写缓存里的长留存（12 小时档）；联网搜索只数动作是搜索的，输出项以 output_item.done 交出的为准
-// （最终响应里的 output 不重复数），没有时数最终响应的 output。
+// （最终响应里的 output 不重复数），没有时数最终响应的 output；上游删掉的推理按原因计数。
 func TestStreamUsageDetails(t *testing.T) {
 	search := func(i int, action string) string {
 		return `{"type":"response.output_item.done","output_index":` + string(rune('0'+i)) +
@@ -78,8 +78,21 @@ func TestStreamUsageDetails(t *testing.T) {
 	if _, err := io.ReadAll(s); err != nil {
 		t.Fatal(err)
 	}
-	if u := s.Usage(); u.CacheWriteLongTokens != nil || u.WebSearchCalls != 0 {
+	if u := s.Usage(); u.CacheWriteLongTokens != nil || u.WebSearchCalls != 0 || u.ReasoningRemoved != nil {
 		t.Fatalf("no details: %+v", u)
+	}
+
+	// 被删掉的推理按原因计数，别的变换不算。
+	removed := `{"type":"response.completed","response":{"status":"completed","input_transformations":[` +
+		`{"type":"reasoning","action":"removed","reason":"model_mismatch"},{"type":"reasoning","action":"removed","reason":"model_mismatch"},` +
+		`{"type":"reasoning","action":"removed"},{"type":"reasoning","action":"kept","reason":"x"},{"type":"message","action":"removed","reason":"y"}],` +
+		`"usage":{"input_tokens":3,"output_tokens":1}}}`
+	s = newTestStream(sse(evCreated, removed))
+	if _, err := io.ReadAll(s); err != nil {
+		t.Fatal(err)
+	}
+	if u := s.Usage(); len(u.ReasoningRemoved) != 2 || u.ReasoningRemoved["model_mismatch"] != 2 || u.ReasoningRemoved["unknown"] != 1 {
+		t.Fatalf("reasoning removed: %+v", u.ReasoningRemoved)
 	}
 }
 

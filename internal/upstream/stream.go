@@ -31,6 +31,10 @@ type Usage struct {
 	// Status 是响应的结束状态（completed、incomplete），IncompleteReason 是没完成的原因（如 max_output_tokens）。
 	Status           string
 	IncompleteReason string
+	// ReasoningRemoved 是上游从输入里删掉的推理条目数，按原因（如 model_mismatch，没写原因的是 unknown）：上游用不了
+	// 客户端回放的推理（换了模型、换了账号等）时不报错，删掉后接着生成，在响应的 input_transformations 里写明。
+	// 没删时为 nil。
+	ReasoningRemoved map[string]int64
 }
 
 // ErrIncomplete 表示事件流在 response.completed 之前就结束了：上游没报错，但回复不完整。
@@ -201,10 +205,16 @@ func encodeEvent(event string, data []byte) []byte {
 	return b.Bytes()
 }
 
-// parseUsage 取 Responses 响应对象里的用量和结束状态。
+// parseUsage 取 Responses 响应对象里的用量、结束状态和被删掉的推理（input_transformations 里 type 是 reasoning、
+// action 是 removed 的条目，照官方 CLI 的读法；真号换模型回放时见过 model_mismatch）。
 func parseUsage(resp json.RawMessage) *Usage {
 	var v struct {
-		Status            string `json:"status"`
+		Status               string `json:"status"`
+		InputTransformations []struct {
+			Type   string `json:"type"`
+			Action string `json:"action"`
+			Reason string `json:"reason"`
+		} `json:"input_transformations"`
 		IncompleteDetails *struct {
 			Reason string `json:"reason"`
 		} `json:"incomplete_details"`
@@ -227,6 +237,19 @@ func parseUsage(resp json.RawMessage) *Usage {
 	u := &Usage{Status: v.Status}
 	if v.IncompleteDetails != nil {
 		u.IncompleteReason = v.IncompleteDetails.Reason
+	}
+	for _, t := range v.InputTransformations {
+		if t.Type != "reasoning" || t.Action != "removed" {
+			continue
+		}
+		reason := t.Reason
+		if reason == "" || len(reason) > 64 {
+			reason = "unknown"
+		}
+		if u.ReasoningRemoved == nil {
+			u.ReasoningRemoved = map[string]int64{}
+		}
+		u.ReasoningRemoved[reason]++
 	}
 	if v.Usage != nil {
 		u.InputTokens, u.OutputTokens = v.Usage.InputTokens, v.Usage.OutputTokens

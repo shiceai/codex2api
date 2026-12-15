@@ -15,16 +15,19 @@ const (
 	EventQuotaRefreshed = "quota_refreshed"
 	// EventResetCreditUsed 是自动用掉了账号的一张额度重置卡（额度已刷新）。
 	EventResetCreditUsed = "reset_credit_used"
+	// EventModelRerouted 是上游把账号的请求改派到了别的模型（见 upstream.Call.ServedModel）。
+	EventModelRerouted = "model_rerouted"
 )
 
 // Event 是执行层里管理员应该知道的事，由服务层转成告警通知（见 SetEventHandler）。
 type Event struct {
 	Type      string
 	AccountID int64     // 涉及的账号（没有时为 0）
-	Model     string    // 涉及的模型（客户端请求的名字）
+	Model     string    // 涉及的模型（客户端请求的名字；EventModelRerouted 是发给上游的模型 ID）
+	Served    string    // EventModelRerouted：上游实际用的模型
 	RetryAt   time.Time // EventNoAccount：最早有账号恢复的时间，不知道时为零值
 	Groups    []int64   // EventNoAccount：请求的 Key 限定的分组，不限时为空
-	Until     time.Time // EventPoolPaused：暂停到什么时候；EventPlanExpired：订阅的到期时间，不知道时为零值
+	Until     time.Time // EventPoolPaused：暂停到什么时候；EventPlanExpired：订阅的到期时间，不知道时为零值；EventModelRerouted：冷却到什么时候，不冷却时为零值
 	Manual    bool      // EventPoolResumed：是否管理端手动恢复
 	Plan      string    // EventPlanExpired：降级前的套餐（显示名）
 	Credit    string    // EventResetCreditUsed：用掉的卡的名称（上游给的，可能为空）

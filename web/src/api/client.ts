@@ -469,6 +469,7 @@ export interface UsageRecord {
   account_id: number
   request_model: string
   resolved_model: string
+  // upstream_model 是上游报的实际模型（一般不报，为空）；和 resolved_model 不同时是上游把请求换成了别的模型。
   upstream_model: string
   // protocol 是入站接口：anthropic（Anthropic Messages 接口）、openai（OpenAI Chat Completions 接口）、
   // openai_responses（OpenAI Responses 接口）或 openai_images（OpenAI Images 接口，生图、改图）。
@@ -548,6 +549,8 @@ export interface UsageDetail {
   upstream_stop_reason?: string
   // transport 是连接方式，老记录没有。
   transport?: UsageTransport
+  // reasoning_removed 是上游从输入里删掉的推理条目数，按原因（如 model_mismatch），没删时没有。
+  reasoning_removed?: Record<string, number>
 }
 // UsageTransport 是一次请求的连接方式：client 是客户端的（http、websocket），upstream 是和上游的（HTTP 的版本如
 // HTTP/2.0，或 websocket，没发到上游时没有）；reused 表示在已建好的长连接上发出，incremental 表示只发了新增的输入。
@@ -790,6 +793,8 @@ export interface Scheduling {
   reset_credit_auto: boolean
   reset_credit_max_remaining: number
   reset_credit_lead_minutes: number
+  // reroute_cooldown_hours 是上游把请求换成别的模型后，账号这个模型冷却的小时数（0～168，0 表示不冷却、只记录告警）。
+  reroute_cooldown_hours: number
 }
 export type StickyMode = 'off' | 'preferred' | 'strict'
 export type Strategy = 'round_robin' | 'smart' | 'reset_first'
@@ -988,6 +993,7 @@ export type NotifyEvent =
   | 'plan_expiring'
   | 'plan_expired'
   | 'reset_credit'
+  | 'model_reroute'
 // NotifySettings 是通知设置：各事件开关、实例名称（写进每条通知，区分多套部署）、显示时间用的时区（保存时取浏览器时区）。
 export interface NotifySettings {
   events: Partial<Record<NotifyEvent, boolean>>
