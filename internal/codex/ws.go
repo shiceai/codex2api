@@ -41,7 +41,10 @@ const (
 
 	wsIdleTimeout = 30 * time.Minute
 	wsMaxAge      = 55 * time.Minute
-	wsDialTimeout = 30 * time.Second
+	// wsIdlePerAccount 是每个账号最多留的空闲连接数，超出时关掉闲置最久的：没有会话标识的客户端按对话开头的内容认对话，
+	// 一次性的请求多时，每个都会留下一条只用过一次的连接。
+	wsIdlePerAccount = 16
+	wsDialTimeout    = 30 * time.Second
 	// wsReadLimit 是上游没给单条消息上限（x-codex-websocket-max-message-bytes，实抓是 128 MiB）时读消息的上限。
 	wsReadLimit = 128 << 20
 	// wsQueue 是连接上读到、还没交出的消息数上限，读得慢时不再从连接读。
@@ -242,6 +245,7 @@ func (p *wsPool) acquire(ctx context.Context, key wsKey, hc *http.Client, fp [32
 			c.key, c.hc, c.fp = key, hc, fp
 			p.conns[key] = c
 			p.armLocked(c)
+			p.trimLocked(key.account)
 			go c.pump(p.dropClosed)
 		}
 		p.mu.Unlock()
@@ -308,6 +312,25 @@ func (p *wsPool) release(c *wsConn) {
 		return
 	}
 	p.armLocked(c)
+	p.trimLocked(c.key.account)
+}
+
+// trimLocked 让账号的空闲连接不超过 wsIdlePerAccount，多出的关掉闲置最久的。
+func (p *wsPool) trimLocked(account int64) {
+	var idle []*wsConn
+	for _, c := range p.conns {
+		if c.key.account == account && !c.busy {
+			idle = append(idle, c)
+		}
+	}
+	if len(idle) <= wsIdlePerAccount {
+		return
+	}
+	sort.Slice(idle, func(i, j int) bool { return idle[i].idleSince.Before(idle[j].idleSince) })
+	for _, c := range idle[:len(idle)-wsIdlePerAccount] {
+		p.removeLocked(c)
+		c.shut()
+	}
 }
 
 // discard 断开连接并移出池（请求中途放弃、出错时）。

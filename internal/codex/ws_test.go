@@ -279,6 +279,42 @@ func TestSendWebSocket(t *testing.T) {
 	}
 }
 
+// 每个账号最多留 wsIdlePerAccount 条空闲连接，多出的关掉闲置最久的；别的账号的不受影响。
+func TestWebSocketIdlePerAccount(t *testing.T) {
+	a, hc := newWSAdapter(t, &wsBackend{})
+	ctx := context.Background()
+	other := upstream.Account{ID: 8, Credential: wsAccount.Credential}
+	send := func(acc upstream.Account, conv string) {
+		t.Helper()
+		call, err := a.Send(ctx, hc, acc, "at-live", wsRequest(conv, "["+user1+"]", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		readAll(t, call)
+		if call.Proto != "websocket" {
+			t.Fatalf("%s 应走 WebSocket：%s", conv, call.Proto)
+		}
+	}
+	send(other, "conv-other")
+	for i := range wsIdlePerAccount + 2 {
+		send(wsAccount, fmt.Sprintf("conv-%d", i))
+	}
+	a.ws.mu.Lock()
+	defer a.ws.mu.Unlock()
+	n := 0
+	for k := range a.ws.conns {
+		if k.account == wsAccount.ID {
+			n++
+		}
+	}
+	_, first := a.ws.conns[wsKey{wsAccount.ID, "conv-0", "gpt-5.5"}]
+	_, last := a.ws.conns[wsKey{wsAccount.ID, fmt.Sprintf("conv-%d", wsIdlePerAccount+1), "gpt-5.5"}]
+	_, kept := a.ws.conns[wsKey{other.ID, "conv-other", "gpt-5.5"}]
+	if n != wsIdlePerAccount || first || !last || !kept {
+		t.Fatalf("空闲连接应留 %d 条、关掉最早的：n=%d first=%v last=%v other=%v", wsIdlePerAccount, n, first, last, kept)
+	}
+}
+
 // 第一帧（预热也算）没声明联网搜索的连接，要搜索时换一条新连接；第一帧带搜索的连接之后搜不搜都复用。
 func TestSendWebSocketSearch(t *testing.T) {
 	f := &wsBackend{}
