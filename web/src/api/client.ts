@@ -774,9 +774,11 @@ export interface Scheduling {
   tos_pause: boolean
   tos_pause_hours: number
   // upstream_websocket 为 true 时上游支持的话生成请求走 WebSocket（同一对话复用连接）；upstream_websocket_wait_ms 是
-  // 新对话最多等连接建好的毫秒数（0～15000），等不到的这次走 HTTP。
+  // 新对话最多等连接建好的毫秒数（0～15000），等不到的这次走 HTTP；upstream_websocket_idle 是每个账号最多留的空闲连接数
+  // （1～64），多出的关掉闲置最久的。
   upstream_websocket: boolean
   upstream_websocket_wait_ms: number
+  upstream_websocket_idle: number
   // key_queue、key_queue_wait 是 API Key 并发满了时每个 Key 最多排队的请求数（0～100）和最多等的秒数（0～120），
   // 任一为 0 时不排队、立即拒绝。
   key_queue: number

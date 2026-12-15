@@ -52,9 +52,11 @@ type Policy struct {
 	TOSPauseWindow time.Duration
 	// UpstreamWebSocket 为 true 时允许上游适配用 WebSocket 发生成请求（见 upstream.Request.WebSocket），默认开。
 	// UpstreamWebSocketWait 是新对话最多等连接建好的时间（见 upstream.Request.WebSocketWait）。默认 2 秒：一般够新连接
-	// 建好，连得慢时最多多等 2 秒再改走 HTTP。
+	// 建好，连得慢时最多多等 2 秒再改走 HTTP。UpstreamWebSocketIdle 是每个账号最多留的空闲连接数（见
+	// upstream.Request.WebSocketIdle）。默认 16：没有会话标识的一次性请求多时，每个都会留下一条只用过一次的连接。
 	UpstreamWebSocket     bool
 	UpstreamWebSocketWait time.Duration
+	UpstreamWebSocketIdle int
 	// KeyQueue 是 API Key 并发满了时每个 Key 最多排队的请求数，KeyQueueWait 是排队最多等多久；任一为 0 时不排队，
 	// 并发满了立即拒绝（见 keylimit.go）。
 	KeyQueue     int
@@ -97,6 +99,7 @@ func DefaultPolicy() Policy {
 		TOSPauseWindow:        6 * time.Hour,
 		UpstreamWebSocket:     true,
 		UpstreamWebSocketWait: 2 * time.Second,
+		UpstreamWebSocketIdle: 16,
 		KeyQueue:              10,
 		KeyQueueWait:          30 * time.Second,
 		TimezoneRewrite:       true,

@@ -177,6 +177,8 @@ type Request struct {
 	// WebSocketWait 是没有现成连接时最多等新连接建好的时间（调度设置），等不到的这次改走 HTTP，连接建好后留给下一次；
 	// 0 表示不等。
 	WebSocketWait time.Duration
+	// WebSocketIdle 是每个账号最多留的空闲连接数（调度设置），多出的由适配关掉闲置最久的；0 时按适配的默认。
+	WebSocketIdle int
 	// ClientWebSocket 为 true 时客户端经 WebSocket 连进来（见入站的 Responses WebSocket），响应头回不给客户端：
 	// 要回给客户端的东西（如会话状态）由适配写成事件流里的事件，ClientHeader 通用层不转。
 	ClientWebSocket bool

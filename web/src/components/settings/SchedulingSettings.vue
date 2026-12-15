@@ -46,6 +46,7 @@ interface Form {
   idleSecs: number
   upstreamWs: boolean
   wsWait: number
+  wsIdle: number
   requireProxy: boolean
   strategy: Strategy
   resetWindow: ResetWindow
@@ -137,6 +138,7 @@ function toForm(s: Scheduling): Form {
     idleSecs: s.stream_idle > 0 ? s.stream_idle : IDLE_DEFAULT_SECS,
     upstreamWs: s.upstream_websocket,
     wsWait: s.upstream_websocket_wait_ms / MS,
+    wsIdle: s.upstream_websocket_idle,
     requireProxy: s.require_proxy,
     strategy: s.strategy,
     resetWindow: s.reset_window,
@@ -190,6 +192,7 @@ function toApi(f: Form): Scheduling {
     tos_pause_hours: r(f.tosHours),
     upstream_websocket: f.upstreamWs,
     upstream_websocket_wait_ms: r(f.wsWait * MS),
+    upstream_websocket_idle: r(f.wsIdle),
     key_queue: r(f.keyQueue),
     key_queue_wait: r(f.keyQueueWait),
     window_open_enabled: f.openOn,
@@ -241,6 +244,7 @@ const problem = computed(() => {
     [inRange(f.keyQueueWait, 0, 120), '密钥排队等待应在 0～120 秒'],
     [!f.idleOn || inRange(f.idleSecs, 30, 600), '流式空闲超时应在 30～600 秒'],
     [inRange(f.wsWait, 0, 15), '建连等待应在 0～15 秒'],
+    [inRange(f.wsIdle, 1, 64), '空闲连接应在 1～64 条'],
     [!f.quotaOn || inRange(f.quotaEvery, 5, 120), '额度刷新间隔应在 5～120 分钟'],
     [inRange(f.lowQuota, 0, 50), '避让阈值应在 0～50%'],
     [inRange(f.stickyMin, 5, 1440), '会话粘性的闲置失效应在 5～1440 分钟'],
@@ -515,8 +519,21 @@ function restoreDefaults() {
         <template #info>
           <p>流式响应不限总时长，但中途上游太久没有数据就断开，释放账号的并发名额。断开时客户端会收到一个错误事件，用量里记为失败。</p>
           <p>上游生成很长的内容时可能一段时间没有数据，超时太短会误断。等待期间网关每 15 秒给客户端发 ping，客户端和反代不会先断开。用量详情的耗时里有每个请求的上游最长空闲。</p>
-          <p>上游 WebSocket：同一对话的请求复用一条连接（官方 Codex CLI 也是这样），后续轮次只发新增的内容。连不上或连得慢时这次请求自动改走 HTTP。</p>
+        </template>
+        <SettingRow label="空闲时断开" description="关闭后一直等上游" input-id="sched-idle-on">
+          <Switch id="sched-idle-on" v-model="form.idleOn" />
+        </SettingRow>
+        <SettingRow label="空闲超时" description="两次收到数据的最长间隔" input-id="sched-idle">
+          <UnitInput id="sched-idle" v-model="form.idleSecs" unit="秒" :min="30" :max="600" :disabled="!form.idleOn" />
+        </SettingRow>
+      </SettingCard>
+
+      <SettingCard title="上游 WebSocket">
+        <template #info>
+          <p>同一对话的请求复用一条连接（官方 Codex CLI 也是这样），后续轮次只发新增的内容。流式和非流式请求都适用，连不上或连得慢时这次请求自动改走 HTTP。</p>
+          <p>对话按 Key 和会话标识认，没有会话标识时按对话开头的内容认，都认不出的请求走 HTTP。连接闲置 30 分钟或用满 55 分钟后关掉。</p>
           <p>新对话要先建连接，超过"建连最多等待"还没连上时这次走 HTTP，连接建好后从下一轮起用。等得越久第一轮越可能用上连接，但连得慢时多等的时间会加到这次的延迟上。</p>
+          <p>一次性的请求多时，每个都会留下一条只用过一次的连接，所以每个账号的空闲连接有上限。上限太低时，停顿久的对话回来要重新建连。</p>
         </template>
         <SettingRow label="上游用 WebSocket" description="同一对话复用连接，只发新增内容" input-id="sched-upstream-ws">
           <Switch id="sched-upstream-ws" v-model="form.upstreamWs" />
@@ -524,11 +541,8 @@ function restoreDefaults() {
         <SettingRow label="建连最多等待" description="等不到这次走 HTTP，0 表示不等" input-id="sched-ws-wait">
           <UnitInput id="sched-ws-wait" v-model="form.wsWait" unit="秒" :min="0" :max="15" :step="0.1" :disabled="!form.upstreamWs" />
         </SettingRow>
-        <SettingRow label="空闲时断开" description="关闭后一直等上游" input-id="sched-idle-on">
-          <Switch id="sched-idle-on" v-model="form.idleOn" />
-        </SettingRow>
-        <SettingRow label="空闲超时" description="两次收到数据的最长间隔" input-id="sched-idle">
-          <UnitInput id="sched-idle" v-model="form.idleSecs" unit="秒" :min="30" :max="600" :disabled="!form.idleOn" />
+        <SettingRow label="每个账号最多空闲连接" description="多了先关闲置最久的" input-id="sched-ws-idle">
+          <UnitInput id="sched-ws-idle" v-model="form.wsIdle" unit="条" :min="1" :max="64" :disabled="!form.upstreamWs" />
         </SettingRow>
       </SettingCard>
 

@@ -70,9 +70,11 @@ type schedulingView struct {
 	TOSPause      bool `json:"tos_pause"`
 	TOSPauseHours int  `json:"tos_pause_hours"`
 	// UpstreamWebSocket 是上游 WebSocket 的开关（见 relay.Policy.UpstreamWebSocket），旧库里没有时按默认（开）。
-	// UpstreamWebSocketWaitMs 是新对话最多等连接建好的毫秒数（见 relay.Policy.UpstreamWebSocketWait），旧库里没有时按默认。
+	// UpstreamWebSocketWaitMs 是新对话最多等连接建好的毫秒数（见 relay.Policy.UpstreamWebSocketWait），
+	// UpstreamWebSocketIdle 是每个账号最多留的空闲连接数（见 relay.Policy.UpstreamWebSocketIdle），旧库里没有时按默认。
 	UpstreamWebSocket       bool `json:"upstream_websocket"`
 	UpstreamWebSocketWaitMs int  `json:"upstream_websocket_wait_ms"`
+	UpstreamWebSocketIdle   int  `json:"upstream_websocket_idle"`
 	// KeyQueue、KeyQueueWait 是 API Key 并发满了时每个 Key 最多排队的请求数和最多等的秒数（见 relay.Policy.KeyQueue），
 	// 旧库里没有时按默认。
 	KeyQueue     int `json:"key_queue"`
@@ -159,6 +161,7 @@ func schedulingFromPolicy(p relay.Policy) schedulingView {
 		TOSPauseHours:           int(p.TOSPauseWindow / time.Hour),
 		UpstreamWebSocket:       p.UpstreamWebSocket,
 		UpstreamWebSocketWaitMs: int(p.UpstreamWebSocketWait / time.Millisecond),
+		UpstreamWebSocketIdle:   p.UpstreamWebSocketIdle,
 		KeyQueue:                p.KeyQueue,
 		KeyQueueWait:            secs(p.KeyQueueWait),
 		WindowOpenEnabled:       p.WindowOpen.Enabled,
@@ -214,6 +217,7 @@ func (v schedulingView) policy() relay.Policy {
 		TOSPauseWindow:        time.Duration(v.TOSPauseHours) * time.Hour,
 		UpstreamWebSocket:     v.UpstreamWebSocket,
 		UpstreamWebSocketWait: time.Duration(v.UpstreamWebSocketWaitMs) * time.Millisecond,
+		UpstreamWebSocketIdle: v.UpstreamWebSocketIdle,
 		KeyQueue:              v.KeyQueue,
 		KeyQueueWait:          dur(v.KeyQueueWait),
 		WindowOpen: relay.WindowOpenSchedule{Enabled: v.WindowOpenEnabled, Cron: v.WindowOpenCron,
@@ -271,7 +275,8 @@ func (v *schedulingView) UnmarshalJSON(b []byte) error {
 
 // validate 检查取值范围。额度刷新间隔 0 表示关闭，
 // 开启时 5 分钟到 2 小时：太频繁会给上游添无谓的请求。流式空闲超时 0 表示不断开，开启时 30 秒到 10 分钟：
-// 太短会误断正常的长思考。会话粘性的闲置失效 5 分钟到 24 小时。上游 WebSocket 建连最多等 15 秒，再长不如直接走 HTTP。
+// 太短会误断正常的长思考。会话粘性的闲置失效 5 分钟到 24 小时。上游 WebSocket 建连最多等 15 秒，再长不如直接走 HTTP；
+// 每个账号最多留 64 条空闲连接。
 // 自动用卡的长周期额度阈值最多 50%（再高就是额度还多时就用卡），到期前最多提前一天。换模型后的冷却最多 7 天。
 func (v schedulingView) validate() error {
 	checks := []struct {
@@ -290,6 +295,7 @@ func (v schedulingView) validate() error {
 		{"sticky_ttl", v.StickyTTL, 300, 86400},
 		{"tos_pause_hours", v.TOSPauseHours, 1, 72},
 		{"upstream_websocket_wait_ms", v.UpstreamWebSocketWaitMs, 0, 15000},
+		{"upstream_websocket_idle", v.UpstreamWebSocketIdle, 1, 64},
 		{"key_queue", v.KeyQueue, 0, 100},
 		{"key_queue_wait", v.KeyQueueWait, 0, 120},
 		{"reset_tolerance_minutes", v.ResetToleranceMinutes, 0, 1440},

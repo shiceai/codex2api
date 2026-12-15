@@ -231,6 +231,7 @@ func TestUpstreamConversation(t *testing.T) {
 	a := send(`{"model":"mock-standard","input":"hi","prompt_cache_key":"conv-1"}`)
 	conv := a.Get(mockupstream.ConversationHeader)
 	if conv == "" || strings.Contains(conv, "conv-1") || a.Get(mockupstream.WebSocketHeader) != "1" || a.Get(mockupstream.WebSocketWaitHeader) != "2000" ||
+		a.Get(mockupstream.WebSocketIdleHeader) != "16" ||
 		a.Get(mockupstream.NativeHeader) != "mock-standard" {
 		t.Fatalf("first: %v", a)
 	}
@@ -256,19 +257,25 @@ func TestUpstreamConversation(t *testing.T) {
 		Settings struct {
 			UpstreamWebSocket       bool `json:"upstream_websocket"`
 			UpstreamWebSocketWaitMs int  `json:"upstream_websocket_wait_ms"`
+			UpstreamWebSocketIdle   int  `json:"upstream_websocket_idle"`
 		} `json:"settings"`
 	}
 	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/settings/scheduling", nil, ""), &sched)
-	if !sched.Settings.UpstreamWebSocket || sched.Settings.UpstreamWebSocketWaitMs != 2000 {
-		t.Fatalf("upstream websocket should default to on with a 2s wait: %+v", sched.Settings)
+	if !sched.Settings.UpstreamWebSocket || sched.Settings.UpstreamWebSocketWaitMs != 2000 || sched.Settings.UpstreamWebSocketIdle != 16 {
+		t.Fatalf("upstream websocket should default to on with a 2s wait and 16 idle connections: %+v", sched.Settings)
+	}
+	for _, body := range []string{`{"upstream_websocket_idle":0}`, `{"upstream_websocket_idle":65}`} {
+		if resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil, body); resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("idle out of range %s: %d %s", body, resp.StatusCode, readBody(resp))
+		}
 	}
 	if resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil, `{"upstream_websocket_wait_ms":15001}`); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("wait over 15s: %d %s", resp.StatusCode, readBody(resp))
 	}
-	if resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil, `{"upstream_websocket_wait_ms":0}`); resp.StatusCode != http.StatusOK {
+	if resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil, `{"upstream_websocket_wait_ms":0,"upstream_websocket_idle":4}`); resp.StatusCode != http.StatusOK {
 		t.Fatalf("update wait: %d %s", resp.StatusCode, readBody(resp))
 	}
-	if z := send(`{"model":"mock-standard","input":"hi","prompt_cache_key":"conv-1"}`); z.Get(mockupstream.WebSocketWaitHeader) != "0" {
+	if z := send(`{"model":"mock-standard","input":"hi","prompt_cache_key":"conv-1"}`); z.Get(mockupstream.WebSocketWaitHeader) != "0" || z.Get(mockupstream.WebSocketIdleHeader) != "4" {
 		t.Fatalf("wait 0: %v", z)
 	}
 	if resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil, `{"upstream_websocket":false}`); resp.StatusCode != http.StatusOK {
