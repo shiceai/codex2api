@@ -23,13 +23,14 @@ import PageActions from '@/components/PageActions.vue'
 import LatencyBreakdown from '@/components/usage/LatencyBreakdown.vue'
 import CostBreakdown from '@/components/usage/CostBreakdown.vue'
 import AffinityIcon from '@/components/usage/AffinityIcon.vue'
-import UpstreamWSIcon from '@/components/usage/UpstreamWSIcon.vue'
+import UpstreamWSBadge from '@/components/usage/UpstreamWSBadge.vue'
+import ClientStreamBadge from '@/components/usage/ClientStreamBadge.vue'
 import DegradeBadges from '@/components/usage/DegradeBadges.vue'
 import UsageDetailDialog from '@/components/usage/UsageDetailDialog.vue'
 import UsageStatus from '@/components/usage/UsageStatus.vue'
 import UsageSearch from '@/components/usage/UsageSearch.vue'
 import UsageStatCards from '@/components/usage/UsageStatCards.vue'
-import { clientWS, PROBE_KEY_ID, PROBE_KEY_LABEL, rateOf, reasoningClass, reasoningText, uaShort, waitOf } from '@/lib/usage'
+import { PROBE_KEY_ID, PROBE_KEY_LABEL, rateOf, reasoningClass, reasoningText, uaShort, waitOf } from '@/lib/usage'
 
 type RangeKey = 'today' | 'yesterday' | '1h' | '24h' | '7d' | '30d'
 type Dimension = 'model' | 'account' | 'apiKey'
@@ -387,7 +388,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Responses'
               <DegradeBadges :record="r" />
               <Badge v-if="r.reasoning" variant="outline" :class="reasoningClass(r.reasoning)">{{ reasoningText(r.reasoning) }}</Badge>
               <Badge v-if="tierLabel(r.service_tier)" variant="outline" class="text-muted-foreground">{{ tierLabel(r.service_tier) }}</Badge>
-              <Badge v-if="r.stream" variant="outline" class="text-muted-foreground">{{ clientWS(r) ? 'ws' : '流' }}</Badge>
+              <ClientStreamBadge :record="r" />
               <Badge v-if="protocolLabel(r.protocol) !== 'Responses'" variant="outline" class="text-muted-foreground">{{ protocolLabel(r.protocol) }}</Badge>
             </div>
             <UsageStatus :record="r" inline class="shrink-0" />
@@ -397,7 +398,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Responses'
             <span v-if="r.account_id" class="inline-flex items-center gap-1">
               <button type="button" :class="clickable" @click="filterBy('account', r.account_id, '', accountLabel(r))">{{ accountLabel(r) }}</button>
               <AffinityIcon v-if="r.detail?.affinity" :affinity="r.detail.affinity" />
-              <UpstreamWSIcon v-if="r.detail?.transport" :transport="r.detail.transport" />
+              <UpstreamWSBadge v-if="r.detail?.transport" :transport="r.detail.transport" />
             </span>
             <span v-else>无账号</span>
             <button type="button" :class="clickable" @click="filterBy('apiKey', r.api_key_id, '', keyLabel(r))">{{ keyLabel(r) }}</button>
@@ -471,7 +472,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Responses'
                   </FilterButton>
                   <DegradeBadges :record="r" />
                   <Badge v-if="tierLabel(r.service_tier)" variant="outline" class="text-muted-foreground">{{ tierLabel(r.service_tier) }}</Badge>
-                  <Badge v-if="r.stream" variant="outline" class="text-muted-foreground">{{ clientWS(r) ? 'ws' : '流' }}</Badge>
+                  <ClientStreamBadge :record="r" />
                 </span>
 
                 <!-- 不换行：模型列吃掉多余宽度时 OpenAI Responses 会被挤成两行 -->
@@ -484,7 +485,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Responses'
 
                 <!-- 没拿到上游响应的失败可能没有账号，不能按它筛选 -->
                 <span v-else-if="key === 'account' && !r.account_id" class="text-muted-foreground">—</span>
-                <span v-else-if="key === 'account'" class="inline-flex max-w-64 items-center gap-2">
+                <span v-else-if="key === 'account'" class="inline-flex max-w-72 items-center gap-2">
                   <FilterButton
                     :label="accountLabel(r)"
                     dimension="账号"
@@ -492,7 +493,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Responses'
                     @click="filterBy('account', r.account_id, '', accountLabel(r))"
                   />
                   <AffinityIcon v-if="r.detail?.affinity" :affinity="r.detail.affinity" />
-                  <UpstreamWSIcon v-if="r.detail?.transport" :transport="r.detail.transport" />
+                  <UpstreamWSBadge v-if="r.detail?.transport" :transport="r.detail.transport" />
                 </span>
 
                 <FilterButton
