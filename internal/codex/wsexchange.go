@@ -122,6 +122,23 @@ func (a *Adapter) sendWS(ctx context.Context, hc *http.Client, acc upstream.Acco
 	if b.turnState != "" {
 		call.ClientHeader = http.Header{headerTurnState: {b.turnState}}
 	}
+	// 实际模型以这一轮事件里报的为准，没报时用握手时报的（连接复用时是建连那次的）。
+	if call.ServedModel = b.served; call.ServedModel == "" {
+		call.ServedModel = conn.served
+	}
+	if rerouted(call.ServedModel, req.Model) {
+		if call.ClientHeader == nil {
+			call.ClientHeader = http.Header{}
+		}
+		call.ClientHeader.Set(headerServedModel, call.ServedModel)
+		// WebSocket 客户端收不到响应头：事件里报的已经照转，只在握手时报的补一个元数据事件放在最前面。
+		if b.clientWS && !b.servedSent {
+			rest := bytes.Clone(b.buf.Bytes())
+			b.buf.Reset()
+			b.buf.Write(metadataEvent(map[string]string{strings.ToLower(headerServedModel): call.ServedModel}))
+			b.buf.Write(rest)
+		}
+	}
 	if call.ModelsTag = b.modelsTag; call.ModelsTag == "" {
 		call.ModelsTag = conn.modelsTag
 	}
@@ -207,6 +224,8 @@ type wsBody struct {
 	end        bool
 	turnState  string
 	modelsTag  string // 这一轮 codex.response.metadata 里的模型目录版本标记
+	served     string // 这一轮事件里上游报的实际模型（见 eventModel）
+	servedSent bool   // served 所在的事件会交给客户端
 	responseID string
 	closed     chan struct{}
 	closeOnce  sync.Once
@@ -249,6 +268,17 @@ func (b *wsBody) finish(ok bool) {
 // handle 处理一条消息：记续接状态，内部事件拿走，其余编码成 SSE；结束事件归还连接，错误事件断开连接。
 func (b *wsBody) handle(m []byte, typ string) {
 	b.conn.cont.observe(typ, m)
+	if v := eventModel(m); v != "" {
+		b.served = v
+		switch {
+		case typ == "codex.response.metadata":
+			b.servedSent = b.clientWS
+		case strings.HasPrefix(typ, "codex."), typ == "responsesapi.websocket_timing":
+			b.servedSent = false
+		default:
+			b.servedSent = true
+		}
+	}
 	switch {
 	case typ == "codex.response.metadata":
 		if ts := gjson.GetBytes(m, "headers.x-codex-turn-state").String(); ts != "" {

@@ -39,6 +39,8 @@ type wsBackend struct {
 	setCookie  string
 	// postTurnState 非空时 HTTP 的回复带上这个轮次状态。
 	postTurnState string
+	// served 非空时 HTTP 的回复和握手响应带 openai-model；servedEvent 非空时元数据事件的 headers 里带。
+	served, servedEvent string
 }
 
 func (f *wsBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -52,10 +54,13 @@ func (f *wsBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		f.mu.Lock()
 		f.posts = append(f.posts, r.Header.Clone())
-		ts := f.postTurnState
+		ts, served := f.postTurnState, f.served
 		f.mu.Unlock()
 		if ts != "" {
 			w.Header().Set(headerTurnState, ts)
+		}
+		if served != "" {
+			w.Header().Set(headerServedModel, served)
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_http\",\"output\":[]}}\n\n")
@@ -63,11 +68,14 @@ func (f *wsBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Lock()
 	f.handshakes = append(f.handshakes, r.Header.Clone())
-	status, maxMsg := f.handshakeStatus, f.maxMsg
+	status, maxMsg, served := f.handshakeStatus, f.maxMsg, f.served
 	f.mu.Unlock()
 	if status != 0 {
 		w.WriteHeader(status)
 		return
+	}
+	if served != "" {
+		w.Header().Set(headerServedModel, served)
 	}
 	if maxMsg != "" {
 		w.Header().Set("X-Codex-Websocket-Max-Message-Bytes", maxMsg)
@@ -97,7 +105,7 @@ func (f *wsBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.frames = append(f.frames, frame)
 		n := len(f.frames)
-		drop, limit, rejectPrev, rejectCode := f.drop, f.limit, f.rejectPrev, f.rejectCode
+		drop, limit, rejectPrev, rejectCode, servedEvent := f.drop, f.limit, f.rejectPrev, f.rejectCode, f.servedEvent
 		f.mu.Unlock()
 		if rejectCode == "" {
 			rejectCode = "previous_response_not_found"
@@ -121,6 +129,9 @@ func (f *wsBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				`","message":"rejected"}}`}
 		default:
 			events = wsEvents(n)
+			if servedEvent != "" {
+				events[1] = strings.Replace(events[1], `"x-models-etag":"e"`, `"x-models-etag":"e","openai-model":"`+servedEvent+`"`, 1)
+			}
 		}
 		for _, ev := range events {
 			if err := c.Write(ctx, websocket.MessageText, []byte(ev)); err != nil {

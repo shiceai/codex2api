@@ -101,6 +101,7 @@ type wsConn struct {
 	maxMsg    int64  // 上游给的单条消息上限，0 是没给
 	requestID string // 握手响应的 x-oai-request-id
 	modelsTag string // 握手响应的模型目录版本标记（见 headerModelsTag）
+	served    string // 握手响应报的实际模型（见 headerServedModel），没报时为空
 
 	msgs     chan []byte
 	done     chan struct{} // 读协程退出时关闭，之后 err 可读
@@ -440,7 +441,8 @@ func (a *Adapter) dialWS(ctx context.Context, hc *http.Client, h http.Header, ac
 	}
 	ws.SetReadLimit(limit)
 	return &wsConn{ws: ws, created: time.Now(), maxMsg: maxMsg, requestID: requestID(resp.Header),
-		modelsTag: modelsTag(resp.Header.Get(headerModelsTag)), msgs: make(chan []byte, wsQueue), done: make(chan struct{}), stop: make(chan struct{})}, false, nil
+		modelsTag: modelsTag(resp.Header.Get(headerModelsTag)), served: strings.TrimSpace(resp.Header.Get(headerServedModel)),
+		msgs: make(chan []byte, wsQueue), done: make(chan struct{}), stop: make(chan struct{})}, false, nil
 }
 
 // wsHeaderOrder 是 WebSocket 握手请求的请求头顺序和写法（实抓）：前五个由 WebSocket 库写、首字母大写，其余全小写。

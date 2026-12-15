@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"io"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/tidwall/gjson"
@@ -73,10 +72,10 @@ func httpFrame(sent []byte, h http.Header) []byte {
 	return bytes.TrimSpace(out)
 }
 
-// turnStateEvent 是给 WebSocket 客户端的轮次状态：codex.response.metadata 事件（上游在 WebSocket 上这样给，实抓）。
-func turnStateEvent(ts string) []byte {
-	data, _ := marshalJSON(map[string]any{"type": "codex.response.metadata",
-		"headers": map[string]string{strings.ToLower(headerTurnState): ts}})
+// metadataEvent 是给 WebSocket 客户端的响应头（轮次状态、真被换时的实际模型）：codex.response.metadata 事件（上游在
+// WebSocket 上这样给，实抓），headers 的键是小写的头名。
+func metadataEvent(headers map[string]string) []byte {
+	data, _ := marshalJSON(map[string]any{"type": "codex.response.metadata", "headers": headers})
 	var buf bytes.Buffer
 	writeEvent(&buf, "codex.response.metadata", bytes.TrimSpace(data))
 	return buf.Bytes()

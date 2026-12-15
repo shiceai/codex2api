@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -307,14 +308,24 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Accoun
 	}
 	a.cookies.note(acc.ID, resp.Header, a.clock())
 	call := &upstream.Call{Status: resp.StatusCode, Proto: resp.Proto, Header: resp.Header, Conn: conn, HeaderAt: time.Now(),
-		RequestID: requestID(resp.Header), Body: resp.Body, Sent: sent, ModelsTag: modelsTag(resp.Header.Get(headerModelsTag))}
+		RequestID: requestID(resp.Header), Body: resp.Body, Sent: sent, ModelsTag: modelsTag(resp.Header.Get(headerModelsTag)),
+		ServedModel: strings.TrimSpace(resp.Header.Get(headerServedModel))}
 	body := resp.Body
+	meta := map[string]string{}
 	if ts := resp.Header.Get(headerTurnState); ts != "" {
 		a.turns.note(ts, acc.ID, a.clock())
 		call.ClientHeader = http.Header{headerTurnState: {ts}}
-		if req.ClientWebSocket && resp.StatusCode/100 == 2 {
-			body = prepend(turnStateEvent(ts), resp.Body)
+		meta[strings.ToLower(headerTurnState)] = ts
+	}
+	if rerouted(call.ServedModel, req.Model) {
+		if call.ClientHeader == nil {
+			call.ClientHeader = http.Header{}
 		}
+		call.ClientHeader.Set(headerServedModel, call.ServedModel)
+		meta[strings.ToLower(headerServedModel)] = call.ServedModel
+	}
+	if req.ClientWebSocket && resp.StatusCode/100 == 2 && len(meta) > 0 {
+		body = prepend(metadataEvent(meta), resp.Body)
 	}
 	if resp.StatusCode/100 == 2 {
 		call.Stream = upstream.NewStream(body, call.HeaderAt, a.classifyEvent)
