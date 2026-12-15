@@ -175,6 +175,9 @@ Responses 是上游的格式，请求体基本原样发出，只按 Codex 的要
   客户端收不到（OpenAI SDK 的流式助手遇到不认识的事件会报错）；Chat、Anthropic 接口忽略这个事件。事件里带的响应头去掉
   凭据、Cookie、账号身份、逐跳头和上游的模型目录版本 `x-models-etag`（网关的目录经过筛选、不带版本，CLI 拿到上游的
   版本会以为目录变了，每个响应后都重新下载一次目录）。
+- **上下文压缩**：Codex CLI 的服务商配置在 `capabilities` 里写 `remote_compaction = "v2"`（见 README 的配置）时，长会话
+  由上游压缩：CLI 在请求里带压缩触发条目，上游回加密的压缩条目，之后的请求带着它代替旧的历史，网关原样转发。不写时
+  （自定义服务商的默认）CLI 在本地把历史换成一段文字摘要，细节丢得多。
 - **会话**：`prompt_cache_key` 当作会话标识（Codex 填会话 ID）；子代理、审查跟着主对话的账号，见[会话粘性](#会话粘性)。
 - **Codex 请求头**：客户端带的 Codex 协议头转给上游：`session-id`、`thread-id`、`x-client-request-id`、`x-codex-` 开头的
   （窗口 ID、turn metadata、轮次状态、测试功能、要省略的字段等），以及 `x-openai-internal-codex-responses-lite`、

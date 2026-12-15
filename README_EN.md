@@ -167,6 +167,9 @@ wire_api = "responses"
 supports_websockets = true
 model_catalog_url = "http://127.0.0.1:8251/v1/models"
 
+[model_providers.codex2api.capabilities]
+remote_compaction = "v2"
+
 [model_providers.codex2api.http_headers]
 X-OpenAI-Actor-Authorization = "proxy-managed"
 ```
@@ -176,6 +179,8 @@ X-OpenAI-Actor-Authorization = "proxy-managed"
   upgrades; see the [deployment guide](docs/deploy.md#反向代理).
 - `model_catalog_url` makes the CLI use the gateway's model catalog (capabilities and reasoning levels match the upstream);
   without it the CLI uses its built-in metadata.
+- `remote_compaction = "v2"` lets the upstream compact long sessions, as it does when the CLI talks to OpenAI directly (the
+  context is kept in encrypted form); without it the CLI replaces the history with a local text summary and loses more detail.
 - Reasoning effort follows `model_reasoning_effort` and goes to the upstream unchanged; requests in a session stay on the same
   account.
 - The header under `http_headers` turns on the CLI's image generation tool (without it the CLI offers no image generation);

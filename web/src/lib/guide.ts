@@ -51,12 +51,13 @@ export function buildClients(base: string, key: string, model: string): GuideCli
         { label: 'PowerShell', code: `$env:CODEX2API_KEY = "${k}"` },
         {
           label: '~/.codex/config.toml',
-          code: `model = "${model}"\nmodel_provider = "codex2api"\n\n[model_providers.codex2api]\nname = "Codex2API"\nbase_url = "${base}/v1"\nenv_key = "CODEX2API_KEY"\nwire_api = "responses"\nsupports_websockets = true\nmodel_catalog_url = "${base}/v1/models"\n\n[model_providers.codex2api.http_headers]\nX-OpenAI-Actor-Authorization = "proxy-managed"`,
+          code: `model = "${model}"\nmodel_provider = "codex2api"\n\n[model_providers.codex2api]\nname = "Codex2API"\nbase_url = "${base}/v1"\nenv_key = "CODEX2API_KEY"\nwire_api = "responses"\nsupports_websockets = true\nmodel_catalog_url = "${base}/v1/models"\n\n[model_providers.codex2api.capabilities]\nremote_compaction = "v2"\n\n[model_providers.codex2api.http_headers]\nX-OpenAI-Actor-Authorization = "proxy-managed"`,
         },
       ],
       notes: [
         'supports_websockets 让 CLI 经 WebSocket 连，同一会话复用连接、只发新增的内容；经反向代理时要转发升级请求。',
         'model_catalog_url 让 CLI 用网关的模型目录（能力、推理档位和上游一致），思考强度原样交给上游。',
+        'remote_compaction 让长会话由上游压缩（和直连官方一样），不写时 CLI 在本地把历史换成文字摘要。',
         'http_headers 里的头让 CLI 开启生图工具，生图派给号池里的付费账号、消耗它们的额度。',
       ],
     },
