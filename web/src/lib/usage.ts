@@ -1,4 +1,5 @@
 import type { FailureSource, UsageAffinity, UsageImage, UsageRecord, UsageTransport } from '@/api/client'
+import { fmtBytes, fmtNum } from '@/lib/utils'
 
 // 用量和冷却里的结果分类对应的中文名：后端 upstream.Kind（上游错误的通用分类），加上 success、transport，
 // 以及没拿到上游响应的失败（relay 的 Kind* 常量）和流式中途断开，最后是 Codex 适配特有的分类（codex.Kind*）。
@@ -174,36 +175,38 @@ export const adminKeys = [
 export const adminKeyName = (id: number) => adminKeys.find((k) => k.id === id)?.name ?? ''
 
 // 生图请求的种类和参数取值的叫法，其余照原样显示。
-export const imageOps: Record<string, string> = { generation: '生图', edit: '改图' }
+const imageOps: Record<string, string> = { generation: '生图', edit: '改图' }
 const imageValues: Record<string, string> = { auto: '自动', low: '低', medium: '中', high: '高', transparent: '透明', opaque: '不透明' }
 // imageValue 是参数取值的写法：尺寸写成 1024×1024，格式大写，其余按 imageValues。
-export function imageValue(v: string): string {
+function imageValue(v: string): string {
   if (/^\d+x\d+$/.test(v)) return v.replace('x', '×')
   if (/^(png|jpe?g|webp|gif)$/i.test(v)) return v.toUpperCase()
   return imageValues[v] ?? v
 }
-// imageSize 是图片的尺寸：上游写了实际用的就用它，否则是请求写的（自动时不写）。
-export function imageSize(im: UsageImage): string {
-  const v = im.served_size || (im.size !== 'auto' ? im.size : '')
-  return v ? imageValue(v) : ''
-}
-// imageBadge 是列表里生图请求的标记，如"生图 1024×1536"，多张时加"×2"。
-export function imageBadge(im: UsageImage): string {
-  const count = im.returned || im.n || 0
-  return [imageOps[im.op] ?? im.op, imageSize(im), count > 1 ? `×${count}` : ''].filter(Boolean).join(' ')
-}
-// imageNotes 是生图请求的其余参数（质量、背景、格式、改图的输入），悬停时看，取上游实际用的。
-export function imageNotes(im: UsageImage): string[] {
-  const pick = (served?: string, asked?: string) => served || asked || ''
-  const quality = pick(im.served_quality, im.quality)
-  const background = pick(im.served_background, im.background)
-  const format = pick(im.served_format, im.format)
+// imageFields 是生图请求的参数和结果，Token 悬浮窗和详情共用：种类（改图带输入的张数、遮罩）、提示词字数、尺寸、质量、背景、
+// 格式（请求写的和上游实际用的不同时写成"请求 → 实际"）、张数、返回图片的大小。
+export function imageFields(im: UsageImage): { label: string; value: string; muted?: string }[] {
+  const param = (label: string, asked?: string, served?: string) => {
+    if (!asked && !served) return []
+    const value = asked && served && asked !== served ? `${imageValue(asked)} → ${imageValue(served)}` : imageValue((served || asked)!)
+    return [{ label, value, muted: label === '格式' && im.frames ? `${im.frames} 帧` : undefined }]
+  }
+  const inputs = [im.inputs ? `输入 ${im.inputs} 张` : '', im.mask ? '带遮罩' : ''].filter(Boolean).join(' · ')
+  const count = im.returned
+    ? [{ label: '张数', value: `${im.returned} 张`, muted: im.n && im.n !== im.returned ? `请求 ${im.n} 张` : undefined }]
+    : im.n
+      ? [{ label: '张数', value: `${im.n} 张`, muted: '请求的' }]
+      : []
   return [
-    quality ? `质量 ${imageValue(quality)}` : '',
-    background ? `背景 ${imageValue(background)}` : '',
-    format ? `格式 ${imageValue(format)}${im.frames ? `（${im.frames} 帧）` : ''}` : '',
-    im.inputs ? `输入 ${im.inputs} 张图片${im.mask ? '，带遮罩' : ''}` : '',
-  ].filter(Boolean)
+    { label: '操作', value: imageOps[im.op] ?? im.op, muted: inputs || undefined },
+    { label: '提示词', value: `${fmtNum(im.prompt_chars)} 字` },
+    ...param('尺寸', im.size, im.served_size),
+    ...param('质量', im.quality, im.served_quality),
+    ...param('背景', im.background, im.served_background),
+    ...param('格式', im.format, im.served_format),
+    ...count,
+    ...(im.bytes ? [{ label: '图片大小', value: fmtBytes(im.bytes) }] : []),
+  ]
 }
 
 // 会话粘性换号的原因（原账号这次为什么不能接）。临时借号时原账号很快能恢复，改绑时恢复不了。

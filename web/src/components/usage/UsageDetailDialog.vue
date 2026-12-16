@@ -9,8 +9,7 @@ import {
   affinityText,
   clientWS,
   firstTokenOf,
-  imageOps,
-  imageValue,
+  imageFields,
   adminKeyName,
   protocolLabel,
   protocolPath,
@@ -31,7 +30,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import HttpStatus from '@/components/HttpStatus.vue'
 import DegradeBadges from './DegradeBadges.vue'
-import KindBadge from './KindBadge.vue'
+import AdminBadge from './AdminBadge.vue'
 import DetailFields, { type DetailField } from './DetailFields.vue'
 import LatencyBreakdown from './LatencyBreakdown.vue'
 import TokenBar from './TokenBar.vue'
@@ -154,34 +153,10 @@ const sourceInfo = computed<DetailField[]>(() => {
   ]
 })
 
-// imageFields 是生图请求的参数和结果：种类（改图带输入的张数、遮罩）、提示词字数、尺寸、质量、背景、格式（请求写的和
-// 上游实际用的不同时写成"请求 → 实际"）、张数、返回图片的大小。
-const imageFields = computed<DetailField[]>(() => {
+// imageInfo 是生图请求的参数和结果（见 imageFields）。
+const imageInfo = computed<DetailField[]>(() => {
   const im = record.value?.detail?.image
-  if (!im) return []
-  const param = (label: string, asked?: string, served?: string): DetailField[] => {
-    if (!asked && !served) return []
-    const value = asked && served && asked !== served ? `${imageValue(asked)} → ${imageValue(served)}` : imageValue((served || asked)!)
-    return [{ label, value }]
-  }
-  const inputs = [im.inputs ? `输入 ${im.inputs} 张` : '', im.mask ? '带遮罩' : ''].filter(Boolean).join(' · ')
-  const count: DetailField[] = im.returned
-    ? [{ label: '张数', value: `${im.returned} 张`, muted: im.n && im.n !== im.returned ? `请求 ${im.n} 张` : undefined }]
-    : im.n
-      ? [{ label: '张数', value: `${im.n} 张`, muted: '请求的' }]
-      : []
-  const format = param('格式', im.format, im.served_format)
-  if (format[0] && im.frames) format[0].muted = `${im.frames} 帧`
-  return [
-    { label: '操作', value: imageOps[im.op] ?? im.op, muted: inputs || undefined },
-    { label: '提示词', value: `${fmtNum(im.prompt_chars)} 字` },
-    ...param('尺寸', im.size, im.served_size),
-    ...param('质量', im.quality, im.served_quality),
-    ...param('背景', im.background, im.served_background),
-    ...format,
-    ...count,
-    ...(im.bytes ? [{ label: '图片大小', value: fmtBytes(im.bytes) }] : []),
-  ]
+  return im ? imageFields(im) : []
 })
 
 // quizFields 是降智检测这次答题的结果：题目和标准答案、结果、回答的第一句、推理 Token（偏短时琥珀色，灰字是同一次检测
@@ -347,7 +322,7 @@ async function downloadBody() {
         <div class="flex flex-wrap items-center gap-2">
           <HttpStatus :code="record.status_code" />
           <span class="text-base font-semibold wrap-anywhere">{{ record.request_model }}</span>
-          <KindBadge :record="record" />
+          <AdminBadge :record="record" />
           <Badge variant="outline" class="text-muted-foreground">{{ clientWS(record) ? 'WebSocket' : record.stream ? '流式' : '非流式' }}</Badge>
           <Badge v-if="record.reasoning" variant="outline" :class="reasoningClass(record.reasoning)">
             {{ reasoningText(record.reasoning) }}
@@ -378,9 +353,9 @@ async function downloadBody() {
             <DetailFields :fields="requestInfo" />
           </section>
 
-          <section v-if="imageFields.length" class="py-4">
+          <section v-if="imageInfo.length" class="py-4">
             <h3 class="mb-2.5 text-sm font-semibold">图片</h3>
-            <DetailFields :fields="imageFields" />
+            <DetailFields :fields="imageInfo" />
           </section>
 
           <section v-if="quizFields.length" class="py-4">

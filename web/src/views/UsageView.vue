@@ -26,12 +26,12 @@ import AffinityIcon from '@/components/usage/AffinityIcon.vue'
 import UpstreamWSBadge from '@/components/usage/UpstreamWSBadge.vue'
 import ClientStreamBadge from '@/components/usage/ClientStreamBadge.vue'
 import DegradeBadges from '@/components/usage/DegradeBadges.vue'
-import KindBadge from '@/components/usage/KindBadge.vue'
+import AdminBadge from '@/components/usage/AdminBadge.vue'
 import UsageDetailDialog from '@/components/usage/UsageDetailDialog.vue'
 import UsageStatus from '@/components/usage/UsageStatus.vue'
 import UsageSearch from '@/components/usage/UsageSearch.vue'
 import UsageStatCards from '@/components/usage/UsageStatCards.vue'
-import { adminKeyName, firstTokenOf, protocolLabel, rateOf, reasoningClass, reasoningText, uaShort, waitOf } from '@/lib/usage'
+import { adminKeyName, firstTokenOf, imageFields, protocolLabel, rateOf, reasoningClass, reasoningText, uaShort, waitOf } from '@/lib/usage'
 
 type RangeKey = 'today' | 'yesterday' | '1h' | '24h' | '7d' | '30d'
 type Dimension = 'model' | 'account' | 'apiKey'
@@ -379,7 +379,7 @@ const protocolOptions = [
               <button type="button" :class="cn('text-sm break-all text-left', clickable)" @click="filterBy('model', 0, r.request_model, r.request_model)">
                 {{ r.request_model }}
               </button>
-              <KindBadge :record="r" />
+              <AdminBadge :record="r" />
               <DegradeBadges :record="r" />
               <Badge v-if="r.reasoning" variant="outline" :class="reasoningClass(r.reasoning)">{{ reasoningText(r.reasoning) }}</Badge>
               <Badge v-if="tierLabel(r.service_tier)" variant="outline" class="text-muted-foreground">{{ tierLabel(r.service_tier) }}</Badge>
@@ -465,7 +465,7 @@ const protocolOptions = [
                       <div>上游返回：{{ r.upstream_model || '—' }}</div>
                     </template>
                   </FilterButton>
-                  <KindBadge :record="r" />
+                  <AdminBadge :record="r" />
                   <DegradeBadges :record="r" />
                   <Badge v-if="tierLabel(r.service_tier)" variant="outline" class="text-muted-foreground">{{ tierLabel(r.service_tier) }}</Badge>
                   <ClientStreamBadge :record="r" />
@@ -514,7 +514,7 @@ const protocolOptions = [
                       </span>
                     </span>
                   </HoverCardTrigger>
-                  <HoverCardContent align="end" class="w-56">
+                  <HoverCardContent align="end" :class="r.detail?.image ? 'w-64' : 'w-56'">
                     <div class="mb-2 text-sm font-semibold">Token 明细</div>
                     <dl class="space-y-1 text-xs tabular-nums">
                       <div class="flex justify-between gap-3"><dt class="text-muted-foreground">普通输入</dt><dd>{{ fmtNum(plainInput(r)) }}</dd></div>
@@ -525,6 +525,16 @@ const protocolOptions = [
                       <div class="flex justify-between gap-3"><dt class="text-muted-foreground">推理</dt><dd>{{ optTokens(r.thoughts_tokens) }}</dd></div>
                       <div class="mt-1 flex justify-between gap-3 border-t pt-1.5 font-semibold"><dt>总 Token</dt><dd>{{ fmtNum(r.total_tokens) }}</dd></div>
                     </dl>
+                    <!-- 生图请求：图片的参数和结果 -->
+                    <template v-if="r.detail?.image">
+                      <div class="mt-3 mb-2 text-sm font-semibold">图片</div>
+                      <dl class="space-y-1 text-xs tabular-nums">
+                        <div v-for="f in imageFields(r.detail.image)" :key="f.label" class="flex justify-between gap-3">
+                          <dt class="shrink-0 text-muted-foreground">{{ f.label }}</dt>
+                          <dd class="text-right">{{ f.value }}<span v-if="f.muted" class="ml-1 text-muted-foreground">{{ f.muted }}</span></dd>
+                        </div>
+                      </dl>
+                    </template>
                   </HoverCardContent>
                 </HoverCard>
 
