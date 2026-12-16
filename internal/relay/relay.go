@@ -736,6 +736,7 @@ func (r *Relay) generate(ctx context.Context, req Request, cfg *runtimeConfig, t
 				r.pool.NoteFailure(lease.Account.ID)
 				log.WarnContext(ctx, "流式第一个事件之前读取失败，换号重试", "kind", kind, "err", err)
 				tr.add(n, lease, attemptStart, up.Status, kind, err.Error(), 0)
+				tr.lost = c
 				last = &failure{err: err}
 				continue
 			}
@@ -758,6 +759,7 @@ func (r *Relay) generate(ctx context.Context, req Request, cfg *runtimeConfig, t
 				r.pool.NoteFailure(lease.Account.ID)
 				log.WarnContext(ctx, "读取生图结果失败，换号重试", "kind", kind, "err", err)
 				tr.add(n, lease, attemptStart, up.Status, kind, err.Error(), 0)
+				tr.lost = c
 				last = &failure{err: err}
 				continue
 			}

@@ -29,6 +29,9 @@ type trace struct {
 	client string
 	// replayed 是入站换回上游原始输出的回复条数（见 Request.Replayed）。
 	replayed int
+	// lost 是上游已经响应、交给客户端之前（流式是第一个事件之前，非流式是读完之前）读取失败的那次尝试：断开、空闲超时、
+	// 流不完整。它是最后一次尝试时，失败记录照它记上游的连接方式和时间点（见 recordNoResponse）。
+	lost *call
 }
 
 // cooldownWaitMs 返回等冷却的累计毫秒数，没等过时为 nil。
@@ -75,6 +78,16 @@ type call struct {
 
 // detail 生成详情 JSON。uerr 是最终失败原因，成功时为 nil；cost 是费用，没算时为 nil。流式要在读完后调用，时间点才完整。
 func (t *trace) detail(c *call, uerr *store.UsageError, cost *store.UsageCost) json.RawMessage {
+	raw, err := json.Marshal(t.usageDetail(c, uerr, cost))
+	if err != nil {
+		slog.Error("用量详情序列化失败", "err", err)
+		return nil
+	}
+	return raw
+}
+
+// usageDetail 是 detail 序列化之前的详情。
+func (t *trace) usageDetail(c *call, uerr *store.UsageError, cost *store.UsageCost) store.UsageDetail {
 	d := store.UsageDetail{
 		Timings: &store.UsageTimings{
 			KeyWaitMs:      t.keyWaitMs(),
@@ -117,12 +130,15 @@ func (t *trace) detail(c *call, uerr *store.UsageError, cost *store.UsageCost) j
 			}
 		}
 	}
-	raw, err := json.Marshal(d)
-	if err != nil {
-		slog.Error("用量详情序列化失败", "err", err)
-		return nil
+	return d
+}
+
+// lostLast 返回最后一次尝试上游已经响应、交给客户端之前读取失败时的那次尝试（见 lost），否则为 nil。
+func (t *trace) lostLast() *call {
+	if n := len(t.attempts); t.lost != nil && n > 0 && t.attempts[n-1].Try == t.lost.try {
+		return t.lost
 	}
-	return raw
+	return nil
 }
 
 func ms(d time.Duration) *int64 {

@@ -163,8 +163,9 @@ func connectFailure(result string) bool {
 	return result == KindTransport || result == KindProxy || result == KindStreamIdle
 }
 
-// recordNoResponse 为没拿到任何上游响应就失败的请求记一条用量：状态码是返回给客户端的（客户端取消记 499），
-// 账号是最后尝试的那个（没尝试过为 0），详情里带尝试列表和失败原因。
+// recordNoResponse 为没拿到可用的上游响应就失败的请求记一条用量：状态码是返回给客户端的（客户端取消记 499），
+// 账号是最后尝试的那个（没尝试过为 0），详情里带尝试列表和失败原因。最后一次尝试上游已经响应、交给客户端之前断开
+// （见 trace.lost）时，详情另记上游的连接方式、时间点、请求 ID 和请求的结构摘要，同上游返回错误的请求。
 func (r *Relay) recordNoResponse(ctx context.Context, req Request, tr *trace, err *Error) {
 	kind := noResponseKind(err, tr)
 	status := err.Status
@@ -182,6 +183,12 @@ func (r *Relay) recordNoResponse(ctx context.Context, req Request, tr *trace, er
 	if kind == KindCanceled {
 		status, msg = StatusClientClosed, "客户端在拿到结果前断开"
 	}
+	uerr := &store.UsageError{Kind: kind, Message: msg}
+	if c := tr.lostLast(); c != nil && kind != KindCanceled {
+		tr.request = requestSummary(req.Body, c.up)
+		r.enqueueUsage(r.rejectedRecord(ctx, req, tr.start, accountID, status, tr.usageDetail(c, uerr, nil)))
+		return
+	}
 	var timings *store.UsageTimings
 	if wait, key := tr.cooldownWaitMs(), tr.keyWaitMs(); wait != nil || key != nil {
 		timings = &store.UsageTimings{CooldownWaitMs: wait, KeyWaitMs: key}
@@ -189,7 +196,7 @@ func (r *Relay) recordNoResponse(ctx context.Context, req Request, tr *trace, er
 	r.enqueueUsage(r.rejectedRecord(ctx, req, tr.start, accountID, status, store.UsageDetail{
 		Timings:  timings,
 		Attempts: tr.attempts,
-		Error:    &store.UsageError{Kind: kind, Message: msg},
+		Error:    uerr,
 	}))
 }
 
@@ -215,7 +222,10 @@ func (r *Relay) RecordRejected(ctx context.Context, req Request, start time.Time
 
 func (r *Relay) rejectedRecord(ctx context.Context, req Request, start time.Time, accountID int64, status int, detail store.UsageDetail) *store.UsageRecord {
 	now := time.Now()
-	detail.Transport = &store.UsageTransport{Client: req.clientTransport()}
+	if detail.Transport == nil {
+		detail.Transport = &store.UsageTransport{}
+	}
+	detail.Transport.Client = req.clientTransport()
 	raw, err := json.Marshal(detail)
 	if err != nil {
 		slog.ErrorContext(ctx, "用量详情序列化失败", "err", err)

@@ -268,6 +268,39 @@ func TestStreamRetriesBeforeFirstFrame(t *testing.T) {
 	}
 }
 
+// 只有一个账号、上游回了 200，交给客户端之前就断开或流不完整：没有别的账号，客户端收到 503；用量记最终状态，
+// 详情另记上游的连接方式、时间点、请求 ID 和请求摘要，排查断在哪一步。
+func TestLostBeforeFirstFrameRecordsUpstream(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		script int
+		stream bool
+	}{
+		{"非流式流不完整", mockupstream.Incomplete, false},
+		{"流式连接断开", mockupstream.DropBeforeFrame, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, "a")
+			e.up.Script("a", tc.script)
+			_, err := e.relay.Generate(logx.WithRequestID(context.Background(), "r-lost"), Request{Body: reqBody("m1"), Model: "m1", Stream: tc.stream})
+			if re := relayError(t, err); re.Status != http.StatusServiceUnavailable {
+				t.Fatalf("应返回 503，实际 %d %v", re.Status, err)
+			}
+			rec, d := e.usageByRequest("r-lost")
+			if rec.StatusCode != http.StatusServiceUnavailable || d.Error == nil || d.Error.Kind != KindTransport ||
+				len(d.Attempts) != 1 || d.Attempts[0].Status != http.StatusOK {
+				t.Fatalf("用量应记 503 transport：status %d detail %+v", rec.StatusCode, d)
+			}
+			if d.Transport == nil || d.Transport.Client != "http" || d.Transport.Upstream != "HTTP/1.1" || d.ResponseID == "" ||
+				d.Timings == nil || d.Timings.HeaderMs == nil || d.Timings.SentMs == nil || d.Timings.AcquireMs == nil ||
+				d.Request == nil || d.Request.Bytes == 0 {
+				t.Fatalf("详情应记上游的连接方式、时间点、请求 ID 和请求摘要：transport %+v timings %+v id %q request %+v",
+					d.Transport, d.Timings, d.ResponseID, d.Request)
+			}
+		})
+	}
+}
+
 // 只有一个账号、第一帧就是限流异常帧：没有别的账号，客户端直接收到错误（429），而不是 200 加错误事件；
 // 用量记异常帧的状态码（上游 HTTP 状态是 200）。
 func TestStreamErrorFrameFirstExhausted(t *testing.T) {
