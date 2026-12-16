@@ -367,8 +367,8 @@ func (s *Service) serveWSRequest(ctx context.Context, r *http.Request, c *wsClie
 		return false
 	}
 	slog.DebugContext(ctx, "入站 WebSocket 请求", "items", len(input), "known", known, "expanded", expanded, "bytes", len(raw))
-	in := gjson.ParseBytes(raw)
-	requested := strings.TrimSpace(in.Get("model").String())
+	f := topLevel(gjson.ParseBytes(raw), responsesFields)
+	requested := strings.TrimSpace(f["model"].String())
 	if requested == "" {
 		c.sendError(ctx, http.StatusBadRequest, "model: field required", 0)
 		return false
@@ -379,16 +379,16 @@ func (s *Service) serveWSRequest(ctx context.Context, r *http.Request, c *wsClie
 		return false
 	}
 	req := inboundRequest(r, requested, true)
-	req.Body, req.Model, req.Reasoning, req.ClientWebSocket = raw, model, in.Get("reasoning.effort").String(), true
-	withServiceTier(&req)
+	req.Body, req.Model, req.Reasoning, req.ClientWebSocket = raw, model, f["reasoning"].Get("effort").String(), true
+	req.ServiceTier = relay.NormalizeServiceTier(f["service_tier"].String())
 	for _, k := range []string{"Upgrade", "Connection", "Sec-Websocket-Key", "Sec-Websocket-Version", "Sec-Websocket-Extensions"} {
 		req.Header.Del(k)
 	}
 	if !first {
 		req.Header.Del(headerTurnState)
 	}
-	withPromptCacheKey(&req, in.Get("prompt_cache_key").String())
-	withCodexThread(&req, r.Header, in)
+	withPromptCacheKey(&req, f["prompt_cache_key"].String())
+	withCodexThread(&req, r.Header, f["client_metadata"])
 	withContentAffinity(&req)
 	if !keyAllowsModel(rec, model) {
 		msg := "model " + model + " is not allowed for this API key"

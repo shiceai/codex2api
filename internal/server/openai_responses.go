@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -58,6 +59,24 @@ func withServiceTier(req *relay.Request) {
 	req.ServiceTier = relay.NormalizeServiceTier(gjson.GetBytes(req.Body, "service_tier").String())
 }
 
+// responsesFields 是入站要用的 Responses 请求体顶层字段。
+var responsesFields = []string{"model", "stream", "reasoning", "service_tier", "prompt_cache_key", "client_metadata"}
+
+// topLevel 一次读出对象 obj 顶层的 keys 字段，没有的为零值；同名的取第一个（同 gjson 的 Get）。请求体可能有几 MB
+// （对话历史在 input 里），逐个 Get 每次都要从头跳过对话历史。
+func topLevel(obj gjson.Result, keys []string) map[string]gjson.Result {
+	out := make(map[string]gjson.Result, len(keys))
+	obj.ForEach(func(k, v gjson.Result) bool {
+		if name := k.String(); slices.Contains(keys, name) {
+			if _, seen := out[name]; !seen {
+				out[name] = v
+			}
+		}
+		return len(out) < len(keys)
+	})
+	return out
+}
+
 // handleResponses 处理 POST /v1/responses。
 func (s *Service) handleResponses(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
@@ -70,22 +89,23 @@ func (s *Service) handleResponses(w http.ResponseWriter, r *http.Request) {
 		inboundError(w, r, http.StatusBadRequest, "request body must be a JSON object")
 		return
 	}
-	requested := strings.TrimSpace(in.Get("model").String())
+	f := topLevel(in, responsesFields)
+	requested := strings.TrimSpace(f["model"].String())
 	if requested == "" {
 		inboundError(w, r, http.StatusBadRequest, "model: field required")
 		return
 	}
-	stream := in.Get("stream").Bool()
+	stream := f["stream"].Bool()
 	model := s.resolveModel(requested)
 	if msg := s.imageOnly(model); msg != "" {
 		inboundError(w, r, http.StatusBadRequest, msg)
 		return
 	}
 	req := inboundRequest(r, requested, stream)
-	req.Body, req.Model, req.Reasoning = body, model, in.Get("reasoning.effort").String()
-	withServiceTier(&req)
-	withPromptCacheKey(&req, in.Get("prompt_cache_key").String())
-	withCodexThread(&req, r.Header, in)
+	req.Body, req.Model, req.Reasoning = body, model, f["reasoning"].Get("effort").String()
+	req.ServiceTier = relay.NormalizeServiceTier(f["service_tier"].String())
+	withPromptCacheKey(&req, f["prompt_cache_key"].String())
+	withCodexThread(&req, r.Header, f["client_metadata"])
 	withContentAffinity(&req)
 	if !keyAllowsModel(apiKeyFromContext(r.Context()), model) {
 		s.relay.RecordRejected(r.Context(), req, start, http.StatusForbidden,

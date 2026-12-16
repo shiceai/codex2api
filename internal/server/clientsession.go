@@ -33,12 +33,12 @@ func clientSession(r *http.Request) (id, source string) {
 // CLI 0.177.1 离线实抓：主对话的会话 ID、线程 ID 和 prompt_cache_key 相同；子线程的会话 ID、prompt_cache_key 是主对话的，
 // 线程 ID 是自己的，另带 x-openai-subagent（collab_spawn、review）和 x-codex-parent-thread-id。认出时按会话 ID 认对话、
 // 记下子线程，执行层让它跟着主对话的账号、按自己的线程用上游连接（见 relay.Request.Thread）。客户端带了会话头时以会话头
-// 为准，不认。h 是请求头（WebSocket 是升级请求的），body 是 Responses 请求体（WebSocket 的一个请求）。
-func withCodexThread(req *relay.Request, h http.Header, body gjson.Result) {
+// 为准，不认。h 是请求头（WebSocket 是升级请求的），meta 是 Responses 请求体（WebSocket 的一个请求）的 client_metadata。
+func withCodexThread(req *relay.Request, h http.Header, meta gjson.Result) {
 	if req.SessionSource != "" && req.SessionSource != store.SessionPromptCacheKey {
 		return
 	}
-	session, thread := codexThreadIDs(h, body)
+	session, thread := codexThreadIDs(h, meta)
 	if session == "" || thread == "" || session == thread {
 		return
 	}
@@ -46,9 +46,9 @@ func withCodexThread(req *relay.Request, h http.Header, body gjson.Result) {
 }
 
 // codexThreadIDs 取请求的会话 ID 和线程 ID：依次看请求体 client_metadata 里的 turn metadata 和同名字段（WebSocket 的
-// 每个请求带在这里）、X-Codex-Turn-Metadata 头、Session-Id 和 Thread-Id 头，用第一处两个都有的。
-func codexThreadIDs(h http.Header, body gjson.Result) (session, thread string) {
-	meta := body.Get("client_metadata")
+// 每个请求带在这里）、X-Codex-Turn-Metadata 头、Session-Id 和 Thread-Id 头，用第一处两个都有的。meta 是请求体的
+// client_metadata。
+func codexThreadIDs(h http.Header, meta gjson.Result) (session, thread string) {
 	turn := func(raw string) [2]string {
 		v := gjson.Parse(raw)
 		return [2]string{v.Get("session_id").String(), v.Get("thread_id").String()}

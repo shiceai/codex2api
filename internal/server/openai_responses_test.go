@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tidwall/gjson"
+
 	"github.com/shiceai/codex2api/internal/mockupstream"
 	"github.com/shiceai/codex2api/internal/store"
 )
@@ -68,6 +70,16 @@ func TestResponsesNonStream(t *testing.T) {
 	if rec.Protocol != store.ProtocolOpenAIResponses || rec.RequestModel != "my-model" || rec.ResolvedModel != "mock-standard" ||
 		detail.Affinity == nil || detail.Affinity.Source != store.SessionPromptCacheKey {
 		t.Fatalf("usage record = %+v, affinity = %+v", rec, detail.Affinity)
+	}
+}
+
+// 入站一次读出顶层字段：只认顶层（input 里同名的不算），同名的取第一个，没有的为零值。
+func TestTopLevel(t *testing.T) {
+	in := gjson.Parse(`{"input":[{"model":"inner","stream":true}],"model":"a","reasoning":{"effort":"high"},"model":"b","x":1}`)
+	f := topLevel(in, responsesFields)
+	if f["model"].String() != "a" || f["stream"].Exists() || f["reasoning"].Get("effort").String() != "high" ||
+		f["service_tier"].Exists() || len(f) != 2 {
+		t.Fatalf("顶层字段不对：%v", f)
 	}
 }
 

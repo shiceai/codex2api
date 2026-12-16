@@ -73,7 +73,7 @@ func TestCodexThread(t *testing.T) {
 		in := gjson.Parse(c.body)
 		req := inboundRequest(r, "m", false)
 		withPromptCacheKey(&req, in.Get("prompt_cache_key").String())
-		withCodexThread(&req, r.Header, in)
+		withCodexThread(&req, r.Header, in.Get("client_metadata"))
 		if req.Session != c.session || req.SessionSource != c.source || req.Thread != c.thread {
 			t.Errorf("%s：得到 %q %q %q，应为 %q %q %q", c.name, req.Session, req.SessionSource, req.Thread, c.session, c.source, c.thread)
 		}
