@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"encoding/base64"
 	"io"
 	"net/http"
 	"strings"
@@ -55,7 +56,9 @@ func TestImageGeneration(t *testing.T) {
 	}
 
 	ctx := withRequestID("img")
-	resp, err := e.relay.Generate(ctx, imageReq(""))
+	req := imageReq("")
+	req.Body = []byte(`{"prompt":"一只猫","model":"mock-image","size":"auto","quality":"auto","n":1,"output_format":"png"}`)
+	resp, err := e.relay.Generate(ctx, req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,6 +72,12 @@ func TestImageGeneration(t *testing.T) {
 	if len(d.Attempts) != 1 || d.Attempts[0].Result != "success" {
 		t.Fatalf("尝试列表：%+v", d.Attempts)
 	}
+	png, _ := base64.StdEncoding.DecodeString(mockupstream.ImagePNG)
+	want := store.UsageImage{Op: store.ImageOpGeneration, PromptChars: 3, Size: "auto", Quality: "auto", Format: "png", N: 1,
+		Returned: 1, Bytes: int64(len(png)), ServedSize: "1024x1536", ServedQuality: "medium", ServedBackground: "opaque"}
+	if d.Image == nil || *d.Image != want {
+		t.Fatalf("图片的参数和结果：%+v", d.Image)
+	}
 }
 
 // 号池里没有能生图的账号：返回 403，不为找模型去刷新模型目录。
@@ -81,6 +90,12 @@ func TestImageNoAccount(t *testing.T) {
 	}
 	if gen, control := e.up.Calls("free"); gen != 0 || control != 0 {
 		t.Fatalf("不应请求上游：生成 %d 控制面 %d", gen, control)
+	}
+	// 没发到上游的失败也记下请求的参数。
+	ctx := withRequestID("img-none")
+	_, _ = e.relay.Generate(ctx, imageReq(""))
+	if _, d := e.usageByRequest("img-none"); d.Image == nil || d.Image.Op != store.ImageOpGeneration || d.Image.PromptChars != 5 || d.Image.Returned != 0 {
+		t.Fatalf("没号可用时的图片参数：%+v", d.Image)
 	}
 }
 
@@ -156,6 +171,32 @@ func TestImageFollowsConversation(t *testing.T) {
 	if d.Affinity == nil || d.Affinity.Result != AffinityDiverted {
 		t.Fatalf("生图换了账号应记临时借号：%+v", d.Affinity)
 	}
+}
+
+// 图片的参数：改图数输入的图片和遮罩；参数只收字符串、截短，张数只收正数；不是 JSON 时只有种类；响应按 b64_json 算图片大小。
+func TestImageDetail(t *testing.T) {
+	long := strings.Repeat("x", 40)
+	body := `{"prompt":"把苹果变绿","images":[{"image_url":"data:image/png;base64,AAAA"},{"image_url":"https://x"}],` +
+		`"mask":{"image_url":"data:image/png;base64,AAAA"},"size":" ` + long + ` ","quality":3,"n":-2,"frame_count":9,"output_format":"gif"}`
+	im := imageRequest(upstream.OpImageEdit, []byte(body))
+	want := store.UsageImage{Op: store.ImageOpEdit, PromptChars: 5, Size: long[:imageParamMax], Format: "gif", Frames: 9, Inputs: 2, Mask: true}
+	if *im != want {
+		t.Fatalf("改图参数：%+v", im)
+	}
+	if im := imageRequest(upstream.OpImageGeneration, []byte("not json")); *im != (store.UsageImage{Op: store.ImageOpGeneration}) {
+		t.Fatalf("不是 JSON：%+v", im)
+	}
+	if imageRequest(upstream.OpResponses, []byte(body)) != nil {
+		t.Fatal("对话请求不应有图片参数")
+	}
+	// 解码后 1、2、3 字节（两个、一个、没有填充）加一张没有 b64_json 的。
+	resp := `{"data":[{"b64_json":"QQ=="},{"b64_json":"QUI="},{"b64_json":"QUJD"},{"url":"https://x"}],"output_format":"webp"}`
+	im = &store.UsageImage{}
+	imageResult(im, []byte(resp))
+	if im.Returned != 4 || im.Bytes != 6 || im.ServedFormat != "webp" || im.ServedSize != "" {
+		t.Fatalf("响应：%+v", im)
+	}
+	imageResult(nil, []byte(resp)) // 不是生图请求时不记
 }
 
 // 生图、改图失败时的请求摘要：prompt 记作一条用户消息，images 和 mask 计进图片。

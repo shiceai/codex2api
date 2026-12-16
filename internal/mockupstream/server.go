@@ -592,7 +592,7 @@ func (s *Server) images(w http.ResponseWriter, r *http.Request) {
 	switch status {
 	case http.StatusOK:
 		writeJSON(w, http.StatusOK, map[string]any{"created": time.Now().Unix(), "data": []any{map[string]any{"b64_json": ImagePNG}},
-			"usage": ImageUsage})
+			"background": "opaque", "quality": "medium", "size": "1024x1536", "usage": ImageUsage})
 	case DropMidStream:
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Length", "4096")

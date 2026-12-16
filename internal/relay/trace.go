@@ -29,6 +29,8 @@ type trace struct {
 	client string
 	// replayed 是入站换回上游原始输出的回复条数（见 Request.Replayed）。
 	replayed int
+	// image 是生图、改图的参数和结果（见 imageRequest、imageResult），别的请求为空。
+	image *store.UsageImage
 	// lost 是上游已经响应、交给客户端之前（流式是第一个事件之前，非流式是读完之前）读取失败的那次尝试：断开、空闲超时、
 	// 流不完整。它是最后一次尝试时，失败记录照它记上游的连接方式和时间点（见 recordNoResponse）。
 	lost *call
@@ -105,6 +107,7 @@ func (t *trace) usageDetail(c *call, uerr *store.UsageError, cost *store.UsageCo
 		UpstreamStopReason: t.upstreamStop,
 		ReasoningRemoved:   t.reasoningRemoved,
 		Replayed:           t.replayed,
+		Image:              t.image,
 	}
 	// 账号检测的租约不占并发名额（Limit 为 0），不记并发占用。
 	if c.lease.Limit > 0 {

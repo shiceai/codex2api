@@ -560,7 +560,8 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 		r.recordKeyRejected(ctx, req, start, keyWait, rej.err.Status, rej.kind, rej.err.Message)
 		return nil, rej.err
 	}
-	resp, err := r.generate(ctx, req, cfg, &trace{start: start, client: req.clientTransport(), keyWait: keyWait, replayed: req.Replayed})
+	resp, err := r.generate(ctx, req, cfg, &trace{start: start, client: req.clientTransport(), keyWait: keyWait, replayed: req.Replayed,
+		image: imageRequest(req.Op, req.Body)})
 	if err != nil {
 		release()
 		return nil, err
@@ -771,6 +772,7 @@ func (r *Relay) generate(ctx context.Context, req Request, cfg *runtimeConfig, t
 				continue
 			}
 			c.usage = upstream.ImageUsage(body)
+			imageResult(tr.image, body)
 			r.pool.NoteSuccess(lease.Account.ID, 0)
 			r.bindAffinity(req, stickyKey, tr.affinity, lease.Account.ID, p.StickyTTL)
 			log.DebugContext(ctx, "上游响应", "status", up.Status, "proto", up.Proto, "bytes", len(body),

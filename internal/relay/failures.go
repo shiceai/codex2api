@@ -229,6 +229,9 @@ func (r *Relay) rejectedRecord(ctx context.Context, req Request, start time.Time
 		detail.Transport = &store.UsageTransport{}
 	}
 	detail.Transport.Client = req.clientTransport()
+	if detail.Image == nil {
+		detail.Image = imageRequest(req.Op, req.Body)
+	}
 	raw, err := json.Marshal(detail)
 	if err != nil {
 		slog.ErrorContext(ctx, "用量详情序列化失败", "err", err)

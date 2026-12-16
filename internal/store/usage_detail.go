@@ -36,7 +36,39 @@ type UsageDetail struct {
 	ReasoningRemoved map[string]int64 `json:"reasoning_removed,omitempty"`
 	// Replayed 是 Chat、Anthropic 入站把历史里几条回复换回了上游当时的原始输出（带着推理），没换时为 0。
 	Replayed int `json:"replayed,omitempty"`
+	// Image 是生图、改图请求的参数和结果，别的请求为空。
+	Image *UsageImage `json:"image,omitempty"`
 }
+
+// UsageImage 是生图、改图请求的参数和结果，不含提示词和图片内容。Op 是 ImageOpGeneration 或 ImageOpEdit；PromptChars
+// 是提示词的字符数；Size、Quality、Background、Format 是请求里写的（没写时为空），N 是请求的张数，Frames 是 GIF 的帧数
+// （没写时都为 0）；Inputs 是改图输入的图片张数，Mask 表示带了遮罩。Returned 是上游返回的张数，Bytes 是返回的图片解码后的
+// 总字节数；ServedSize、ServedQuality、ServedBackground、ServedFormat 是上游响应里写的（请求写 auto 时是实际用的），
+// 没有时为空。失败的请求只有请求的部分。
+type UsageImage struct {
+	Op               string `json:"op"`
+	PromptChars      int    `json:"prompt_chars"`
+	Size             string `json:"size,omitempty"`
+	Quality          string `json:"quality,omitempty"`
+	Background       string `json:"background,omitempty"`
+	Format           string `json:"format,omitempty"`
+	N                int    `json:"n,omitempty"`
+	Frames           int    `json:"frames,omitempty"`
+	Inputs           int    `json:"inputs,omitempty"`
+	Mask             bool   `json:"mask,omitempty"`
+	Returned         int    `json:"returned,omitempty"`
+	Bytes            int64  `json:"bytes,omitempty"`
+	ServedSize       string `json:"served_size,omitempty"`
+	ServedQuality    string `json:"served_quality,omitempty"`
+	ServedBackground string `json:"served_background,omitempty"`
+	ServedFormat     string `json:"served_format,omitempty"`
+}
+
+// 生图请求的种类（UsageImage.Op）。
+const (
+	ImageOpGeneration = "generation"
+	ImageOpEdit       = "edit"
+)
 
 // UsageTransport 是一次请求的连接方式。Client 是客户端的（http 或 websocket，账号检测没有）；Upstream 是和上游的
 // （upstream.Call.Proto：HTTP 的版本如 HTTP/2.0，或 websocket），没发到上游时为空。Reused、Incremental 同
