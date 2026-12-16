@@ -88,7 +88,15 @@ var (
 	_ upstream.Pinger         = (*Adapter)(nil)
 	_ upstream.VersionChecker = (*Adapter)(nil)
 	_ upstream.Fingerprinter  = (*Adapter)(nil)
+	_ upstream.InputLimiter   = (*Adapter)(nil)
 )
+
+// maxInputChars 是一条用户消息的文字上限：官方 CLI 的 MAX_USER_INPUT_TEXT_CHARS（codex-rs/protocol/src/user_input.rs，
+// rust-v0.178.0）。终端 CLI 和 Desktop、VS Code 用的 app-server 发送前都按它检查一轮的输入，超过时在本地报错，不发给上游。
+const maxInputChars = 1 << 20
+
+// MaxInputChars 返回一条用户消息的文字上限（见 maxInputChars）。
+func (a *Adapter) MaxInputChars() int { return maxInputChars }
 
 // pingURL 是代理测试测延迟的地址：chatgpt.com 在 Cloudflare 后面，它的 trace 地址和生成请求走同一个接入点，
 // 不带账号信息、响应很小。
