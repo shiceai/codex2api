@@ -26,6 +26,7 @@ import AffinityIcon from '@/components/usage/AffinityIcon.vue'
 import UpstreamWSBadge from '@/components/usage/UpstreamWSBadge.vue'
 import ClientStreamBadge from '@/components/usage/ClientStreamBadge.vue'
 import DegradeBadges from '@/components/usage/DegradeBadges.vue'
+import KindBadge from '@/components/usage/KindBadge.vue'
 import UsageDetailDialog from '@/components/usage/UsageDetailDialog.vue'
 import UsageStatus from '@/components/usage/UsageStatus.vue'
 import UsageSearch from '@/components/usage/UsageSearch.vue'
@@ -378,6 +379,7 @@ const protocolOptions = [
               <button type="button" :class="cn('text-sm break-all text-left', clickable)" @click="filterBy('model', 0, r.request_model, r.request_model)">
                 {{ r.request_model }}
               </button>
+              <KindBadge :record="r" />
               <DegradeBadges :record="r" />
               <Badge v-if="r.reasoning" variant="outline" :class="reasoningClass(r.reasoning)">{{ reasoningText(r.reasoning) }}</Badge>
               <Badge v-if="tierLabel(r.service_tier)" variant="outline" class="text-muted-foreground">{{ tierLabel(r.service_tier) }}</Badge>
@@ -463,6 +465,7 @@ const protocolOptions = [
                       <div>上游返回：{{ r.upstream_model || '—' }}</div>
                     </template>
                   </FilterButton>
+                  <KindBadge :record="r" />
                   <DegradeBadges :record="r" />
                   <Badge v-if="tierLabel(r.service_tier)" variant="outline" class="text-muted-foreground">{{ tierLabel(r.service_tier) }}</Badge>
                   <ClientStreamBadge :record="r" />

@@ -573,6 +573,12 @@ function imageRecord(at: number, keyId: number, account: DemoAccount, ip: string
       affinity: { result: 'hit', source: 'codex_turn' },
       cost,
       transport: { client: 'http', upstream: 'HTTP/1.1' },
+      // Codex 生图不写尺寸、质量，上游自己选；改图带一张原图
+      image: {
+        op: image ? 'edit' : 'generation', prompt_chars: 20 + (base % 160), ...(image ? { inputs: 1 } : {}),
+        returned: 1, bytes: 1_100_000 + (base % 90) * 10_000,
+        served_size: ['1024x1024', '1024x1536', '1536x1024'][base % 3], served_quality: 'high', served_background: 'opaque',
+      },
     },
     cost_nanos: cost?.nanos ?? null,
   }

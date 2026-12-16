@@ -95,7 +95,8 @@ ships with an admin console. It belongs to the same family as [AGY2API](https://
 - **Usage and cost**: requests, tokens and cost for a time range (today, yesterday, the last few days) and filters; per-call
   details: cost estimated at OpenAI's official prices (service tier, long context, cache reads and writes, web search), optional
   downstream billing, per-stage timings and the upstream connection; failed requests show whether the error came from the upstream
-  or the gateway, with a request summary and the raw upstream error
+  or the gateway, with a request summary and the raw upstream error; image requests record parameters such as size, quality
+  and count
 - **Alerts**: suspended accounts, invalid credentials, no available account, requests switched to another model, quota running
   low, subscriptions about to expire, reset credits used automatically, pool pauses, failed proxy tests, low disk space and
   more, sent to a generic webhook, DingTalk, Feishu, WeCom or Telegram

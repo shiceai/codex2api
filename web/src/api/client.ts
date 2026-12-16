@@ -616,6 +616,29 @@ export interface UsageDetail {
   transport?: UsageTransport
   // reasoning_removed 是上游从输入里删掉的推理条目数，按原因（如 model_mismatch），没删时没有。
   reasoning_removed?: Record<string, number>
+  // image 是生图、改图请求的参数和结果，别的请求没有。
+  image?: UsageImage
+}
+// UsageImage 是生图、改图请求的参数和结果（不含提示词和图片）：size、quality、background、format 是请求里写的，n 是请求的
+// 张数，frames 是 GIF 的帧数，inputs 是改图输入的图片张数，mask 表示带了遮罩；returned 是上游返回的张数，bytes 是返回的
+// 图片解码后的总字节数，served_* 是上游响应里写的（请求写 auto 时是实际用的）。失败的请求只有请求的部分。
+export interface UsageImage {
+  op: 'generation' | 'edit'
+  prompt_chars: number
+  size?: string
+  quality?: string
+  background?: string
+  format?: string
+  n?: number
+  frames?: number
+  inputs?: number
+  mask?: boolean
+  returned?: number
+  bytes?: number
+  served_size?: string
+  served_quality?: string
+  served_background?: string
+  served_format?: string
 }
 // UsageTransport 是一次请求的连接方式：client 是客户端的（http、websocket），upstream 是和上游的（HTTP 的版本如
 // HTTP/2.0，或 websocket，没发到上游时没有）；reused 表示在已建好的长连接上发出，incremental 表示只发了新增的输入。

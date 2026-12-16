@@ -9,6 +9,8 @@ import {
   affinityText,
   clientWS,
   firstTokenOf,
+  imageOps,
+  imageValue,
   adminKeyName,
   protocolLabel,
   protocolPath,
@@ -29,6 +31,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import HttpStatus from '@/components/HttpStatus.vue'
 import DegradeBadges from './DegradeBadges.vue'
+import KindBadge from './KindBadge.vue'
 import DetailFields, { type DetailField } from './DetailFields.vue'
 import LatencyBreakdown from './LatencyBreakdown.vue'
 import TokenBar from './TokenBar.vue'
@@ -39,7 +42,7 @@ import BaseDialog from '@/components/BaseDialog.vue'
 
 // 用量记录详情弹窗：打开时按 ID 取完整记录。顶部是摘要（状态、模型、类型、推理强度、降智标记）和五个关键数字，
 // 失败时紧接着给出失败原因；下面按请求、来源、耗时与 Token 和费用、尝试记录（换过号或失败时）、请求摘要（失败或丢了推理时）、
-// 上游原始错误（失败时）分块；降智检测的请求另有一块答题结果。字段单列、一行一个，值占满标签以外的宽度。可下载这条记录的 JSON，存了失败请求的正文时也可下载正文。
+// 上游原始错误（失败时）分块；生图请求另有一块图片的参数和结果，降智检测的请求另有一块答题结果。字段单列、一行一个，值占满标签以外的宽度。可下载这条记录的 JSON，存了失败请求的正文时也可下载正文。
 const id = defineModel<number | null>({ required: true })
 const record = ref<UsageLog | null>(null)
 const quiz = ref<QuizResult | null>(null)
@@ -151,6 +154,36 @@ const sourceInfo = computed<DetailField[]>(() => {
   ]
 })
 
+// imageFields 是生图请求的参数和结果：种类（改图带输入的张数、遮罩）、提示词字数、尺寸、质量、背景、格式（请求写的和
+// 上游实际用的不同时写成"请求 → 实际"）、张数、返回图片的大小。
+const imageFields = computed<DetailField[]>(() => {
+  const im = record.value?.detail?.image
+  if (!im) return []
+  const param = (label: string, asked?: string, served?: string): DetailField[] => {
+    if (!asked && !served) return []
+    const value = asked && served && asked !== served ? `${imageValue(asked)} → ${imageValue(served)}` : imageValue((served || asked)!)
+    return [{ label, value }]
+  }
+  const inputs = [im.inputs ? `输入 ${im.inputs} 张` : '', im.mask ? '带遮罩' : ''].filter(Boolean).join(' · ')
+  const count: DetailField[] = im.returned
+    ? [{ label: '张数', value: `${im.returned} 张`, muted: im.n && im.n !== im.returned ? `请求 ${im.n} 张` : undefined }]
+    : im.n
+      ? [{ label: '张数', value: `${im.n} 张`, muted: '请求的' }]
+      : []
+  const format = param('格式', im.format, im.served_format)
+  if (format[0] && im.frames) format[0].muted = `${im.frames} 帧`
+  return [
+    { label: '操作', value: imageOps[im.op] ?? im.op, muted: inputs || undefined },
+    { label: '提示词', value: `${fmtNum(im.prompt_chars)} 字` },
+    ...param('尺寸', im.size, im.served_size),
+    ...param('质量', im.quality, im.served_quality),
+    ...param('背景', im.background, im.served_background),
+    ...format,
+    ...count,
+    ...(im.bytes ? [{ label: '图片大小', value: fmtBytes(im.bytes) }] : []),
+  ]
+})
+
 // quizFields 是降智检测这次答题的结果：题目和标准答案、结果、回答的第一句、推理 Token（偏短时琥珀色，灰字是同一次检测
 // 同一道题的中位数）。答题记录每个账号只留最近的，早的对不上时整块不显示。
 const outcomeTextTones = { correct: 'text-emerald-700 dark:text-emerald-400', wrong: 'text-red-600 dark:text-red-400', failed: '' }
@@ -202,7 +235,8 @@ function itemsText(items?: Record<string, number>): string {
     .join(' · ')
 }
 
-// requestFields 是失败或丢了推理的请求的结构摘要（不含文字内容）；增量续接时另列实际发出的部分。
+// requestFields 是失败或丢了推理的请求的结构摘要（不含文字内容）；增量续接时另列实际发出的部分。生图请求的参数在"图片"
+// 那块，这里只列大小和输入的图片文件。
 const requestFields = computed<DetailField[]>(() => {
   const q: UsageRequestSummary | undefined = record.value?.detail?.request
   if (!q) return []
@@ -224,6 +258,7 @@ const requestFields = computed<DetailField[]>(() => {
   const generation = Object.entries(q.generation ?? {})
     .map(([k, v]) => (v === true ? k : `${k}=${typeof v === 'object' ? JSON.stringify(v) : v}`))
     .join(' · ')
+  if (record.value?.detail?.image) return [{ label: '大小', value: fmtBytes(q.bytes) }, { label: '图片文件', value: media || '无' }]
   return [
     { label: '大小', value: fmtBytes(q.bytes) },
     { label: '对话', value: `${q.turns} 条`, muted: roles },
@@ -312,6 +347,7 @@ async function downloadBody() {
         <div class="flex flex-wrap items-center gap-2">
           <HttpStatus :code="record.status_code" />
           <span class="text-base font-semibold wrap-anywhere">{{ record.request_model }}</span>
+          <KindBadge :record="record" />
           <Badge variant="outline" class="text-muted-foreground">{{ clientWS(record) ? 'WebSocket' : record.stream ? '流式' : '非流式' }}</Badge>
           <Badge v-if="record.reasoning" variant="outline" :class="reasoningClass(record.reasoning)">
             {{ reasoningText(record.reasoning) }}
@@ -340,6 +376,11 @@ async function downloadBody() {
           <section class="py-4">
             <h3 class="mb-2.5 text-sm font-semibold">请求</h3>
             <DetailFields :fields="requestInfo" />
+          </section>
+
+          <section v-if="imageFields.length" class="py-4">
+            <h3 class="mb-2.5 text-sm font-semibold">图片</h3>
+            <DetailFields :fields="imageFields" />
           </section>
 
           <section v-if="quizFields.length" class="py-4">

@@ -1,4 +1,4 @@
-import type { FailureSource, UsageAffinity, UsageRecord, UsageTransport } from '@/api/client'
+import type { FailureSource, UsageAffinity, UsageImage, UsageRecord, UsageTransport } from '@/api/client'
 
 // 用量和冷却里的结果分类对应的中文名：后端 upstream.Kind（上游错误的通用分类），加上 success、transport，
 // 以及没拿到上游响应的失败（relay 的 Kind* 常量）和流式中途断开，最后是 Codex 适配特有的分类（codex.Kind*）。
@@ -172,6 +172,39 @@ export const adminKeys = [
   { id: QUIZ_KEY_ID, name: '降智检测' },
 ]
 export const adminKeyName = (id: number) => adminKeys.find((k) => k.id === id)?.name ?? ''
+
+// 生图请求的种类和参数取值的叫法，其余照原样显示。
+export const imageOps: Record<string, string> = { generation: '生图', edit: '改图' }
+const imageValues: Record<string, string> = { auto: '自动', low: '低', medium: '中', high: '高', transparent: '透明', opaque: '不透明' }
+// imageValue 是参数取值的写法：尺寸写成 1024×1024，格式大写，其余按 imageValues。
+export function imageValue(v: string): string {
+  if (/^\d+x\d+$/.test(v)) return v.replace('x', '×')
+  if (/^(png|jpe?g|webp|gif)$/i.test(v)) return v.toUpperCase()
+  return imageValues[v] ?? v
+}
+// imageSize 是图片的尺寸：上游写了实际用的就用它，否则是请求写的（自动时不写）。
+export function imageSize(im: UsageImage): string {
+  const v = im.served_size || (im.size !== 'auto' ? im.size : '')
+  return v ? imageValue(v) : ''
+}
+// imageBadge 是列表里生图请求的标记，如"生图 1024×1536"，多张时加"×2"。
+export function imageBadge(im: UsageImage): string {
+  const count = im.returned || im.n || 0
+  return [imageOps[im.op] ?? im.op, imageSize(im), count > 1 ? `×${count}` : ''].filter(Boolean).join(' ')
+}
+// imageNotes 是生图请求的其余参数（质量、背景、格式、改图的输入），悬停时看，取上游实际用的。
+export function imageNotes(im: UsageImage): string[] {
+  const pick = (served?: string, asked?: string) => served || asked || ''
+  const quality = pick(im.served_quality, im.quality)
+  const background = pick(im.served_background, im.background)
+  const format = pick(im.served_format, im.format)
+  return [
+    quality ? `质量 ${imageValue(quality)}` : '',
+    background ? `背景 ${imageValue(background)}` : '',
+    format ? `格式 ${imageValue(format)}${im.frames ? `（${im.frames} 帧）` : ''}` : '',
+    im.inputs ? `输入 ${im.inputs} 张图片${im.mask ? '，带遮罩' : ''}` : '',
+  ].filter(Boolean)
+}
 
 // 会话粘性换号的原因（原账号这次为什么不能接）。临时借号时原账号很快能恢复，改绑时恢复不了。
 const affinityReasons: Record<string, string> = {
