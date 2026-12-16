@@ -1,6 +1,10 @@
 {
   "versions": [
     {
+      "version": "0.178.0",
+      "shape": "1a84883cf862"
+    },
+    {
       "version": "0.177.4",
       "shape": "1a84883cf862"
     },
