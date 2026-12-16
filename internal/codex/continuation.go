@@ -34,6 +34,9 @@ type continuation struct {
 	prewarm bool
 	// lost 表示上一次的输出没有记全（输出项对不上、响应没完成），hist 因此为 nil。
 	lost bool
+	// others 是上一次请求里不决定续接的顶层字段（见 otherFields），只用来说明这次哪些变了（见 drift）；连接上还没有
+	// 过请求时为 nil。
+	others []fieldMark
 }
 
 type history struct {
@@ -81,6 +84,8 @@ func itemDigest(item any, input bool) [32]byte {
 // 客户端自己带了 previous_response_id、store 为 true 或 generate 为 false（预热）时不续接，状态清空。
 // 连接上一次完整结束了、这次却续接不上时 miss 说明原因。
 func (s continuation) begin(body map[string]any, conversation string) (next continuation, continued bool, miss *contMiss) {
+	others := otherFields(body)
+	defer func() { next.others = others }()
 	if body["store"] == true || body["previous_response_id"] != nil {
 		return continuation{}, false, nil
 	}

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"slices"
 	"sort"
 	"strings"
@@ -28,7 +29,12 @@ type fieldMark struct {
 	name   string
 	digest [32]byte
 	desc   string
+	// chunks 是字符串按 chunkSize 分段的摘要，用来说明前多少字节相同（只有请求的其他顶层字段记，见 otherFields）。
+	chunks []uint64
 }
+
+// chunkSize 是字符串分段比较的长度（字节）。
+const chunkSize = 256
 
 // contMiss 说明一次续接不上的原因。
 type contMiss struct {
@@ -167,9 +173,9 @@ func diffFields(prev, cur []fieldMark) []string {
 			out = append(out, fmt.Sprintf("%s（%s → 无）", p.name, p.desc))
 		case c.digest == p.digest:
 		case c.desc == p.desc:
-			out = append(out, fmt.Sprintf("%s（%s，内容不同）", p.name, p.desc))
+			out = append(out, fmt.Sprintf("%s（%s，%s）", p.name, p.desc, sameUntil(p, c, "内容不同")))
 		default:
-			out = append(out, fmt.Sprintf("%s（%s → %s）", p.name, p.desc, c.desc))
+			out = append(out, fmt.Sprintf("%s（%s → %s%s）", p.name, p.desc, c.desc, sameUntil(p, c, "")))
 		}
 	}
 	for _, c := range cur {
@@ -181,6 +187,83 @@ func diffFields(prev, cur []fieldMark) []string {
 		out = append(out, "比较的字段都相同")
 	}
 	return out
+}
+
+// sameUntil 说明两个字符串开头相同的部分（"前 N 字节相同"，按 chunkSize 取整）；没有分段摘要、开头一段就不同时
+// 返回 none。none 为空时前面带"，"。
+func sameUntil(p, c fieldMark, none string) string {
+	if p.chunks == nil || c.chunks == nil {
+		return none
+	}
+	n := 0
+	for n < min(len(p.chunks), len(c.chunks)) && p.chunks[n] == c.chunks[n] {
+		n++
+	}
+	if n == 0 {
+		return none
+	}
+	s := fmt.Sprintf("前 %d 字节相同", n*chunkSize)
+	if none == "" {
+		s = "，" + s
+	}
+	return s
+}
+
+// chunkDigests 是字符串按 chunkSize 分段的摘要。
+func chunkDigests(s string) []uint64 {
+	out := make([]uint64, 0, (len(s)+chunkSize-1)/chunkSize)
+	for i := 0; i < len(s); i += chunkSize {
+		h := fnv.New64a()
+		_, _ = h.Write([]byte(s[i:min(i+chunkSize, len(s))]))
+		out = append(out, h.Sum64())
+	}
+	return out
+}
+
+// otherFields 是请求里不决定续接的顶层字段（如 instructions、client_metadata）的摘要和形状，按名字排序。对象按键拆开
+// （名字写成"字段.键"）；不比较输入、续接相关的字段（input、previous_response_id，预热的 generate）、决定续接的字段
+// （contProperties，变了时续接不上，由 explain 说明）和每次都不同的发出时间（client_metadata 的 wsStartKey）。
+// 只用来诊断：上游按前文删推理时，看连接上前后两次请求除了新增的条目还有什么不同。
+func otherFields(body map[string]any) []fieldMark {
+	marks := make([]fieldMark, 0, len(body))
+	add := func(name string, v any) {
+		h := sha256.New()
+		digester{h}.raw(v)
+		m := fieldMark{name: name, desc: describe(v)}
+		h.Sum(m.digest[:0])
+		if s, ok := v.(string); ok {
+			m.chunks = chunkDigests(s)
+		}
+		marks = append(marks, m)
+	}
+	for k, v := range body {
+		if k == "input" || k == "previous_response_id" || k == "generate" || slices.Contains(contProperties, k) {
+			continue
+		}
+		obj, ok := v.(map[string]any)
+		if !ok || len(obj) == 0 {
+			add(k, v)
+			continue
+		}
+		for sub, sv := range obj {
+			if k == "client_metadata" && sub == wsStartKey {
+				continue
+			}
+			add(k+"."+sub, sv)
+		}
+	}
+	slices.SortFunc(marks, func(a, b fieldMark) int { return strings.Compare(a.name, b.name) })
+	return marks
+}
+
+// drift 列出这次请求（others，见 otherFields）和连接上一次请求相比变了的其他顶层字段；连接上还没有过请求、或都没变时为空。
+func (s continuation) drift(others []fieldMark) []string {
+	if s.others == nil || slices.EqualFunc(s.others, others, func(a, b fieldMark) bool {
+		return a.name == b.name && a.digest == b.digest
+	}) {
+		return nil
+	}
+	return diffFields(s.others, others)
 }
 
 // describe 是一个 JSON 值的形状：字符串的长度、列表的条数和元素类型、对象的键名，不含内容。

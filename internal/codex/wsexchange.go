@@ -30,6 +30,8 @@ const (
 	headerLite = "X-Openai-Internal-Codex-Responses-Lite"
 	// wsLimitCode 是上游拒绝在这条连接上再开请求时的错误代码（连接数或连接寿命到了）。未实抓核对。
 	wsLimitCode = "websocket_connection_limit_reached"
+	// wsStartKey 是 client_metadata 里每次请求的发出时间（毫秒，见 wsFrame）。
+	wsStartKey = "x-codex-ws-stream-request-start-ms"
 )
 
 // sendWS 试着经 WebSocket 发。body 是改写好的请求体（见 prepareBody），帧在它的浅拷贝上拼（见 wsFrame），body 不改；
@@ -57,6 +59,9 @@ func (a *Adapter) sendWS(ctx context.Context, hc *http.Client, acc upstream.Acco
 	next, continued, miss := conn.cont.begin(msg, req.Conversation)
 	if miss != nil {
 		log.InfoContext(ctx, "上游 WebSocket 没能增量续接，这次带完整历史", miss.attrs()...)
+	}
+	if drift := conn.cont.drift(next.others); len(drift) > 0 {
+		log.InfoContext(ctx, "上游 WebSocket 这次请求的其他字段和上一次不同", "continued", continued, "fields", strings.Join(drift, "；"))
 	}
 	msg["type"] = "response.create"
 	frame, err := marshalJSON(msg)
@@ -190,7 +195,7 @@ func wsFrame(body map[string]any, client http.Header, now time.Time) map[string]
 	if v := client.Get(headerLite); v != "" {
 		meta["ws_request_header_x_openai_internal_codex_responses_lite"] = v
 	}
-	meta["x-codex-ws-stream-request-start-ms"] = strconv.FormatInt(now.UnixMilli(), 10)
+	meta[wsStartKey] = strconv.FormatInt(now.UnixMilli(), 10)
 	return msg
 }
 

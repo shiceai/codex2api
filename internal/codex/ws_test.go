@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -702,6 +703,41 @@ func TestWSFrameFromPrepared(t *testing.T) {
 	}
 	if input, _ := second["input"].([]any); second["previous_response_id"] != "resp_1" || len(input) != 1 {
 		t.Fatalf("第二轮应只带新增的条目：%s", got[1])
+	}
+}
+
+// 连接上前后两次请求不决定续接的顶层字段变了时列出来：字符串说明前多少字节相同，对象按键比较；每次的发出时间、
+// 决定续接的字段、输入不算；连接上第一个请求、没变时为空。
+func TestContinuationDrift(t *testing.T) {
+	inst := strings.Repeat("a", 600)
+	body := func(instructions, extra string, start int) map[string]any {
+		var v map[string]any
+		raw := `{"model":"m","tools":[],"instructions":"` + instructions + `","client_metadata":{"k":"v","` + wsStartKey + `":"` +
+			strconv.Itoa(start) + `"}` + extra + `,"input":[` + user1 + `]}`
+		if err := decodeNumbers([]byte(raw), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	s, _, _ := continuation{}.begin(body(inst, ``, 1), "conv")
+	if d := (continuation{}).drift(s.others); d != nil {
+		t.Fatalf("连接上第一个请求不比较：%v", d)
+	}
+	s.observe("response.completed", []byte(`{"type":"response.completed","response":{"id":"resp_1","output":[`+echo1+`]}}`))
+	same, _, _ := s.begin(body(inst, ``, 2), "conv")
+	if d := s.drift(same.others); d != nil {
+		t.Fatalf("只有发出时间不同时不算变了：%v", d)
+	}
+	changed := inst[:300] + "b" + inst[301:]
+	next, _, _ := s.begin(body(changed, `,"max_output_tokens":100,"tools":[{"type":"web_search"}]`, 3), "conv")
+	want := "instructions（字符串 600 字节，前 256 字节相同）；max_output_tokens（无 → 数字）"
+	if d := strings.Join(s.drift(next.others), "；"); d != want {
+		t.Fatalf("变了的字段：\n%s\n%s", d, want)
+	}
+	next, _, _ = s.begin(body(inst+"c", `,"client_metadata":{"k":"w"}`, 4), "conv")
+	want = "client_metadata.k（字符串 1 字节，内容不同）；instructions（字符串 600 字节 → 字符串 601 字节，前 512 字节相同）"
+	if d := strings.Join(s.drift(next.others), "；"); d != want {
+		t.Fatalf("变了的字段：\n%s\n%s", d, want)
 	}
 }
 
