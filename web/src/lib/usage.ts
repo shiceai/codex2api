@@ -74,8 +74,10 @@ export function uaShort(ua: string): string {
   return ua.trim().split(/\s+/)[0] ?? ''
 }
 
-// 推理强度：档位原样显示；"budget:N" 显示为思考预算。
+// 推理强度：档位原样显示；Codex 的 persistent 档位在请求里写作 disabled（官方 CLI 的写法），按 persistent 显示；
+// "budget:N" 显示为思考预算。
 export function reasoningText(v: string): string {
+  if (v === 'disabled') return 'persistent'
   if (!v.startsWith('budget:')) return v
   const n = Number(v.slice('budget:'.length))
   if (n < 0) return '动态'
