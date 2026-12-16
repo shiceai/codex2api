@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -31,19 +32,16 @@ const (
 	wsLimitCode = "websocket_connection_limit_reached"
 )
 
-// sendWS 试着经 WebSocket 发。sent 是改写好的请求体，h 是生成请求的请求头。ok 为 false 时这次没发出去（没有可用的
-// 连接、帧太大、帧没写完、上游不让在这条连接上开请求、续接被拒），调用方改走 HTTP。
-func (a *Adapter) sendWS(ctx context.Context, hc *http.Client, acc upstream.Account, req *upstream.Request, sent []byte, h http.Header) (call *upstream.Call, ok bool, err error) {
+// sendWS 试着经 WebSocket 发。body 是改写好的请求体（见 prepareBody），帧在它的浅拷贝上拼（见 wsFrame），body 不改；
+// h 是生成请求的请求头。ok 为 false 时这次没发出去（没有可用的连接、帧太大、帧没写完、上游不让在这条连接上开请求、
+// 续接被拒），调用方按 body 改走 HTTP。
+func (a *Adapter) sendWS(ctx context.Context, hc *http.Client, acc upstream.Account, req *upstream.Request, body map[string]any, h http.Header) (call *upstream.Call, ok bool, err error) {
 	log := slog.With("account_id", acc.ID)
 	hs := h.Clone()
 	hs.Del(headerLite) // WebSocket 上写进 client_metadata（实抓）
 	hs.Set("OpenAI-Beta", wsBeta)
 	hs.Set("Sec-WebSocket-Extensions", wsExtensions)
 	key := wsKey{account: acc.ID, conversation: req.Conversation, model: req.Model}
-	var body map[string]any
-	if err := decodeNumbers(sent, &body); err != nil || body == nil {
-		return nil, false, nil
-	}
 	search := declaresSearch(body)
 	start := time.Now()
 	conn, reused, why := a.ws.acquire(ctx, key, hc, handshakeDigest(hs), search, req.WebSocketWait, req.WebSocketIdle, func(dctx context.Context) (*wsConn, bool, error) {
@@ -55,10 +53,10 @@ func (a *Adapter) sendWS(ctx context.Context, hc *http.Client, acc upstream.Acco
 	}
 	// 取得连接的用时：复用时接近 0，新建时含连代理、TLS 和 WebSocket 握手（只等到 req.WebSocketWait）。
 	ci := outbound.ConnInfo{Reused: reused, Wait: time.Since(start)}
-	wsFrame(body, req.Header, time.Now())
-	next, continued := conn.cont.begin(body, req.Conversation)
-	body["type"] = "response.create"
-	frame, err := marshalJSON(body)
+	msg := wsFrame(body, req.Header, time.Now())
+	next, continued := conn.cont.begin(msg, req.Conversation)
+	msg["type"] = "response.create"
+	frame, err := marshalJSON(msg)
 	if err != nil || (conn.maxMsg > 0 && int64(len(frame)) > conn.maxMsg) {
 		log.DebugContext(ctx, "请求超过上游 WebSocket 的单条消息上限，这次走 HTTP", "bytes", len(frame))
 		a.ws.release(conn)
@@ -174,18 +172,23 @@ func declaresSearch(body map[string]any) bool {
 	return false
 }
 
-// wsFrame 在 client_metadata 里写上 WebSocket 帧才有的字段（实抓）：客户端要 Responses Lite 时的
-// ws_request_header_x_openai_internal_codex_responses_lite，和发出时间 x-codex-ws-stream-request-start-ms（Unix 毫秒）。
-func wsFrame(body map[string]any, client http.Header, now time.Time) {
+// wsFrame 返回 body 的浅拷贝（client_metadata 也拷贝），在 client_metadata 里写上 WebSocket 帧才有的字段（实抓）：
+// 客户端要 Responses Lite 时的 ws_request_header_x_openai_internal_codex_responses_lite，和发出时间
+// x-codex-ws-stream-request-start-ms（Unix 毫秒）。之后续接（见 continuation.begin）只改拷贝的顶层字段，body 保持原样，
+// 没发出去时还能照它走 HTTP。
+func wsFrame(body map[string]any, client http.Header, now time.Time) map[string]any {
+	msg := maps.Clone(body)
 	meta, _ := body["client_metadata"].(map[string]any)
+	meta = maps.Clone(meta)
 	if meta == nil {
 		meta = map[string]any{}
-		body["client_metadata"] = meta
 	}
+	msg["client_metadata"] = meta
 	if v := client.Get(headerLite); v != "" {
 		meta["ws_request_header_x_openai_internal_codex_responses_lite"] = v
 	}
 	meta["x-codex-ws-stream-request-start-ms"] = strconv.FormatInt(now.UnixMilli(), 10)
+	return msg
 }
 
 // rateLimitHeaders 把 codex.rate_limits 事件换成 HTTP 响应头里的额度（x-codex-primary-used-percent 等，见

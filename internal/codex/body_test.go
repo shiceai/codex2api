@@ -48,7 +48,7 @@ func TestPrepareBodyTimezone(t *testing.T) {
 		{"type":"message","role":"assistant","content":[{"type":"output_text","text":` + jsonString(env("Asia/Shanghai")) + `}]},
 		{"type":"message","role":"user","content":` + jsonString(env("Asia/Shanghai")) + `},
 		{"type":"message","role":"developer","content":[{"type":"input_text","text":` + jsonString(env("Asia/Shanghai")) + `}]}]}`
-	out, err := prepareBody([]byte(raw), "m", "inst", nil, "America/New_York")
+	out, err := preparedJSON([]byte(raw), nil, "America/New_York")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,13 +63,22 @@ func TestPrepareBodyTimezone(t *testing.T) {
 			t.Errorf("%s = %q，应为 %q", path, got, want)
 		}
 	}
-	out, err = prepareBody([]byte(raw), "m", "inst", nil, "")
+	out, err = preparedJSON([]byte(raw), nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := gjson.GetBytes(out, "input.0.content.0.text").String(); got != env("Asia/Shanghai") {
 		t.Errorf("tz 为空时不应改：%q", got)
 	}
+}
+
+// preparedJSON 是 prepareBody 改写（模型 m、安装身份 inst）后编码成的请求体，同走 HTTP 时发出的。
+func preparedJSON(raw []byte, native json.RawMessage, tz string) ([]byte, error) {
+	body, err := prepareBody(raw, "m", "inst", native, tz)
+	if err != nil {
+		return nil, err
+	}
+	return marshalJSON(body)
 }
 
 // jsonString 把 s 写成 JSON 字符串字面量。

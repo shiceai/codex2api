@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/zstd"
-	"github.com/tidwall/gjson"
 
 	"github.com/shiceai/codex2api/internal/outbound"
 	"github.com/shiceai/codex2api/internal/upstream"
@@ -271,23 +270,28 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Accoun
 		return nil, err
 	}
 	c.AccessToken = token
-	sent, err := prepareBody(req.Body, req.Model, c.InstallationID, req.Native, req.Timezone)
+	prepared, err := prepareBody(req.Body, req.Model, c.InstallationID, req.Native, req.Timezone)
 	if err != nil {
 		return nil, err
 	}
 	h := http.Header{}
-	a.generationHeaders(h, c, a.profileFor(acc), req, sent, acc.ID)
+	a.generationHeaders(h, c, a.profileFor(acc), req, prepared, acc.ID)
 	if req.WebSocket && req.Conversation != "" {
 		// WebSocket 的 TLS 指纹和 HTTP 不同，用出口的 WS 客户端；没给出口时回落到 HTTP 用的客户端。
 		wsClient := hc
 		if req.Route != nil {
 			wsClient = req.Route.WS
 		}
-		if call, ok, err := a.sendWS(ctx, wsClient, acc, req, sent, h); ok {
+		if call, ok, err := a.sendWS(ctx, wsClient, acc, req, prepared, h); ok {
 			return call, err
 		}
 	}
-	if gjson.GetBytes(sent, "generate").Type == gjson.False {
+	// 走 WebSocket 时帧另外编码，到这里才编码完整的请求体。
+	sent, err := marshalJSON(prepared)
+	if err != nil {
+		return nil, err
+	}
+	if prepared["generate"] == false {
 		return a.prewarmCall(sent), nil
 	}
 	// CLI 开着 WebSocket 时改走 HTTP 的生成请求带 version，关了 WebSocket 直接走 HTTP 的不带（实抓）。
@@ -337,7 +341,7 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Accoun
 
 // generationHeaders 是生成请求（HTTP 和 WebSocket 握手）共有的请求头：客户端身份、令牌和账号，客户端的 Codex 协议头
 // （按账号映射），请求 ID、安装身份、路由提示，账号的 Cookie。
-func (a *Adapter) generationHeaders(h http.Header, c *credential, p *clientProfile, req *upstream.Request, sent []byte, accountID int64) {
+func (a *Adapter) generationHeaders(h http.Header, c *credential, p *clientProfile, req *upstream.Request, body map[string]any, accountID int64) {
 	a.modelHeaders(h, c, p)
 	// 生成请求和 WebSocket 握手的 UA 带应用后缀（实抓），models 不带，所以这里覆盖 modelHeaders 设的 UA。
 	h.Set("User-Agent", p.userAgent(a.ClientVersion(), true))
@@ -356,7 +360,7 @@ func (a *Adapter) generationHeaders(h http.Header, c *credential, p *clientProfi
 	h.Set(headerInstallationID, c.InstallationID)
 	// 自动审核的请求（带 x-codex-guardian）不带路由提示。未实抓核对。
 	if req.Header.Get("X-Codex-Guardian") == "" {
-		h.Set(headerRoutingHint, routingHint(sent, req.Model))
+		h.Set(headerRoutingHint, routingHint(body, req.Model))
 	}
 	if ck := a.cookies.header(accountID, a.clock()); ck != "" {
 		h.Set("Cookie", ck)
@@ -375,14 +379,10 @@ func requestID(h http.Header) string {
 }
 
 // routingHint 是 x-codex-routing-hint 头："model=<模型>"（WebSocket 握手实抓见过），请求带 service_tier 时加
-// ";tier=<档位>"（未实抓核对）。
-func routingHint(body []byte, model string) string {
-	var v struct {
-		ServiceTier string `json:"service_tier"`
-	}
-	_ = json.Unmarshal(body, &v)
-	if v.ServiceTier != "" {
-		return "model=" + model + ";tier=" + v.ServiceTier
+// ";tier=<档位>"（未实抓核对）。body 是改写后的请求体（见 prepareBody）。
+func routingHint(body map[string]any, model string) string {
+	if tier, _ := body["service_tier"].(string); tier != "" {
+		return "model=" + model + ";tier=" + tier
 	}
 	return "model=" + model
 }

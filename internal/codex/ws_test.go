@@ -380,13 +380,27 @@ func TestSendWebSocketSearch(t *testing.T) {
 // 上游不让开请求、续接被拒、不等建连。
 func TestSendWebSocketFallback(t *testing.T) {
 	ctx := context.Background()
-	run := func(t *testing.T, f *wsBackend, a *Adapter, hc *http.Client, req *upstream.Request) {
+	run := func(t *testing.T, f *wsBackend, a *Adapter, hc *http.Client, req *upstream.Request) *upstream.Call {
 		t.Helper()
 		call, err := a.Send(ctx, hc, wsAccount, "at", req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		readAll(t, call)
+		return call
+	}
+	// 改走 HTTP 时发的是改写好的完整请求体：没有帧才有的字段，input 有 n 条。
+	httpSent := func(t *testing.T, call *upstream.Call, n int) {
+		t.Helper()
+		var b map[string]any
+		if err := json.Unmarshal(call.Sent, &b); err != nil {
+			t.Fatal(err)
+		}
+		meta, _ := b["client_metadata"].(map[string]any)
+		if input, _ := b["input"].([]any); call.Proto == "websocket" || b["type"] != nil || b["previous_response_id"] != nil ||
+			meta["x-codex-ws-stream-request-start-ms"] != nil || len(input) != n {
+			t.Fatalf("改走 HTTP 时应发原样的请求体：%s", call.Sent)
+		}
 	}
 	cases := []struct {
 		name       string
@@ -403,10 +417,13 @@ func TestSendWebSocketFallback(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			a, hc := newWSAdapter(t, tc.f)
-			run(t, tc.f, a, hc, tc.req)
+			call := run(t, tc.f, a, hc, tc.req)
 			if len(tc.f.posts) != 1 || len(tc.f.handshakes) != tc.handshakes {
 				t.Fatalf("应走 HTTP：posts=%d handshakes=%d", len(tc.f.posts), len(tc.f.handshakes))
 			}
+			var given struct{ Input []any }
+			_ = json.Unmarshal(tc.req.Body, &given)
+			httpSent(t, call, len(given.Input))
 			// 开着 WebSocket 时改走 HTTP 也带 version，关了不带（实抓）。
 			want := builtinVersion
 			if !tc.req.WebSocket {
@@ -469,10 +486,11 @@ func TestSendWebSocketFallback(t *testing.T) {
 		f := &wsBackend{rejectPrev: true}
 		a, hc := newWSAdapter(t, f)
 		run(t, f, a, hc, wsRequest("c", "["+user1+"]", nil))
-		run(t, f, a, hc, wsRequest("c", "["+user1+","+echo1+","+user2+"]", nil))
+		call := run(t, f, a, hc, wsRequest("c", "["+user1+","+echo1+","+user2+"]", nil))
 		if len(f.posts) != 1 || len(f.frames) != 2 || f.frames[1]["previous_response_id"] != "resp_1" {
 			t.Fatalf("续接被拒后应带完整历史走 HTTP：posts=%d frames=%d", len(f.posts), len(f.frames))
 		}
+		httpSent(t, call, 3)
 	})
 
 	// 增量续接的请求内容被拦、上下文超长：和续接无关，不改走 HTTP 重发，错误照常交给执行层。
@@ -618,6 +636,74 @@ func TestContinuationDigest(t *testing.T) {
 	}
 	if sum(`{"type":"unknown","a":1}`, true) == sum(`{"type":"unknown","a":2}`, true) {
 		t.Errorf("不认识的类型按原值比较")
+	}
+}
+
+// 帧直接用改写好的对象拼，不再把请求体编码后解析一遍：和按编码后的请求体重新解析拼出的帧逐字节相同、续接的摘要相同；
+// 改写好的对象本身不变（没发出去时照它走 HTTP）。
+func TestWSFrameFromPrepared(t *testing.T) {
+	now := time.UnixMilli(1_800_000_000_000)
+	client := http.Header{headerLite: {"true"}}
+	history := user1 + `,{"type":"reasoning","status":"completed","encrypted_content":"enc","content":[{"type":"reasoning_text","text":"x"}],"summary":[]},` +
+		`{"type":"function_call","call_id":"c1","name":"f","arguments":"{\"n\":12345678901234567890}"},` +
+		`{"type":"function_call_output","call_id":"c1","output":[{"type":"input_image","image_url":"data:image/png;base64,AAAA"}]}`
+	body := func(input string) []byte {
+		return []byte(`{"model":"x","input":[` + input + `],"stream":false,"temperature":0.2,"service_tier":"priority",` +
+			`"tools":[{"type":"web_search_preview"},{"type":"function","name":"f","parameters":{"type":"object","properties":{"n":{"type":"integer","maximum":1e300}}}}],` +
+			`"reasoning":{"effort":"high"},"include":["reasoning.encrypted_content"],"prompt_cache_key":"pk",` +
+			`"client_metadata":{"session_id":"s1","note":"<a>&amp;</a>","k":1.50}}`)
+	}
+	completed := []byte(`{"type":"response.completed","response":{"id":"resp_1","output":[` + echo1 + `]}}`)
+	// frames 按两轮拼帧：decoded 为真时照原来的做法，先编码再解析出对象。
+	frames := func(decoded bool) (out [][]byte, next continuation, continued bool) {
+		var s continuation
+		for i, raw := range [][]byte{body(history), body(history + "," + echo1 + "," + user2)} {
+			prepared, err := prepareBody(raw, "m", "inst", nil, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			sent, err := marshalJSON(prepared)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if decoded {
+				prepared = nil
+				if err := decodeNumbers(sent, &prepared); err != nil {
+					t.Fatal(err)
+				}
+			}
+			msg := wsFrame(prepared, client, now)
+			next, continued = s.begin(msg, "conv")
+			msg["type"] = "response.create"
+			frame, err := marshalJSON(msg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after, _ := marshalJSON(prepared); string(after) != string(sent) {
+				t.Fatalf("第 %d 轮：拼帧改了改写好的请求体：\n%s\n%s", i+1, sent, after)
+			}
+			out = append(out, frame)
+			s = next
+			s.observe("response.completed", completed)
+		}
+		return out, next, continued
+	}
+	got, gotNext, gotCont := frames(false)
+	want, wantNext, wantCont := frames(true)
+	for i := range want {
+		if string(got[i]) != string(want[i]) {
+			t.Errorf("第 %d 轮的帧不同：\n%s\n%s", i+1, got[i], want[i])
+		}
+	}
+	if !gotCont || !wantCont || gotNext.hist == nil || wantNext.hist == nil || gotNext.hist.input != wantNext.hist.input {
+		t.Fatalf("第二轮应续接、摘要相同：%v %v", gotCont, wantCont)
+	}
+	var second map[string]any
+	if err := json.Unmarshal(got[1], &second); err != nil {
+		t.Fatal(err)
+	}
+	if input, _ := second["input"].([]any); second["previous_response_id"] != "resp_1" || len(input) != 1 {
+		t.Fatalf("第二轮应只带新增的条目：%s", got[1])
 	}
 }
 

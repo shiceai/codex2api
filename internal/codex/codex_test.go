@@ -449,7 +449,7 @@ func TestPrepareBodyMessages(t *testing.T) {
 		{"type":"reasoning","status":"completed","encrypted_content":"enc","content":[{"type":"reasoning_text","text":"x"}],"summary":[]},
 		{"type":"reasoning","encrypted_content":"","content":[{"type":"reasoning_text","text":"keep"}]}],
 		"instructions":"be brief","store":true,"truncation":"disabled","stop_sequences":[],"n":12345678901234567890}`
-	out, err := prepareBody([]byte(raw), "m", "inst", nil, "")
+	out, err := preparedJSON([]byte(raw), nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -823,7 +823,7 @@ func TestPrepareBodyAccessPrograms(t *testing.T) {
 		"undeclared": {`{"input":"hi"}`, json.RawMessage(`{"slug":"m","available_access_programs":{"cyber":["daybreak"]}}`), ``},
 		"no native":  {`{"input":"hi"}`, nil, ``},
 	} {
-		out, err := prepareBody([]byte(tc.body), "m", "inst", tc.native, "")
+		out, err := preparedJSON([]byte(tc.body), tc.native, "")
 		if err != nil {
 			t.Fatal(err)
 		}
