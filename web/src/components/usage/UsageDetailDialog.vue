@@ -38,8 +38,8 @@ import { fmtCost, tierLabel } from '@/lib/cost'
 import BaseDialog from '@/components/BaseDialog.vue'
 
 // 用量记录详情弹窗：打开时按 ID 取完整记录。顶部是摘要（状态、模型、类型、推理强度、降智标记）和五个关键数字，
-// 失败时紧接着给出失败原因；下面按请求、来源、耗时与 Token 和费用、尝试记录（换过号或失败时）、请求摘要和上游原始错误
-// （失败时）分块。字段单列、一行一个，值占满标签以外的宽度。可下载这条记录的 JSON，存了失败请求的正文时也可下载正文。
+// 失败时紧接着给出失败原因；下面按请求、来源、耗时与 Token 和费用、尝试记录（换过号或失败时）、请求摘要（失败或丢了推理时）、
+// 上游原始错误（失败时）分块。字段单列、一行一个，值占满标签以外的宽度。可下载这条记录的 JSON，存了失败请求的正文时也可下载正文。
 const id = defineModel<number | null>({ required: true })
 const record = ref<UsageLog | null>(null)
 const error = ref('')
@@ -153,7 +153,26 @@ const attempts = computed(() => {
   return list.length > 1 || list.some((a) => a.result !== 'success') ? list : []
 })
 
-// requestFields 是失败请求的结构摘要（不含文字内容）。
+// itemNames 是请求条目类型的叫法，其余照原样显示。
+const itemNames: Record<string, string> = {
+  message: '消息',
+  reasoning: '推理',
+  function_call: '工具调用',
+  function_call_output: '工具结果',
+  custom_tool_call: '自定义工具调用',
+  custom_tool_call_output: '自定义工具结果',
+}
+
+// itemsText 是按条目类型的条数，多的在前，如"工具结果 40 · 推理 30 · 消息 12"。
+function itemsText(items?: Record<string, number>): string {
+  return Object.entries(items ?? {})
+    .filter(([, n]) => n > 0)
+    .sort((a, b) => b[1] - a[1])
+    .map(([k, n]) => `${itemNames[k] ?? k} ${n}`)
+    .join(' · ')
+}
+
+// requestFields 是失败或丢了推理的请求的结构摘要（不含文字内容）；增量续接时另列实际发出的部分。
 const requestFields = computed<DetailField[]>(() => {
   const q: UsageRequestSummary | undefined = record.value?.detail?.request
   if (!q) return []
@@ -178,6 +197,8 @@ const requestFields = computed<DetailField[]>(() => {
   return [
     { label: '大小', value: fmtBytes(q.bytes) },
     { label: '对话', value: `${q.turns} 条`, muted: roles },
+    ...(q.items ? [{ label: '条目', value: itemsText(q.items) || '无' }] : []),
+    ...(q.sent ? [{ label: '续接发出', value: `${q.sent.turns} 条`, muted: itemsText(q.sent.items) }] : []),
     { label: '文字', value: `${fmtNum(q.text_chars)} 字` },
     { label: '系统提示', value: q.system_chars ? `${fmtNum(q.system_chars)} 字` : '无' },
     { label: '图片文件', value: media || '无' },
@@ -352,7 +373,7 @@ async function downloadBody() {
           <section v-if="requestFields.length" class="py-4 last:pb-0">
             <h3 class="mb-2.5 text-sm font-semibold">请求摘要 <span class="font-normal text-muted-foreground">不含文字内容</span></h3>
             <DetailFields :fields="requestFields">
-              <div class="flex min-w-0 items-center gap-3">
+              <div v-if="record.status_code !== 200 || record.detail?.request_body" class="flex min-w-0 items-center gap-3">
                 <dt class="w-20 shrink-0 text-muted-foreground sm:w-24">正文</dt>
                 <dd class="min-w-0">
                   <Button v-if="record.detail?.request_body === 'saved'" variant="outline" size="xs" :disabled="downloading" @click="downloadBody">

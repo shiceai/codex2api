@@ -50,14 +50,21 @@ func TestModelRerouted(t *testing.T) {
 		t.Fatalf("events: %+v", got)
 	}
 
-	recA, _ := e.usageByRequest(byA)
+	recA, dA := e.usageByRequest(byA)
 	if recA.UpstreamModel != "gpt-5.2" || recA.ResolvedModel != standard {
 		t.Fatalf("usage of a: upstream %q resolved %q", recA.UpstreamModel, recA.ResolvedModel)
+	}
+	if dA.Request != nil {
+		t.Fatalf("no reasoning removed, no request summary: %+v", dA.Request)
 	}
 	recB, d := e.usageByRequest(byB)
 	if recB.UpstreamModel != strings.ToUpper(standard) || len(d.ReasoningRemoved) != 2 || d.ReasoningRemoved["model_mismatch"] != 2 ||
 		d.ReasoningRemoved["turn_boundary"] != 1 {
 		t.Fatalf("usage of b: upstream %q removed %+v", recB.UpstreamModel, d.ReasoningRemoved)
+	}
+	// 删了推理的请求记结构摘要，排查推理为什么没用上。
+	if d.Request == nil || d.Request.Turns != 1 || d.Request.Items["message"] != 1 || d.Request.Bytes <= 0 {
+		t.Fatalf("usage of b: request summary %+v", d.Request)
 	}
 }
 

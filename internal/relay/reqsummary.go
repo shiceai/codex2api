@@ -8,10 +8,21 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/shiceai/codex2api/internal/store"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
-// 失败请求的结构摘要（store.UsageRequestSummary）：从 Responses 请求体（中间格式）里数出条数、文字长度、图片、工具和
-// 生成参数，不含任何文字内容，默认对每个上游返回了错误的请求都记，排查上游为什么拒绝。
+// 请求的结构摘要（store.UsageRequestSummary）：从 Responses 请求体（中间格式）里数出条数、文字长度、图片、工具和
+// 生成参数，不含任何文字内容，默认对每个上游返回了错误的请求都记，排查上游为什么拒绝；上游删了推理的请求也记，排查
+// 推理为什么没用上。
+
+// requestSummary 是 body 的结构摘要，up 是发出的那次请求：增量续接时另记实际发出的部分（up.Sent）。
+func requestSummary(body []byte, up *upstream.Call) *store.UsageRequestSummary {
+	s := summarizeRequest(body, len(up.Sent))
+	if up.Incremental {
+		s.Sent = summarizeRequest(up.Sent, len(up.Sent))
+	}
+	return s
+}
 
 // summarizeRequest 数出 body 的结构，bytes 是发给上游的请求体的字节数。
 func summarizeRequest(body []byte, bytes int) *store.UsageRequestSummary {
@@ -25,12 +36,22 @@ func summarizeRequest(body []byte, bytes int) *store.UsageRequestSummary {
 	input := req.Get("input")
 	if input.Type == gjson.String {
 		s.Turns = 1
+		s.Items = map[string]int{"message": 1}
 		s.Roles = map[string]int{"user": 1}
 		s.TextChars = utf8.RuneCountInString(input.String())
 	}
 	input.ForEach(func(_, item gjson.Result) bool {
 		s.Turns++
-		switch typ := item.Get("type").String(); typ {
+		typ := item.Get("type").String()
+		if s.Items == nil {
+			s.Items = map[string]int{}
+		}
+		if typ == "" {
+			s.Items["message"]++
+		} else {
+			s.Items[typ]++
+		}
+		switch typ {
 		case "function_call", "custom_tool_call", "local_shell_call":
 			s.FunctionCalls++
 			s.TextChars += utf8.RuneCountInString(item.Get("arguments").String() + item.Get("input").String())

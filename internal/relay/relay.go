@@ -1147,6 +1147,10 @@ func (r *Relay) recordUsage(resp *Response) {
 		fillUsage(rec, usage)
 		resp.trace.stopReason, resp.trace.upstreamStop = usage.Status, usage.IncompleteReason
 		resp.trace.reasoningRemoved = usage.ReasoningRemoved
+		if len(usage.ReasoningRemoved) > 0 {
+			// 上游删了推理：记结构摘要（按条目类型、增量续接实际发了什么），排查推理为什么没用上。
+			resp.trace.request = requestSummary(resp.req.Body, up)
+		}
 		args := []any{"model", c.lease.Model, "input", usage.InputTokens, "cached", usage.CachedTokens}
 		if usage.CacheWriteTokens != nil {
 			args = append(args, "cache_write", *usage.CacheWriteTokens)
@@ -1228,7 +1232,7 @@ func (r *Relay) recordFailure(ctx context.Context, req Request, tr *trace, c *ca
 	rec := usageRecord(requestID, req, tr, c)
 	rec.StatusCode = ue.Status
 	// 上游拒绝的请求：记结构摘要（默认）和上游错误原文，开了"保存失败请求的正文"时把发出的请求体交给后台保存。
-	tr.request = summarizeRequest(req.Body, len(c.up.Sent))
+	tr.request = requestSummary(req.Body, c.up)
 	tr.requestBody = r.capture.offer(requestID, c.up.Sent, time.Now())
 	rec.Detail = tr.detail(c, &store.UsageError{Kind: string(ue.Kind), Reason: ue.Reason, Message: ue.Message, Raw: ue.Raw}, nil)
 	r.enqueueUsage(rec)

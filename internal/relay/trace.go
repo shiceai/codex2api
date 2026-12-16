@@ -18,7 +18,7 @@ type trace struct {
 	// cooldownWait 是这次请求等冷却的累计时长（见 waitCooldown），keyWait 是等 Key 并发名额的时长（见 keylimit.go）。
 	cooldownWait time.Duration
 	keyWait      time.Duration
-	// request、requestBody 是失败请求的结构摘要和正文保存结果（见 recordFailure），成功时为空。
+	// request、requestBody 是失败请求的结构摘要和正文保存结果（见 recordFailure）；成功时只有上游删了推理才记摘要（见 recordUsage）。
 	request     *store.UsageRequestSummary
 	requestBody string
 	// stopReason、upstreamStop 是响应的结束状态和没完成的原因（见 upstream.Usage），上游没完整返回时为空。

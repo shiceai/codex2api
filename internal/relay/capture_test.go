@@ -13,6 +13,7 @@ import (
 	"github.com/shiceai/codex2api/internal/logx"
 	"github.com/shiceai/codex2api/internal/mockupstream"
 	"github.com/shiceai/codex2api/internal/store"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
 // captureBody 是带各种内容的 Responses 请求：系统提示、一条带图片（base64）和文件（文件 ID）的用户消息、助手回复、
@@ -47,6 +48,12 @@ func TestFailureRecordsRequestSummary(t *testing.T) {
 	if s.Bytes <= 0 || s.Turns != 4 || s.Roles["user"] != 1 || s.Roles["assistant"] != 1 || s.TextChars != 11 || s.SystemChars != 4 ||
 		s.FunctionCalls != 1 || s.FunctionResponses != 1 || s.Tools != 2 || len(s.OtherTools) != 1 || s.OtherTools[0] != "web_search" {
 		t.Fatalf("摘要的计数不对：%+v", s)
+	}
+	if len(s.Items) != 3 || s.Items["message"] != 2 || s.Items["function_call"] != 1 || s.Items["function_call_output"] != 1 {
+		t.Fatalf("条目按类型计数不对：%+v", s.Items)
+	}
+	if s.Sent != nil {
+		t.Fatalf("不是增量续接时不记发出的部分：%+v", s.Sent)
 	}
 	if len(s.Media) != 2 || s.Media[0].MimeType != "application/octet-stream" || s.Media[0].Files != 1 ||
 		s.Media[1].MimeType != "image/png" || s.Media[1].Count != 1 || s.Media[1].Bytes != 6 {
@@ -133,5 +140,25 @@ func TestCaptureRateLimitAndQueue(t *testing.T) {
 	full.enabled.Store(true)
 	if full.offer("r1", []byte("x"), now) != store.RequestBodySaved || full.offer("r2", []byte("x"), now) != store.RequestBodySkipped {
 		t.Fatal("排队满时应跳过")
+	}
+}
+
+// 增量续接：摘要是完整的对话，另记实际发出的部分（只有新增的输入）；字节数都是发出的。
+func TestRequestSummaryIncremental(t *testing.T) {
+	full := []byte(`{"input":[{"role":"user","content":"hi"},
+		{"type":"reasoning","summary":[],"encrypted_content":"x"},
+		{"type":"function_call","call_id":"t1","name":"f","arguments":"{}"},
+		{"type":"function_call_output","call_id":"t1","output":"ok"}]}`)
+	sent := []byte(`{"type":"response.create","previous_response_id":"resp_1",
+		"input":[{"type":"function_call_output","call_id":"t1","output":"ok"}]}`)
+	s := requestSummary(full, &upstream.Call{Incremental: true, Sent: sent})
+	if s.Turns != 4 || s.Items["reasoning"] != 1 || s.Items["message"] != 1 || s.Bytes != len(sent) {
+		t.Fatalf("完整对话的摘要不对：%+v", s)
+	}
+	if s.Sent == nil || s.Sent.Turns != 1 || len(s.Sent.Items) != 1 || s.Sent.Items["function_call_output"] != 1 || s.Sent.Bytes != len(sent) {
+		t.Fatalf("发出部分的摘要不对：%+v", s.Sent)
+	}
+	if s := requestSummary(full, &upstream.Call{Sent: full}); s.Sent != nil {
+		t.Fatalf("不是增量续接时不记发出的部分：%+v", s.Sent)
 	}
 }

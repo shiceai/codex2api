@@ -20,7 +20,8 @@ type UsageDetail struct {
 	Cost *UsageCost `json:"cost,omitempty"`
 	// Affinity 是会话粘性的结果，没开粘性或请求里没有用户消息时为空。
 	Affinity *UsageAffinity `json:"affinity,omitempty"`
-	// Request 是发给上游的请求的结构摘要（不含正文），只给上游返回了错误的请求记，排查请求为什么被拒。
+	// Request 是发给上游的请求的结构摘要（不含正文），给上游返回了错误的请求记，排查请求为什么被拒；上游删了推理的请求也记，
+	// 排查推理为什么没用上。
 	Request *UsageRequestSummary `json:"request,omitempty"`
 	// RequestBody 是这次失败请求的完整请求体有没有存下（开了"保存失败请求的正文"时）：saved 已交给后台保存，
 	// skipped 因限速或排队满没存；没开时为空。正文在 request_bodies 表里，按请求 ID 取。
@@ -60,8 +61,10 @@ const (
 // UsageRequestSummary 是 Responses 请求（中间格式）的结构摘要：只有计数和大小，不含文字内容。
 type UsageRequestSummary struct {
 	Bytes int `json:"bytes"` // 发给上游的请求体字节数
-	// Turns 是 input 的条数（消息、工具调用和结果等），Roles 是消息按角色（user、assistant 等）的条数。
+	// Turns 是 input 的条数（消息、工具调用和结果等），Items 是按条目类型（message、reasoning、function_call 等）的条数，
+	// Roles 是消息按角色（user、assistant 等）的条数。
 	Turns int            `json:"turns"`
+	Items map[string]int `json:"items,omitempty"`
 	Roles map[string]int `json:"roles,omitempty"`
 	// TextChars 是 input 里文字、工具参数和结果、思考摘要的总字符数，SystemChars 是 instructions 的。
 	TextChars   int `json:"text_chars"`
@@ -75,6 +78,8 @@ type UsageRequestSummary struct {
 	OtherTools []string `json:"other_tools,omitempty"`
 	// Generation 是生成参数的关键字段（max_output_tokens、effort、summary）。
 	Generation map[string]any `json:"generation,omitempty"`
+	// Sent 是增量续接时实际发给上游的部分（只有新增的输入，接着上一次响应）的摘要，不是增量续接时为空。
+	Sent *UsageRequestSummary `json:"sent,omitempty"`
 }
 
 // UsageMedia 是一种媒体类型的 base64 内容（Bytes 为解码后的字节数）或按 URL、文件引用的内容（Files 个数）。

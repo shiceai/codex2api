@@ -509,6 +509,8 @@ function fakeRecord(at: number): UsageRecord {
   // 降智：偶尔上游把请求换成别的模型；Codex 换号后回放的推理偶尔被上游删掉
   const served = ok && rand() < 0.01 ? 'gpt-5.2' : ''
   const removed = ok && client === 'codex' && rand() < 0.03 ? { model_mismatch: between(1, 3) } : undefined
+  // 删了推理的请求也记结构摘要
+  if (removed) request = demoCodexSummary(m, !!transport.incremental)
   return {
     id: nextUsageId++, request_id: hex(16), api_key_id: keyId, account_id: okAccount?.id ?? 0,
     protocol: client === 'openai' ? 'openai' : client === 'codex' ? 'openai_responses' : 'anthropic', request_model: client === 'claude_code' || client === 'sdk' || client === 'curl' ? m.alias : m.id,
@@ -574,17 +576,36 @@ function imageRecord(at: number, keyId: number, account: DemoAccount, ip: string
 }
 // demoRequestSummary 是演示用的失败请求结构摘要（不含文字）。
 function demoRequestSummary(client: ClientKind, m: DemoModel): UsageRequestSummary {
-  const turns = (client === 'claude_code' ? between(4, 40) : between(1, 5)) * 2 - 1
+  const messages = (client === 'claude_code' ? between(4, 40) : between(1, 5)) * 2 - 1
   const claudeCode = client === 'claude_code'
+  const calls = claudeCode ? (messages - 1) / 2 : 0
   return {
-    bytes: between(8, claudeCode ? 600 : 60) * 1024, turns, roles: { user: (turns + 1) / 2, assistant: (turns - 1) / 2 },
+    bytes: between(8, claudeCode ? 600 : 60) * 1024, turns: messages + calls * 2,
+    items: { message: messages, ...(calls ? { function_call: calls, function_call_output: calls } : {}) },
+    roles: { user: (messages + 1) / 2, assistant: (messages - 1) / 2 },
     text_chars: between(400, claudeCode ? 400_000 : 20_000), system_chars: claudeCode ? between(12_000, 30_000) : rand() < 0.5 ? between(200, 2000) : 0,
     media: rand() < 0.2 ? [{ mime_type: 'image/png', count: between(1, 3), bytes: between(80, 900) * 1024 }] : undefined,
-    function_calls: claudeCode ? (turns - 1) / 2 : undefined,
-    function_responses: claudeCode ? (turns - 1) / 2 : undefined,
+    function_calls: calls || undefined,
+    function_responses: calls || undefined,
     tools: claudeCode ? between(15, 30) : undefined,
     other_tools: claudeCode && rand() < 0.3 ? ['web_search'] : undefined,
     generation: { max_output_tokens: claudeCode ? 32_000 : 4096, ...(m === demoModels.small ? {} : { effort: m === demoModels.large ? 'high' : 'medium' }) },
+  }
+}
+// demoCodexSummary 是演示用的 Codex 请求结构摘要（删了推理的请求记）：多轮工具调用，每步带推理；增量续接时只发了新增的工具结果。
+function demoCodexSummary(m: DemoModel, incremental: boolean): UsageRequestSummary {
+  const steps = between(10, 120)
+  const messages = between(3, 12)
+  const sent = between(1, 3)
+  const bytes = incremental ? sent * between(1, 8) * 1024 : between(200, 1200) * 1024
+  return {
+    bytes, turns: messages + steps * 3,
+    items: { message: messages, reasoning: steps, function_call: steps, function_call_output: steps },
+    roles: { developer: 1, user: messages - 2, assistant: 1 },
+    text_chars: between(80_000, 600_000), system_chars: between(8000, 20_000),
+    function_calls: steps, function_responses: steps, tools: between(8, 20), other_tools: ['web_search'],
+    generation: { effort: m === demoModels.large ? 'high' : 'medium', summary: 'auto' },
+    ...(incremental ? { sent: { bytes, turns: sent, items: { function_call_output: sent }, text_chars: between(200, 8000), system_chars: 0, function_responses: sent } } : {}),
   }
 }
 

@@ -541,7 +541,7 @@ export interface UsageDetail {
   response_id?: string
   cost?: UsageCost
   affinity?: UsageAffinity
-  // request 是上游返回了错误的请求的结构摘要（不含文字）；request_body 是开了"保存失败请求的正文"时有没有存下：
+  // request 是上游返回了错误、或删了推理的请求的结构摘要（不含文字）；request_body 是开了"保存失败请求的正文"时有没有存下：
   // saved 已保存（可在详情里下载，可能已被清理），skipped 因限速没存。
   request?: UsageRequestSummary
   request_body?: 'saved' | 'skipped'
@@ -562,12 +562,14 @@ export interface UsageTransport {
   reused?: boolean
   incremental?: boolean
 }
-// UsageRequestSummary 是客户端请求的结构摘要：bytes 发给上游的请求体字节数，turns 消息条数、roles 按角色，
-// text_chars、system_chars 文字字符数，media 按媒体类型的 base64 内容（count、bytes）和按 URL、文件引用的内容（files），
-// tools 自定义工具个数、other_tools 服务端工具，generation 生成参数的关键字段。
+// UsageRequestSummary 是客户端请求的结构摘要：bytes 发给上游的请求体字节数，turns 条数、items 按条目类型（message、
+// reasoning、function_call 等）、roles 消息按角色，text_chars、system_chars 文字字符数，media 按媒体类型的 base64 内容
+// （count、bytes）和按 URL、文件引用的内容（files），tools 自定义工具个数、other_tools 服务端工具，generation 生成参数的
+// 关键字段；sent 是增量续接时实际发给上游的部分（只有新增的输入）。
 export interface UsageRequestSummary {
   bytes: number
   turns: number
+  items?: Record<string, number>
   roles?: Record<string, number>
   text_chars: number
   system_chars: number
@@ -577,6 +579,7 @@ export interface UsageRequestSummary {
   tools?: number
   other_tools?: string[]
   generation?: Record<string, unknown>
+  sent?: UsageRequestSummary
 }
 // UsageAffinity 是会话粘性的结果：hit 沿用绑定的账号，diverted 原账号暂时接不了、临时借了别的账号（绑定不变），
 // switched 原账号恢复不了、换号并改绑（reason 是原账号这次不能接的原因，from_account 是原账号），new 新对话。
