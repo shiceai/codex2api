@@ -20,10 +20,12 @@ const emit = defineEmits<{ started: [job: QuizJob]; bank: [] }>()
 
 const RUNS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
-// 可选的模型：这些账号目录里模型的并集（按目录顺序），带上有它的账号数；推理强度是有这个模型的账号报的档位并集。
+// 可选的模型：这些账号目录里模型的并集，带上有它的账号数；推理强度是有这个模型的账号报的档位并集。按模型最多的账号
+// （一般是套餐最高的）的目录顺序排：上游目录把最强的模型排在前面，默认取第一个，混着 Free 号时也不会默认成 Free 号的模型。
 const models = computed(() => {
   const out = new Map<string, { id: string; count: number; efforts: string[] }>()
-  for (const a of props.accounts) {
+  const byCatalog = [...props.accounts].sort((a, b) => (b.models?.length ?? 0) - (a.models?.length ?? 0))
+  for (const a of byCatalog) {
     for (const m of a.models ?? []) {
       const e = out.get(m.id) ?? { id: m.id, count: 0, efforts: [] }
       e.count++
