@@ -590,7 +590,8 @@ func TestUsageRecordedOnClose(t *testing.T) {
 			r.ResolvedModel != large || r.Reasoning != "high" || r.ServiceTier != "priority" || r.Protocol != store.ProtocolOpenAIResponses {
 			t.Fatalf("请求 %s 的用量记录不对：%+v", tc.reqID, r)
 		}
-		if (r.FirstTokenMs != nil) != tc.stream {
+		// 首字是上游开始响应的时间：成功的请求流式、非流式都有，上游拒绝的没有。
+		if (r.FirstTokenMs != nil) != (tc.status == 200) {
 			t.Fatalf("请求 %s 的首字延迟不对：%v", tc.reqID, r.FirstTokenMs)
 		}
 	}
@@ -604,8 +605,10 @@ func TestUsageRecordedOnClose(t *testing.T) {
 			t.Fatalf("请求 %s 的用量不对：%+v", id, r)
 		}
 	}
-	if st := byID["req-stream"]; *st.FirstTokenMs > st.LatencyMs {
-		t.Fatalf("首字延迟不应超过总耗时：%+v", st)
+	for _, id := range []string{"req-plain", "req-stream"} {
+		if r := byID[id]; *r.FirstTokenMs > r.LatencyMs {
+			t.Fatalf("首字延迟不应超过总耗时：%+v", r)
+		}
 	}
 	if byID["req-error"].TotalTokens != 0 {
 		t.Fatalf("失败的请求没有用量：%+v", byID["req-error"])

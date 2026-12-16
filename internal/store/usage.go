@@ -42,7 +42,8 @@ type UsageRecord struct {
 	ImageTokens int64 `json:"image_tokens"`
 	StatusCode  int   `json:"status_code"`
 	Stream      bool  `json:"stream"`
-	// FirstTokenMs 是首字延迟：从网关收到请求到读到第一个带内容的流式帧。
+	// FirstTokenMs 是首字延迟：从网关收到请求到上游开始响应（HTTP 的响应头、WebSocket 的第一个事件），流式、非流式
+	// 都有，不含模型思考和生成；没发到上游时为空。
 	FirstTokenMs *int64 `json:"first_token_ms"`
 	LatencyMs    int64  `json:"latency_ms"`
 	CreatedAt    int64  `json:"created_at"`
@@ -215,8 +216,7 @@ type HourlyUsage struct {
 	TotalTokens    int64 `json:"total_tokens"`
 	// CostNanos 是算过费用的请求的费用合计（没有价格的不算）。
 	CostNanos int64 `json:"cost_nanos"`
-	// 以下是这一小时成功请求的耗时分位数（毫秒），由服务层按 UsageLatencies 填，没有样本时为空；
-	// 首字时间只有流式请求有。
+	// 以下是这一小时成功请求的耗时分位数（毫秒），由服务层按 UsageLatencies 填，没有样本时为空。
 	FirstTokenP50 *int64 `json:"first_token_p50,omitempty"`
 	FirstTokenP95 *int64 `json:"first_token_p95,omitempty"`
 	LatencyP50    *int64 `json:"latency_p50,omitempty"`

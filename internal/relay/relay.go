@@ -1167,10 +1167,9 @@ func (r *Relay) recordUsage(resp *Response) {
 	if cost != nil {
 		rec.CostNanos = &cost.Nanos
 	}
-	// 首字延迟只对流式记：非流式的客户端读完整个响应才拿到内容（上游的首字时间在详情的时间线里）。
-	if resp.req.Stream && st != nil {
-		rec.FirstTokenMs = offset(resp.trace.start, st.FirstTokenAt())
-	}
+	// 首字是从网关收到请求到上游开始响应（HTTP 的响应头、WebSocket 的第一个事件），流式、非流式都记，不含模型思考
+	// 和生成；第一个输出（含思考的等待）在详情的时间线里（timings.first_text_ms）。
+	rec.FirstTokenMs = offset(resp.trace.start, up.HeaderAt)
 	rec.Detail = resp.trace.detail(c, uerr, cost)
 	r.enqueueUsage(rec)
 }

@@ -130,7 +130,7 @@ func (s *Store) UsageHealth(ctx context.Context, since, bucketMs int64) ([]Healt
 	return out, rows.Err()
 }
 
-// UsageLatency 是一条成功请求的耗时：FirstTokenMs 是首字时间（只有流式有），LatencyMs 是总耗时。
+// UsageLatency 是一条成功请求的耗时：FirstTokenMs 是首字时间（见 UsageRecord.FirstTokenMs），LatencyMs 是总耗时。
 type UsageLatency struct {
 	CreatedAt    int64
 	FirstTokenMs *int64

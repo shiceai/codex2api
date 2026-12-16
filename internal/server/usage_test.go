@@ -50,7 +50,7 @@ func TestUsageEndpoints(t *testing.T) {
 		Total   int64       `json:"total"`
 	}
 
-	// 全部记录：流式有首字延迟，非流式没有；带日期后缀的模型记录解析后的模型和推理强度。
+	// 全部记录：流式、非流式都有首字延迟（上游开始响应）；带日期后缀的模型记录解析后的模型和推理强度。
 	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/usage/logs", nil, ""), &logs)
 	if logs.Total != 3 {
 		t.Fatalf("应有 3 条记录：%+v", logs)
@@ -66,8 +66,8 @@ func TestUsageEndpoints(t *testing.T) {
 	if streamRec.FirstTokenMs == nil || *streamRec.FirstTokenMs < 0 || streamRec.TotalTokens != 37 {
 		t.Fatalf("流式记录应有首字延迟和用量：%+v", streamRec)
 	}
-	if syncRec.FirstTokenMs != nil || syncRec.ResolvedModel != "mock-max" || syncRec.Reasoning != "high" {
-		t.Fatalf("非流式记录应无首字延迟、记录解析后的模型和推理强度：%+v", syncRec)
+	if syncRec.FirstTokenMs == nil || syncRec.ResolvedModel != "mock-max" || syncRec.Reasoning != "high" {
+		t.Fatalf("非流式记录应有首字延迟、记录解析后的模型和推理强度：%+v", syncRec)
 	}
 	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/usage/logs?model=mock-standard&stream=sync", nil, ""), &logs)
 	if logs.Total != 1 || len(logs.Records) != 1 || logs.Records[0].Stream ||

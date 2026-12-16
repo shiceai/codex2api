@@ -148,7 +148,7 @@ type UsageTimings struct {
 	SentMs       *int64 `json:"sent_ms,omitempty"`
 	HeaderMs     *int64 `json:"header_ms,omitempty"`      // 上游返回响应头
 	FirstEventMs *int64 `json:"first_event_ms,omitempty"` // 流式第一个上游帧（含不带内容的帧）
-	FirstTextMs  *int64 `json:"first_text_ms,omitempty"`  // 流式第一个正文：非思考的文本或工具调用
+	FirstTextMs  *int64 `json:"first_text_ms,omitempty"`  // 第一个输出（任何增量，含思考摘要）：含模型思考的等待
 	// UpstreamMs 是上游在响应头 Server-Timing 里自报的处理时长（时长，不是时间点）：非流式约等于整个生成，
 	// 流式接近首字。
 	UpstreamMs *int64 `json:"upstream_ms,omitempty"`
