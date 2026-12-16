@@ -54,7 +54,10 @@ func (a *Adapter) sendWS(ctx context.Context, hc *http.Client, acc upstream.Acco
 	// 取得连接的用时：复用时接近 0，新建时含连代理、TLS 和 WebSocket 握手（只等到 req.WebSocketWait）。
 	ci := outbound.ConnInfo{Reused: reused, Wait: time.Since(start)}
 	msg := wsFrame(body, req.Header, time.Now())
-	next, continued := conn.cont.begin(msg, req.Conversation)
+	next, continued, miss := conn.cont.begin(msg, req.Conversation)
+	if miss != nil {
+		log.InfoContext(ctx, "上游 WebSocket 没能增量续接，这次带完整历史", miss.attrs()...)
+	}
 	msg["type"] = "response.create"
 	frame, err := marshalJSON(msg)
 	if err != nil || (conn.maxMsg > 0 && int64(len(frame)) > conn.maxMsg) {

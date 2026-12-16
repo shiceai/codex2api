@@ -614,9 +614,7 @@ func TestContinuationDigest(t *testing.T) {
 		return v
 	}
 	sum := func(s string, input bool) [32]byte {
-		var p prefix
-		p.push(parse(s), input)
-		return p.digest
+		return itemDigest(parse(s), input)
 	}
 	out := `{"type":"message","id":"msg_1","role":"assistant","status":"completed","server_only":1,"content":[{"type":"output_text","text":"hi 1","annotations":[],"logprobs":[]}]}`
 	if sum(out, false) != sum(echo1, true) {
@@ -673,7 +671,7 @@ func TestWSFrameFromPrepared(t *testing.T) {
 				}
 			}
 			msg := wsFrame(prepared, client, now)
-			next, continued = s.begin(msg, "conv")
+			next, continued, _ = s.begin(msg, "conv")
 			msg["type"] = "response.create"
 			frame, err := marshalJSON(msg)
 			if err != nil {
@@ -718,5 +716,86 @@ func TestClassifyWebSocketError(t *testing.T) {
 	f = a.classifyEvent([]byte(`{"type":"error","status":429,"error":{"type":"rate_limit_exceeded","message":"slow"}}`))
 	if f.Status != http.StatusTooManyRequests || f.Kind != upstream.KindRateLimit {
 		t.Fatalf("分类不对：%+v", f)
+	}
+}
+
+// 续接不上时说明原因：请求设置变了、上游输出的条目客户端回传得不一样（哪个字段、形状怎么变）、带了宿主记下的工具结果、
+// 历史变短、上一次的输出没记全；新连接和能续接时没有原因。
+func TestContinuationMiss(t *testing.T) {
+	const (
+		reasoning = `{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"s"}],"encrypted_content":"enc"}`
+		call      = `{"type":"function_call","id":"fc_1","call_id":"c1","name":"f","arguments":"{}"}`
+		output    = `{"type":"function_call_output","call_id":"c1","output":"ok"}`
+	)
+	body := func(tools string, input ...string) map[string]any {
+		var v map[string]any
+		if err := decodeNumbers([]byte(`{"model":"m","tools":[`+tools+`],"input":[`+strings.Join(input, ",")+`]}`), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	// first 发第一轮（user1），上游回 reasoning 和 call，再按 finish 收尾（nil 为正常完成）。
+	first := func(finish func(*continuation)) continuation {
+		s, continued, miss := continuation{}.begin(body(``, user1), "conv")
+		if continued || miss != nil {
+			t.Fatalf("新连接不应续接、没有原因：%v %+v", continued, miss)
+		}
+		if finish != nil {
+			finish(&s)
+			return s
+		}
+		s.observe("response.completed", []byte(`{"type":"response.completed","response":{"id":"resp_1","output":[`+reasoning+`,`+call+`]}}`))
+		return s
+	}
+	if _, continued, miss := first(nil).begin(body(``, user1, reasoning, call, output), "conv"); !continued || miss != nil {
+		t.Fatalf("原样回传应续接：%v %+v", continued, miss)
+	}
+
+	cases := []struct {
+		name  string
+		s     continuation
+		body  map[string]any
+		check func(m *contMiss) bool
+	}{
+		{"推理的摘要被去掉", first(nil), body(``, user1, strings.Replace(reasoning, `{"type":"summary_text","text":"s"}`, ``, 1), call, output),
+			func(m *contMiss) bool {
+				return m.reason == "历史条目不同" && m.index == 1 && m.output && m.previous == "reasoning" && m.current == "reasoning" &&
+					strings.Join(m.fields, "；") == "summary（列表 1 项（summary_text） → 列表 0 项）"
+			}},
+		{"密文换了", first(nil), body(``, user1, strings.Replace(reasoning, `"enc"`, `"enc2"`, 1), call, output),
+			func(m *contMiss) bool {
+				return m.index == 1 && strings.Join(m.fields, "；") == "encrypted_content（字符串 3 字节 → 字符串 4 字节）"
+			}},
+		{"带了宿主记下的工具结果", first(nil), body(``, user1, reasoning, strings.TrimSuffix(call, `}`)+`,"`+toolResultsField+
+			`":{"executed_tool_calls":[{"name":"f","arguments":"{}","tool_result_metadata":{"ok":true}}]}}`, output),
+			func(m *contMiss) bool {
+				return m.index == 2 && m.previous == "function_call" && strings.Join(m.fields, "；") == toolResultsField+"（无 → 工具结果 1 条）"
+			}},
+		{"条目类型不同", first(nil), body(``, user1, user2, call, output),
+			func(m *contMiss) bool {
+				return m.index == 1 && m.previous == "reasoning" && m.current == "message" && m.fields == nil
+			}},
+		{"工具变了", first(nil), body(`{"type":"function","name":"g"}`, user1, reasoning, call, output),
+			func(m *contMiss) bool { return m.reason == "请求设置变了" && m.property == "tools" }},
+		{"历史变短", first(nil), body(``, user1, reasoning),
+			func(m *contMiss) bool {
+				return m.reason == "客户端的历史比上次短" && m.index == 2 && m.output && m.previous == "function_call" && m.count == 2 && m.previousCount == 3
+			}},
+		{"没有新增", first(nil), body(``, user1, reasoning, call),
+			func(m *contMiss) bool { return m.reason == "没有新增的条目" }},
+		{"上一次没完成", first(func(s *continuation) {
+			s.observe("response.incomplete", []byte(`{"type":"response.incomplete"}`))
+			s.observe("response.completed", []byte(`{"type":"response.completed","response":{"id":"resp_1","output":[]}}`))
+		}), body(``, user1, reasoning, call, output),
+			func(m *contMiss) bool { return m.reason == "上一次的输出没有记全" }},
+	}
+	for _, c := range cases {
+		_, continued, miss := c.s.begin(c.body, "conv")
+		if continued || miss == nil || !c.check(miss) {
+			t.Errorf("%s：%v %+v", c.name, continued, miss)
+		}
+		if miss != nil && len(miss.attrs())%2 != 0 {
+			t.Errorf("%s：日志键值不成对", c.name)
+		}
 	}
 }

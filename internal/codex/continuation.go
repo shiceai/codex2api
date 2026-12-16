@@ -19,7 +19,7 @@ import (
 // previous_response_id，input 只有新增的条目）。
 //
 // 比较的是条目的摘要，按官方客户端解析后回传的样子取字段（上游 JSON 里客户端不保留的字段不比较），对象的键不论顺序。
-// 摘要只在进程内、同一条连接上比较。
+// 摘要只在进程内、同一条连接上比较。续接不上时说明原因（见 contMiss）。
 
 // contProperties 是决定能不能续接的请求字段（和官方客户端判断请求设置变没变的字段相同）。
 var contProperties = []string{"model", "tools", "tool_choice", "parallel_tool_calls", "reasoning", "store", "stream",
@@ -32,65 +32,95 @@ type continuation struct {
 	// prewarm 表示上一次是预热（generate 为 false）：下一个请求照官方 CLI 带上预热的响应 ID、输入照发完整的（实抓：
 	// 预热之后的第一个请求 previous_response_id 指向预热，input 是完整的）。
 	prewarm bool
+	// lost 表示上一次的输出没有记全（输出项对不上、响应没完成），hist 因此为 nil。
+	lost bool
 }
 
 type history struct {
 	input prefix // 上一次请求的全部输入
 	total prefix // 输入加上已观察到的输出
 	added int    // 收到的 response.output_item.added 个数
+	// props 是对话标识和决定续接的请求字段逐个的摘要，marks 是 total 里逐条条目的摘要：续接不上时用来说明原因。
+	props [][32]byte
+	marks []itemMark
 }
 
-// prefix 是一串条目的摘要：条数和逐条链起来的 SHA-256。
+// pushOutput 记下上游的一个输出项。
+func (h *history) pushOutput(item any) {
+	d := itemDigest(item, false)
+	h.total.push(d)
+	h.marks = append(h.marks, itemMark{kind: itemKind(item), digest: d, fields: fieldMarks(item, false)})
+}
+
+// prefix 是一串条目的摘要：条数和逐条摘要链起来的 SHA-256。
 type prefix struct {
 	count  int
 	digest [32]byte
 }
 
-func (p *prefix) push(item any, input bool) {
+// push 接上一条条目的摘要（见 itemDigest）。
+func (p *prefix) push(item [32]byte) {
 	h := sha256.New()
 	h.Write(p.digest[:])
-	d := digester{h}
-	d.item(item, input)
+	h.Write(item[:])
 	h.Sum(p.digest[:0])
 	p.count++
+}
+
+// itemDigest 是一条历史条目的摘要（见 digester.item）。
+func itemDigest(item any, input bool) [32]byte {
+	h := sha256.New()
+	digester{h}.item(item, input)
+	var out [32]byte
+	h.Sum(out[:0])
+	return out
 }
 
 // begin 在发出请求前调用：body 是要发的请求体（已改写），conversation 是对话标识。能续接时就地去掉已发过的条目、
 // 写上 previous_response_id，continued 为 true。返回这次请求之后的状态（之后由 observe 更新）。
 // 客户端自己带了 previous_response_id、store 为 true 或 generate 为 false（预热）时不续接，状态清空。
-func (s continuation) begin(body map[string]any, conversation string) (next continuation, continued bool) {
+// 连接上一次完整结束了、这次却续接不上时 miss 说明原因。
+func (s continuation) begin(body map[string]any, conversation string) (next continuation, continued bool, miss *contMiss) {
 	if body["store"] == true || body["previous_response_id"] != nil {
-		return continuation{}, false
+		return continuation{}, false, nil
 	}
 	if body["generate"] == false {
-		return continuation{prewarm: true}, false
+		return continuation{prewarm: true}, false, nil
 	}
 	items, ok := body["input"].([]any)
 	if !ok {
-		return continuation{}, false
+		return continuation{}, false, nil
 	}
 	if s.prewarm && s.latest != "" {
 		body["previous_response_id"] = s.latest
 		continued = true
 	}
-	input := prefix{digest: propertiesDigest(body, conversation)}
+	props := propertyDigests(body, conversation)
+	marks := make([]itemMark, len(items))
+	for i, it := range items {
+		marks[i] = itemMark{kind: itemKind(it), digest: itemDigest(it, true)}
+	}
+	input := chainStart(props)
 	cut := 0
 	if s.hist != nil {
 		cut = min(s.hist.total.count, len(items))
 	}
-	for _, it := range items[:cut] {
-		input.push(it, true)
+	for _, m := range marks[:cut] {
+		input.push(m.digest)
 	}
 	reuse := s.hist != nil && s.hist.total == input
-	for _, it := range items[cut:] {
-		input.push(it, true)
+	for _, m := range marks[cut:] {
+		input.push(m.digest)
 	}
-	if reuse && s.latest != "" && cut < len(items) {
+	switch {
+	case reuse && s.latest != "" && cut < len(items):
 		body["input"] = append([]any(nil), items[cut:]...)
 		body["previous_response_id"] = s.latest
 		continued = true
+	case s.latest != "" && !s.prewarm:
+		miss = s.explain(props, items, marks)
 	}
-	return continuation{hist: &history{input: input, total: input}}, continued
+	return continuation{hist: &history{input: input, total: input, props: props, marks: marks}}, continued, miss
 }
 
 // observe 按上游的事件更新状态：逐条记下输出项，完整结束时记下响应 ID；输出项对不上、响应没完成时清掉历史。
@@ -107,9 +137,9 @@ func (s *continuation) observe(typ string, data []byte) {
 			_ = decodeNumbers(data, &v)
 			_, isObj := v.Item.(map[string]any)
 			if isObj && v.OutputIndex != nil && *v.OutputIndex == int64(h.total.count-h.input.count) {
-				h.total.push(v.Item, false)
+				h.pushOutput(v.Item)
 			} else {
-				s.hist = nil
+				s.drop()
 			}
 		case "response.completed":
 			var v struct {
@@ -121,23 +151,29 @@ func (s *continuation) observe(typ string, data []byte) {
 			observed := h.total.count - h.input.count
 			if out := v.Response.Output; len(out) > 0 {
 				if len(out) < max(h.added, observed) {
-					s.hist = nil
+					s.drop()
 				} else {
 					h.total = h.input
+					h.marks = h.marks[:h.input.count]
 					for _, it := range out {
-						h.total.push(it, false)
+						h.pushOutput(it)
 					}
 				}
 			} else if observed < h.added {
-				s.hist = nil
+				s.drop()
 			}
 		case "response.incomplete":
-			s.hist = nil
+			s.drop()
 		}
 	}
 	if typ == "response.completed" {
 		s.latest = gjson.GetBytes(data, "response.id").String()
 	}
+}
+
+// drop 清掉历史：上一次的输出没有记全，下一个请求续接不上。
+func (s *continuation) drop() {
+	s.hist, s.lost = nil, true
 }
 
 // decodeNumbers 解 JSON，数字保留原文（json.Number）。
@@ -147,17 +183,30 @@ func decodeNumbers(data []byte, v any) error {
 	return dec.Decode(v)
 }
 
-// propertiesDigest 是续接链的起点：对话标识和决定续接的请求字段。
-func propertiesDigest(body map[string]any, conversation string) [32]byte {
-	h := sha256.New()
-	d := digester{h}
-	d.str(conversation)
-	for _, f := range contProperties {
-		d.raw(body[f])
+// propertyDigests 是对话标识和决定续接的请求字段逐个的摘要（第一个是对话标识，之后按 contProperties 的顺序）。
+func propertyDigests(body map[string]any, conversation string) [][32]byte {
+	out := make([][32]byte, 1+len(contProperties))
+	sum := func(i int, write func(d digester)) {
+		h := sha256.New()
+		write(digester{h})
+		h.Sum(out[i][:0])
 	}
-	var out [32]byte
-	h.Sum(out[:0])
+	sum(0, func(d digester) { d.str(conversation) })
+	for i, f := range contProperties {
+		sum(i+1, func(d digester) { d.raw(body[f]) })
+	}
 	return out
+}
+
+// chainStart 是续接链的起点：对话标识和决定续接的请求字段。
+func chainStart(props [][32]byte) prefix {
+	h := sha256.New()
+	for _, p := range props {
+		h.Write(p[:])
+	}
+	var p prefix
+	h.Sum(p.digest[:0])
+	return p
 }
 
 // shape 是摘要按哪种结构取字段（对应官方客户端的条目及其嵌套结构）。
@@ -374,19 +423,24 @@ func (d digester) shaped(v any, s shape) {
 	d.tag(2)
 	d.str(kind)
 	for _, f := range fields {
-		child := obj[f]
 		if s != shapeItem {
-			d.raw(child)
+			d.raw(obj[f])
 			continue
 		}
-		if kind == "reasoning" && f == "content" && child == nil {
-			child = []any{} // 空的 reasoning.content 官方序列化时省略
-		}
-		if cs, ok := childShape(kind, f); ok {
-			d.shaped(child, cs)
-		} else {
-			d.raw(child)
-		}
+		d.field(kind, f, obj)
+	}
+}
+
+// field 写条目（类型 kind）里参与比较的一个字段。
+func (d digester) field(kind, f string, obj map[string]any) {
+	child := obj[f]
+	if kind == "reasoning" && f == "content" && child == nil {
+		child = []any{} // 空的 reasoning.content 官方序列化时省略
+	}
+	if cs, ok := childShape(kind, f); ok {
+		d.shaped(child, cs)
+	} else {
+		d.raw(child)
 	}
 }
 
@@ -395,27 +449,37 @@ func (d digester) shaped(v any, s shape) {
 func (d digester) item(v any, input bool) {
 	d.shaped(v, shapeItem)
 	obj, _ := v.(map[string]any)
-	kind, _ := obj["type"].(string)
-	if obj == nil {
-		return
-	}
-	if _, ok := shapeFields(shapeItem, kind, obj); !ok ||
-		kind == "additional_tools" || kind == "configuration_update" || kind == "compaction_trigger" {
+	if obj == nil || !carriesToolResults(obj) {
 		return
 	}
 	if input {
-		meta, _ := obj["internal_chat_message_metadata_passthrough"].(map[string]any)
-		calls, _ := meta["executed_tool_calls"].([]any)
-		for i, c := range calls {
-			call, _ := c.(map[string]any)
-			if res, ok := call["tool_result_metadata"]; ok {
-				d.tag('t')
-				d.num(i)
-				d.raw(call["name"])
-				d.raw(call["arguments"])
-				d.raw(res)
-			}
-		}
+		d.toolResults(obj)
 	}
 	d.tag('f')
+}
+
+// carriesToolResults 判断条目会不会带宿主记下的工具结果（官方客户端比较它的条目类型）。
+func carriesToolResults(obj map[string]any) bool {
+	kind, _ := obj["type"].(string)
+	_, ok := shapeFields(shapeItem, kind, obj)
+	return ok && kind != "additional_tools" && kind != "configuration_update" && kind != "compaction_trigger"
+}
+
+// toolResults 写条目里宿主记下的工具结果，返回条数。
+func (d digester) toolResults(obj map[string]any) int {
+	meta, _ := obj[toolResultsField].(map[string]any)
+	calls, _ := meta["executed_tool_calls"].([]any)
+	n := 0
+	for i, c := range calls {
+		call, _ := c.(map[string]any)
+		if res, ok := call["tool_result_metadata"]; ok {
+			d.tag('t')
+			d.num(i)
+			d.raw(call["name"])
+			d.raw(call["arguments"])
+			d.raw(res)
+			n++
+		}
+	}
+	return n
 }
