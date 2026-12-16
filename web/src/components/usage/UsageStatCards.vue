@@ -8,7 +8,7 @@ import { fmtNum, fmtTokens } from '@/lib/utils'
 import MetricCard, { type MetricCramped, type MetricDetail } from '@/components/overview/MetricCard.vue'
 
 // 用量页的统计卡片：请求（成功、失败各多少，成功率在悬停里）、Token、费用三张，大数字是当前时间范围和筛选条件下的合计
-// （和下面的记录对得上），底部右格是全部用量的累计（含已按保留期清理掉的，不随筛选变化，和概览的"总请求"等同一口径）。
+// （和下面的记录对得上），底部右格是 API Key 全部用量的累计（不含管理端的检测，含已按保留期清理掉的，不随筛选变化，和概览的"总请求"等同一口径）。
 // 还没加载到时数字显示"—"。
 const props = defineProps<{ summary: UsageSummary | null; totals: UsageTotals | null }>()
 
@@ -20,7 +20,7 @@ const dash = '—'
 const cards = computed(() => {
   const s = props.summary
   const t = props.totals
-  const totalTip = t?.since ? `全部用量，自 ${new Date(t.since).toLocaleDateString()} 起，含已清理的记录，不随筛选变化` : '全部用量，不随筛选变化'
+  const totalTip = t?.since ? `API Key 的全部用量，自 ${new Date(t.since).toLocaleDateString()} 起，含已清理的记录，不随筛选变化` : 'API Key 的全部用量，不随筛选变化'
   const total = (show: (u: UsageSummary) => string, label: string): MetricDetail => ({ label, value: t ? show(t) : dash, title: totalTip })
   const rate = downstreamRate.value
   const costNote = s?.unpriced ? `按官方价估算，不扣费；${fmtNum(s.unpriced)} 次请求的模型没有价格，没算进去` : '按官方价估算，不扣费'

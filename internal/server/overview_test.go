@@ -74,11 +74,15 @@ func TestOverviewDetails(t *testing.T) {
 	day := (24 * time.Hour).Milliseconds()
 	ms := func(v int64) *int64 { return &v }
 	if err := st.InsertUsage(ctx,
-		&store.UsageRecord{AccountID: acct.ID, StatusCode: 200, PromptTokens: 100, CachedTokens: ms(40), TotalTokens: 120,
+		&store.UsageRecord{AccountID: acct.ID, APIKeyID: 1, StatusCode: 200, PromptTokens: 100, CachedTokens: ms(40), TotalTokens: 120,
 			CostNanos: ms(1000), FirstTokenMs: ms(800), LatencyMs: 2000, CreatedAt: since + 10},
-		&store.UsageRecord{AccountID: acct.ID, StatusCode: 429, CreatedAt: since + 20},
-		&store.UsageRecord{StatusCode: 200, TotalTokens: 3, CreatedAt: since - day + 5},                // 昨天同时段
-		&store.UsageRecord{StatusCode: 200, TotalTokens: 3, CreatedAt: now.UnixMilli() - day + 60_000}, // 昨天，晚于同时段
+		&store.UsageRecord{AccountID: acct.ID, APIKeyID: 1, StatusCode: 429, CreatedAt: since + 20},
+		&store.UsageRecord{APIKeyID: 1, StatusCode: 200, TotalTokens: 3, CreatedAt: since - day + 5},                // 昨天同时段
+		&store.UsageRecord{APIKeyID: 1, StatusCode: 200, TotalTokens: 3, CreatedAt: now.UnixMilli() - day + 60_000}, // 昨天，晚于同时段
+		// 管理端发起的不算：账号检测失败、降智检测。
+		&store.UsageRecord{AccountID: acct.ID, APIKeyID: 0, StatusCode: 500, CreatedAt: since + 30},
+		&store.UsageRecord{AccountID: acct.ID, APIKeyID: -1, StatusCode: 200, TotalTokens: 500, FirstTokenMs: ms(9000),
+			LatencyMs: 60_000, CreatedAt: since - day - 5},
 	); err != nil {
 		t.Fatal(err)
 	}

@@ -164,9 +164,14 @@ export function waitOf(r: UsageRecord): Wait {
   return { tone: toneSlow, note: '慢（> 5 秒）' }
 }
 
-// 管理端的账号检测记进用量时密钥 ID 为 0（真实的 Key 从 1 开始），显示为"账号检测"。
-export const PROBE_KEY_ID = 0
-export const PROBE_KEY_LABEL = '账号检测'
+// 管理端发起的请求记进用量时用不大于 0 的保留密钥 ID（真实的 Key 从 1 开始）：0 是账号检测，-1 是降智检测。
+// 概览的统计不算它们，用量页按密钥筛选时能单独列出来。
+export const QUIZ_KEY_ID = -1
+export const adminKeys = [
+  { id: 0, name: '账号检测' },
+  { id: QUIZ_KEY_ID, name: '降智检测' },
+]
+export const adminKeyName = (id: number) => adminKeys.find((k) => k.id === id)?.name ?? ''
 
 // 会话粘性换号的原因（原账号这次为什么不能接）。临时借号时原账号很快能恢复，改绑时恢复不了。
 const affinityReasons: Record<string, string> = {

@@ -95,7 +95,7 @@ func (s *Service) adminOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 按模型统计和按小时趋势用同一个起点，数字对得上；趋势固定 24 个小时（今日时是当天 0～23 点，没到的小时为 0）。
-	if v.UsageByModel, err = s.store.UsageByModel(ctx, since); err != nil {
+	if v.UsageByModel, err = s.store.UsageByModel(ctx, since, true); err != nil {
 		fail(err)
 		return
 	}

@@ -824,9 +824,11 @@ const demoArchived: UsageSummary = {
 // callerKinds 同服务端 relay.CallerFailure：调用方自己造成的失败，不算进可用率；localKinds 是网关和网络的失败。
 const callerKinds = new Set(['client_error', 'invalid_request', 'request_too_large', 'input_too_large', 'canceled', 'key_quota', 'key_concurrency', 'key_rate', 'model_not_allowed', 'model_not_found'])
 const localKinds = new Set(['no_account', 'pool_paused', 'stream_idle', 'transport', 'proxy'])
+// clientRequest 报告是不是客户端（真实 Key）的请求：账号检测、降智检测记在不大于 0 的保留 Key 下，概览不算。
+const clientRequest = (r: UsageRecord) => r.api_key_id > 0
 // demoTotals 是全部用量的累计：内存里的记录加上假装已清理掉的那批。
 function demoTotals(): UsageTotals {
-  const totals = summarize(usage)
+  const totals = summarize(usage.filter(clientRequest))
   for (const k of Object.keys(demoArchived) as (keyof UsageSummary)[]) totals[k] += demoArchived[k]
   return { ...totals, since: start - 64 * DAY }
 }
@@ -853,7 +855,7 @@ function percentile(vals: number[], p: number): number | undefined {
 function overview(since: number): Overview {
   const now = Date.now()
   const first = since || Math.floor(now / HOUR) * HOUR - 23 * HOUR
-  const day = usage.filter((r) => r.created_at >= first)
+  const day = usage.filter((r) => r.created_at >= first && clientRequest(r))
   const byModel = new Map<string, ModelStat>()
   for (const r of day) {
     const s = byModel.get(r.request_model) ?? { model: r.request_model, requests: 0, prompt_tokens: 0, output_tokens: 0, total_tokens: 0, cost_nanos: null }
@@ -939,7 +941,7 @@ function overview(since: number): Overview {
   }
   return {
     today: summarize(day),
-    yesterday: summarize(usage.filter((r) => r.created_at >= first - DAY && r.created_at < now - DAY)),
+    yesterday: summarize(usage.filter((r) => r.created_at >= first - DAY && r.created_at < now - DAY && clientRequest(r))),
     totals: demoTotals(),
     hourly,
     health,
@@ -1302,7 +1304,33 @@ function quizAnswer(a: DemoAccount, q: QuizQuestion, model: string, effort: stri
   r.output_tokens = r.reasoning_tokens + between(10, 40)
   return r
 }
+// QUIZ_KEY_ID 是降智检测记进用量时的密钥 ID（同服务端 relay.QuizKeyID）。
+const QUIZ_KEY_ID = -1
+// quizUsage 是一次答题的用量记录：非流式、不属于任何真实的 Key，请求 ID 和答题记录对得上。
+function quizUsage(r: QuizResult): UsageRecord {
+  const ok = r.outcome !== 'failed'
+  const price = ok ? priceOf(r.model, '') : null
+  const tokens = { prompt: r.input_tokens, cached: 0, write: 0, output: r.output_tokens, searches: 0 }
+  const cost = price ? demoCost(price, tokens) : undefined
+  const account = accounts.find((a) => a.id === r.account_id)
+  return {
+    id: nextUsageId++, request_id: r.request_id ?? hex(16), api_key_id: QUIZ_KEY_ID, account_id: r.account_id, protocol: 'openai_responses',
+    request_model: r.model, resolved_model: r.model, upstream_model: '', reasoning: r.effort ?? '', service_tier: '',
+    prompt_tokens: r.input_tokens, output_tokens: r.output_tokens, cached_tokens: ok ? 0 : null, cache_write_tokens: null, cache_write_long_tokens: null,
+    thoughts_tokens: null, web_search_calls: 0, image_tokens: 0, total_tokens: r.input_tokens + r.output_tokens,
+    status_code: ok ? 200 : (r.status ?? 502), stream: false, first_token_ms: ok ? r.duration_ms - 20 : null, latency_ms: r.duration_ms,
+    created_at: r.created_at, client_ip: '', user_agent: '',
+    detail: {
+      attempts: [{ try: 1, account_id: r.account_id, account: account?.email ?? '', model: r.model, status: ok ? 200 : r.status, result: ok ? 'success' : (r.error_kind ?? 'server_error'), duration_ms: r.duration_ms, ...(ok ? {} : { error: r.error }) }],
+      cost,
+      stop_reason: ok ? 'completed' : undefined,
+      transport: { upstream: 'HTTP/2.0' },
+    },
+    cost_nanos: cost?.nanos ?? null,
+  }
+}
 function addQuizResult(r: QuizResult) {
+  usage.push(quizUsage(r))
   quizLog.set(r.account_id, [r, ...(quizLog.get(r.account_id) ?? [])].slice(0, 50))
 }
 // quizMedians 按题写一次检测里有效回答的推理 Token 中位数（至少 3 条）。
@@ -1721,7 +1749,8 @@ function filterUsage(q: URLSearchParams): UsageRecord[] {
   const requestId = q.get('request_id')
   const model = q.get('model')
   const accountId = Number(q.get('account_id')) || 0
-  const keyId = Number(q.get('api_key_id')) || 0
+  const keyParam = q.get('api_key_id')
+  const keyId = keyParam ? Number(keyParam) : null
   return usage
     .filter((r) => r.created_at >= since && (!until || r.created_at < until))
     .filter((r) => {
@@ -1745,7 +1774,7 @@ function filterUsage(q: URLSearchParams): UsageRecord[] {
     .filter((r) => !requestId || r.request_id.startsWith(requestId))
     .filter((r) => !model || r.request_model === model || r.resolved_model === model)
     .filter((r) => !accountId || r.account_id === accountId)
-    .filter((r) => !keyId || r.api_key_id === keyId)
+    .filter((r) => keyId === null || r.api_key_id === keyId)
 }
 on('GET', '/usage/logs', (_m, q) => {
   const list = filterUsage(q).sort((a, b) => b.created_at - a.created_at)
@@ -1755,7 +1784,11 @@ on('GET', '/usage/logs', (_m, q) => {
 })
 // 统计卡片：筛选后的合计和全部累计（含演示的已清理部分）。
 on('GET', '/usage/summary', (_m, q) => ({ summary: summarize(filterUsage(q)), totals: demoTotals() }))
-on('GET', '/usage/logs/(\\d+)', (m) => ({ record: logView(usage.find((r) => r.id === Number(m[1])) ?? fail(404, 'record not found')) }))
+on('GET', '/usage/logs/(\\d+)', (m) => {
+  const r = usage.find((x) => x.id === Number(m[1])) ?? fail(404, 'record not found')
+  const quiz = r.api_key_id === QUIZ_KEY_ID ? quizLog.get(r.account_id)?.find((q) => q.request_id === r.request_id) : undefined
+  return { record: logView(r), ...(quiz ? { quiz } : {}) }
+})
 // 被拒上下文拦截：开关和两条示例记录，只在内存里。
 
 // 失败请求的正文：开关只在内存里；"已保存"的是演示数据里标了 saved 的失败记录，下载给一份示例请求体。

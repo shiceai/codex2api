@@ -2,8 +2,13 @@ package store
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"strings"
 	"testing"
+	"testing/fstest"
+
+	"github.com/shiceai/codex2api/ddl"
 )
 
 // 答题记录：每个账号只留最近 QuizKeep 条，最近 n 条按账号分组、回答截短，中位数按 ID 写，清空和删账号连带删。
@@ -81,5 +86,74 @@ func TestQuizResults(t *testing.T) {
 	}
 	if recent, _ := s.RecentQuizResults(ctx, 10, 10); len(recent) != 0 {
 		t.Fatalf("删账号后应没有记录：%+v", recent)
+	}
+}
+
+// 按请求 ID 找答题记录；升级前记在账号检测（Key 0）下的降智检测用量，迁移时按答题记录的请求 ID 改到 Key -1，
+// 账号检测的不动。
+func TestQuizUsageKey(t *testing.T) {
+	dir := t.TempDir()
+	before := fstest.MapFS{}
+	names, err := fs.Glob(ddl.FS, "*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		if name < "20261216_002" {
+			data, err := fs.ReadFile(ddl.FS, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before[name] = &fstest.MapFile{Data: data}
+		}
+	}
+	ctx := context.Background()
+	old := mustOpen(t, dir, before)
+	acc := &Account{Identity: "id-a", Credential: "cred-a"}
+	if err := old.CreateAccount(ctx, fakeEncryptor{}, acc); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.AddQuizResult(ctx, &QuizResult{AccountID: acc.ID, BatchID: 1, Question: "candy", QuestionName: "糖果题",
+		Expected: "21", Model: "m", Outcome: QuizCorrect, RequestID: "rq"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.InsertUsage(ctx,
+		&UsageRecord{RequestID: "rq", AccountID: acc.ID, StatusCode: 200, CreatedAt: 1},
+		&UsageRecord{RequestID: "probe", AccountID: acc.ID, StatusCode: 200, CreatedAt: 2},
+		&UsageRecord{RequestID: "client", APIKeyID: 3, AccountID: acc.ID, StatusCode: 200, CreatedAt: 3},
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	keys := map[string]int64{}
+	recs, err := s.RecentUsage(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range recs {
+		keys[r.RequestID] = r.APIKeyID
+	}
+	if keys["rq"] != -1 || keys["probe"] != 0 || keys["client"] != 3 {
+		t.Fatalf("迁移后的 Key：%v", keys)
+	}
+	q, err := s.QuizResultByRequest(ctx, acc.ID, "rq")
+	if err != nil || q.Question != "candy" || q.Outcome != QuizCorrect {
+		t.Fatalf("按请求 ID 找答题记录：%+v %v", q, err)
+	}
+	for _, id := range []string{"probe", ""} {
+		if _, err := s.QuizResultByRequest(ctx, acc.ID, id); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("请求 %q 不是降智检测：%v", id, err)
+		}
+	}
+	if _, err := s.QuizResultByRequest(ctx, acc.ID+1, "rq"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("别的账号不应找到：%v", err)
 	}
 }

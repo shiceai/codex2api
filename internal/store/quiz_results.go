@@ -107,6 +107,19 @@ func (s *Store) RecentQuizResults(ctx context.Context, n, answerLen int) (map[in
 	return out, nil
 }
 
+// QuizResultByRequest 返回账号的一次答题记录（按本服务的请求 ID，见用量记录），没有时返回 ErrNotFound。
+func (s *Store) QuizResultByRequest(ctx context.Context, accountID int64, requestID string) (*QuizResult, error) {
+	list, err := s.queryQuiz(ctx, `SELECT `+quizColumns+` FROM quiz_results WHERE account_id=? AND request_id=? LIMIT 1`,
+		accountID, requestID)
+	if err != nil {
+		return nil, err
+	}
+	if len(list) == 0 || requestID == "" {
+		return nil, ErrNotFound
+	}
+	return &list[0], nil
+}
+
 // DeleteQuizResults 删掉账号的全部答题记录。
 func (s *Store) DeleteQuizResults(ctx context.Context, accountID int64) error {
 	_, err := s.execCtx(ctx, `DELETE FROM quiz_results WHERE account_id=?`, accountID)

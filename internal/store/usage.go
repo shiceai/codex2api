@@ -179,12 +179,17 @@ type ModelUsageStat struct {
 	CostNanos *int64 `json:"cost_nanos"`
 }
 
-// UsageByModel 返回 since（Unix 毫秒）以来按请求模型聚合的用量。
-func (s *Store) UsageByModel(ctx context.Context, since int64) ([]*ModelUsageStat, error) {
+// UsageByModel 返回 since（Unix 毫秒）以来按请求模型聚合的用量；clientOnly 为真时只算客户端的请求（概览，见
+// clientRequests），否则含管理端发起的（用量页搜索模型的候选）。
+func (s *Store) UsageByModel(ctx context.Context, since int64, clientOnly bool) ([]*ModelUsageStat, error) {
+	where := `created_at >= ?`
+	if clientOnly {
+		where += ` AND ` + clientRequests
+	}
 	rows, err := s.reader.QueryContext(ctx, `
 		SELECT request_model, COUNT(*), COALESCE(SUM(prompt_tokens),0),
 		       COALESCE(SUM(output_tokens),0), COALESCE(SUM(total_tokens),0), SUM(cost_nanos)
-		FROM usage_records WHERE created_at >= ?
+		FROM usage_records WHERE `+where+`
 		GROUP BY request_model ORDER BY COUNT(*) DESC`, since)
 	if err != nil {
 		return nil, err
@@ -224,7 +229,7 @@ type HourlyUsage struct {
 
 const hourMs = 3600_000
 
-// UsageHourly 返回 since（Unix 毫秒）以来按小时聚合的用量：从 since 起每小时一档（since 是浏览器本地零点时，
+// UsageHourly 返回 since（Unix 毫秒）以来按小时聚合的客户端请求的用量（见 clientRequests）：从 since 起每小时一档（since 是浏览器本地零点时，
 // +5:30 这类不按整点偏移的时区也对得上），只含有记录的小时，按时间升序。
 func (s *Store) UsageHourly(ctx context.Context, since int64) ([]*HourlyUsage, error) {
 	rows, err := s.reader.QueryContext(ctx, `
@@ -232,7 +237,7 @@ func (s *Store) UsageHourly(ctx context.Context, since int64) ([]*HourlyUsage, e
 		       COALESCE(SUM(CASE WHEN status_code BETWEEN 200 AND 299 THEN 0 ELSE 1 END),0),
 		       COALESCE(SUM(prompt_tokens),0), COALESCE(SUM(output_tokens),0), COALESCE(SUM(cached_tokens),0),
 		       COALESCE(SUM(thoughts_tokens),0), COALESCE(SUM(total_tokens),0), COALESCE(SUM(cost_nanos),0)
-		FROM usage_records WHERE created_at >= ?
+		FROM usage_records WHERE created_at >= ? AND `+clientRequests+`
 		GROUP BY hour ORDER BY hour`, since, hourMs, hourMs, since, since)
 	if err != nil {
 		return nil, err
@@ -257,7 +262,7 @@ type UsageFilter struct {
 	Status    string
 	Model     string // 请求模型
 	AccountID int64
-	// APIKeyID 为 nil 时不按 Key 过滤；0 是管理端的账号检测（relay.ProbeKeyID）。
+	// APIKeyID 为 nil 时不按 Key 过滤；0、-1 是管理端的账号检测、降智检测（relay.ProbeKeyID、QuizKeyID）。
 	APIKeyID *int64
 	// Stream 为 "stream"、"sync"，或空。
 	Stream    string

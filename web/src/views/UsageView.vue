@@ -30,7 +30,7 @@ import UsageDetailDialog from '@/components/usage/UsageDetailDialog.vue'
 import UsageStatus from '@/components/usage/UsageStatus.vue'
 import UsageSearch from '@/components/usage/UsageSearch.vue'
 import UsageStatCards from '@/components/usage/UsageStatCards.vue'
-import { firstTokenOf, PROBE_KEY_ID, PROBE_KEY_LABEL, protocolLabel, rateOf, reasoningClass, reasoningText, uaShort, waitOf } from '@/lib/usage'
+import { adminKeyName, firstTokenOf, protocolLabel, rateOf, reasoningClass, reasoningText, uaShort, waitOf } from '@/lib/usage'
 
 type RangeKey = 'today' | 'yesterday' | '1h' | '24h' | '7d' | '30d'
 type Dimension = 'model' | 'account' | 'apiKey'
@@ -128,7 +128,7 @@ function accountLabel(r: UsageLog): string {
 function keyLabel(r: UsageLog): string {
   if (r.api_key_name) return r.api_key_name
   if (r.api_key_prefix) return `${r.api_key_prefix}…`
-  if (r.api_key_id === PROBE_KEY_ID) return PROBE_KEY_LABEL
+  if (r.api_key_id <= 0) return adminKeyName(r.api_key_id) || `管理端 #${r.api_key_id}`
   return `已删除 #${r.api_key_id}`
 }
 const accountGone = (r: UsageLog) => !r.account_email
@@ -200,7 +200,7 @@ function reload() {
 function applyQuery() {
   const q = route.query
   if (typeof q.range === 'string' && ranges.some((r) => r.value === q.range)) range.value = q.range as RangeKey
-  if (typeof q.api_key_id === 'string' && /^\d+$/.test(q.api_key_id)) {
+  if (typeof q.api_key_id === 'string' && /^-?\d+$/.test(q.api_key_id)) {
     const id = Number(q.api_key_id)
     const label = typeof q.key_label === 'string' && q.key_label ? q.key_label : '#' + id
     dimFilters.value = { ...dimFilters.value, apiKey: { id, value: '', label } }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { Check, CircleAlert, Copy, Download } from '@lucide/vue'
-import { api, ApiError, type UsageDetail, type UsageLog, type UsageRequestSummary, type UsageTransport } from '@/api/client'
+import { api, ApiError, type QuizResult, type UsageDetail, type UsageLog, type UsageRequestSummary, type UsageTransport } from '@/api/client'
 import { copyText } from '@/lib/clipboard'
 import { toastError } from '@/lib/toast'
 import { fmtBytes, fmtDuration, fmtNum, fmtSpan, fmtTime } from '@/lib/utils'
@@ -9,8 +9,7 @@ import {
   affinityText,
   clientWS,
   firstTokenOf,
-  PROBE_KEY_ID,
-  PROBE_KEY_LABEL,
+  adminKeyName,
   protocolLabel,
   protocolPath,
   rateOf,
@@ -35,23 +34,28 @@ import LatencyBreakdown from './LatencyBreakdown.vue'
 import TokenBar from './TokenBar.vue'
 import CostBreakdown from './CostBreakdown.vue'
 import { fmtCost, tierLabel } from '@/lib/cost'
+import { answerSummary, isShort, outcomeLabels } from '@/lib/quiz'
 import BaseDialog from '@/components/BaseDialog.vue'
 
 // 用量记录详情弹窗：打开时按 ID 取完整记录。顶部是摘要（状态、模型、类型、推理强度、降智标记）和五个关键数字，
 // 失败时紧接着给出失败原因；下面按请求、来源、耗时与 Token 和费用、尝试记录（换过号或失败时）、请求摘要（失败或丢了推理时）、
-// 上游原始错误（失败时）分块。字段单列、一行一个，值占满标签以外的宽度。可下载这条记录的 JSON，存了失败请求的正文时也可下载正文。
+// 上游原始错误（失败时）分块；降智检测的请求另有一块答题结果。字段单列、一行一个，值占满标签以外的宽度。可下载这条记录的 JSON，存了失败请求的正文时也可下载正文。
 const id = defineModel<number | null>({ required: true })
 const record = ref<UsageLog | null>(null)
+const quiz = ref<QuizResult | null>(null)
 const error = ref('')
 
 // 只在打开新记录时清空：关闭时保留内容，淡出动画里不会变成空壳闪一下。
 watch(id, async (v) => {
   if (v == null) return
   record.value = null
+  quiz.value = null
   error.value = ''
   try {
-    const res = await api.get<{ record: UsageLog }>(`/api/admin/usage/logs/${v}`)
-    if (id.value === v) record.value = res.record
+    const res = await api.get<{ record: UsageLog; quiz?: QuizResult }>(`/api/admin/usage/logs/${v}`)
+    if (id.value !== v) return
+    record.value = res.record
+    quiz.value = res.quiz ?? null
   } catch (e) {
     error.value = (e as Error).message
   }
@@ -134,8 +138,8 @@ const sourceInfo = computed<DetailField[]>(() => {
   const keyName = r.api_key_name || (r.api_key_prefix ? `${r.api_key_prefix}…` : '')
   const key: DetailField = keyName
     ? { label: '密钥', value: keyName, muted: `#${r.api_key_id}` }
-    : r.api_key_id === PROBE_KEY_ID
-      ? { label: '密钥', value: '', muted: `${PROBE_KEY_LABEL}（管理端）` }
+    : r.api_key_id <= 0
+      ? { label: '密钥', value: '', muted: `${adminKeyName(r.api_key_id) || `#${r.api_key_id}`}（管理端）` }
       : { label: '密钥', value: '', muted: `已删除 #${r.api_key_id}` }
   const responseID = r.detail?.response_id ?? ''
   return [
@@ -144,6 +148,32 @@ const sourceInfo = computed<DetailField[]>(() => {
     key,
     { label: '客户端', value: r.client_ip || '—', muted: r.user_agent || undefined, truncate: true, title: r.user_agent || undefined },
     ...(responseID ? [{ label: '上游请求 ID', value: responseID, mono: true, truncate: true, title: responseID, copy: responseID }] : []),
+  ]
+})
+
+// quizFields 是降智检测这次答题的结果：题目和标准答案、结果、回答的第一句、推理 Token（偏短时琥珀色，灰字是同一次检测
+// 同一道题的中位数）。答题记录每个账号只留最近的，早的对不上时整块不显示。
+const outcomeTextTones = { correct: 'text-emerald-700 dark:text-emerald-400', wrong: 'text-red-600 dark:text-red-400', failed: '' }
+const quizFields = computed<DetailField[]>(() => {
+  const q = quiz.value
+  if (!q) return []
+  const failed = q.outcome === 'failed'
+  const answer = answerSummary(q.answer ?? '')
+  return [
+    { label: '题目', value: q.question_name || q.question, muted: `答案 ${q.expected}` },
+    { label: '结果', value: outcomeLabels[q.outcome], tone: outcomeTextTones[q.outcome], muted: failed ? q.error || q.error_kind : undefined },
+    ...(answer ? [{ label: '回答', value: answer, truncate: true, title: answer }] : []),
+    ...(failed
+      ? []
+      : [
+          {
+            label: '推理',
+            value: `${fmtNum(q.reasoning_tokens)} Token`,
+            extra: isShort(q) ? '偏短' : undefined,
+            extraTone: amber,
+            muted: q.reasoning_median ? `同题中位数 ${fmtNum(q.reasoning_median)}` : undefined,
+          },
+        ]),
   ]
 })
 
@@ -310,6 +340,11 @@ async function downloadBody() {
           <section class="py-4">
             <h3 class="mb-2.5 text-sm font-semibold">请求</h3>
             <DetailFields :fields="requestInfo" />
+          </section>
+
+          <section v-if="quizFields.length" class="py-4">
+            <h3 class="mb-2.5 text-sm font-semibold">降智检测</h3>
+            <DetailFields :fields="quizFields" />
           </section>
 
           <section class="py-4">

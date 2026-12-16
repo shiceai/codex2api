@@ -19,7 +19,7 @@ import (
 
 // 降智检测：用指定账号答有标准答案的题（内置的糖果题和管理端题库里的题），看答没答对、推理用了多少 Token。
 // 和账号检测走同一条调用路径（不选号、不占并发名额、不看冷却），请求只有题目（不带工具和系统提示）、推理强度照管理端
-// 选的；记进用量（API Key 为 ProbeKeyID），失败同样冷却或停用。只由管理端手动发起：一次只跑一个检测任务，在后台跑，
+// 选的；记进用量（API Key 为 QuizKeyID），失败同样冷却或停用。只由管理端手动发起：一次只跑一个检测任务，在后台跑，
 // 同时最多答 quizConcurrency 道题，同一个账号的题按顺序答。
 const (
 	quizConcurrency = 3
@@ -289,7 +289,7 @@ func (r *Relay) quizAccount(ctx context.Context, account *pool.Account, spec Qui
 func (r *Relay) askQuiz(ctx context.Context, account *pool.Account, spec QuizSpec, question QuizQuestion, req Request, batch int64) (store.QuizResult, ProbeResult) {
 	ctx = logx.WithRequestID(ctx, logx.NewRequestID())
 	req.Body, req.Model, req.Reasoning = quizBody(spec.Model, spec.Effort, question.Prompt), spec.Model, spec.Effort
-	req.Stream, req.APIKeyID = false, ProbeKeyID
+	req.Stream, req.APIKeyID = false, QuizKeyID
 	res := r.probeWith(ctx, account, spec.Model, req, quizTimeout)
 	rec := store.QuizResult{AccountID: account.ID, BatchID: batch, CreatedAt: time.Now().UnixMilli(), Question: question.ID,
 		QuestionName: question.Name, Expected: question.Answer, Model: spec.Model, Effort: spec.Effort,

@@ -20,8 +20,11 @@ const (
 	probePrompt   = "Hi"
 	probeTimeout  = 60 * time.Second
 	probeReplyLen = 200
-	// ProbeKeyID 是账号检测记进用量时的 API Key ID：真实的 Key 从 1 开始，0 表示管理端的账号检测。
+	// ProbeKeyID 是账号检测（含检测封禁）记进用量时的 API Key ID：真实的 Key 从 1 开始，不大于 0 的是管理端发起的请求，
+	// 概览的统计不算它们。
 	ProbeKeyID = 0
+	// QuizKeyID 是降智检测记进用量时的 API Key ID（见 ProbeKeyID）。
+	QuizKeyID = -1
 )
 
 // ErrProbeModel 表示检测的模型不在账号的模型目录里。

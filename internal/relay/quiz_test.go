@@ -83,7 +83,7 @@ func waitQuiz(t *testing.T, r *Relay) QuizJob {
 }
 
 // 批量检测：模型目录里没有的、停用的账号跳过；答对答错按回答判，限流的账号冷却后剩下的题不问；请求只有题目和推理强度，
-// 记进用量（Key 为 ProbeKeyID，请求 ID 对得上）；同一道题有效回答够 3 条时写推理 Token 中位数。
+// 记进用量（Key 为 QuizKeyID，请求 ID 对得上）；同一道题有效回答够 3 条时写推理 Token 中位数。
 func TestQuizBatch(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t, "a", "b", "c", "d", "e")
@@ -159,7 +159,7 @@ func TestQuizBatch(t *testing.T) {
 		t.Fatal("跳过的账号不应有记录")
 	}
 	rec, _ := e.usageByRequest(a[0].RequestID)
-	if rec.APIKeyID != ProbeKeyID || rec.Reasoning != "high" || rec.ClientIP != "10.0.0.9" {
+	if rec.APIKeyID != QuizKeyID || rec.Reasoning != "high" || rec.ClientIP != "10.0.0.9" {
 		t.Fatalf("用量记录：%+v", rec)
 	}
 }

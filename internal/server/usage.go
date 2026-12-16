@@ -44,7 +44,7 @@ func (s *Service) adminUsageModels(w http.ResponseWriter, r *http.Request) {
 		adminError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	stats, err := s.store.UsageByModel(r.Context(), since)
+	stats, err := s.store.UsageByModel(r.Context(), since, false)
 	if err != nil {
 		adminError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -98,7 +98,7 @@ func (s *Service) usageFilter(q url.Values) (store.UsageFilter, error) {
 			return f, errors.New("invalid account_id")
 		}
 	}
-	// api_key_id=0 筛选管理端的账号检测，所以不能用 0 表示不筛选。
+	// api_key_id=0、-1 筛选管理端的账号检测、降智检测（relay.ProbeKeyID、QuizKeyID），所以不能用 0 表示不筛选。
 	if raw := q.Get("api_key_id"); raw != "" {
 		id, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil {
@@ -182,5 +182,17 @@ func (s *Service) adminUsageLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.fillFailureSource(l)
-	writeJSON(w, http.StatusOK, map[string]any{"record": l})
+	out := map[string]any{"record": l}
+	// 降智检测的请求带上对应的答题记录（按请求 ID 对上；记录只留每个账号最近的，找不到时不带）。
+	if l.APIKeyID == relay.QuizKeyID && l.AccountID > 0 {
+		q, err := s.store.QuizResultByRequest(r.Context(), l.AccountID, l.RequestID)
+		switch {
+		case err == nil:
+			out["quiz"] = q
+		case !errors.Is(err, store.ErrNotFound):
+			adminError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }

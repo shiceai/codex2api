@@ -5,7 +5,12 @@ import (
 	"database/sql"
 )
 
-// 概览页用的用量统计：一段时间的合计、全部用量的总计、请求健康的分桶、成功请求的耗时、按账号的用量。
+// 概览页用的用量统计：一段时间的合计、全部用量的总计、请求健康的分桶、成功请求的耗时、按账号的用量。都只算客户端
+// （真实 Key）的请求，管理端发起的账号检测、降智检测不算（见 clientRequests）。
+
+// clientRequests 是客户端请求的条件：真实的 Key 从 1 开始，管理端发起的请求记在不大于 0 的保留 Key ID 下
+// （relay.ProbeKeyID、relay.QuizKeyID）。
+const clientRequests = `api_key_id > 0`
 
 // UsageSummary 是一段时间内的用量合计。
 type UsageSummary struct {
@@ -53,7 +58,7 @@ func (s *Store) UsageSummaryOf(ctx context.Context, f UsageFilter) (UsageSummary
 // UsageSummaryBetween 返回 [from, to)（Unix 毫秒）内的用量合计；to 为 0 时不设上限。
 func (s *Store) UsageSummaryBetween(ctx context.Context, from, to int64) (UsageSummary, error) {
 	var u UsageSummary
-	q := `SELECT ` + summaryColumns + ` FROM usage_records WHERE created_at >= ?`
+	q := `SELECT ` + summaryColumns + ` FROM usage_records WHERE ` + clientRequests + ` AND created_at >= ?`
 	args := []any{from}
 	if to > 0 {
 		q += ` AND created_at < ?`
@@ -63,7 +68,7 @@ func (s *Store) UsageSummaryBetween(ctx context.Context, from, to int64) (UsageS
 	return u, err
 }
 
-// UsageTotals 是全部用量的总计：清理掉的（usage_archive）加还在的记录，不受保留天数影响。
+// UsageTotals 是全部客户端请求的用量总计：清理掉的（usage_archive）加还在的记录，不受保留天数影响。
 // Since 是统计起点：最早一条记录的时间（Unix 毫秒），没有任何记录时为 0。
 type UsageTotals struct {
 	UsageSummary
@@ -75,7 +80,7 @@ func (s *Store) UsageTotals(ctx context.Context) (UsageTotals, error) {
 	var t UsageTotals
 	var oldest sql.NullInt64
 	args := append(t.scanArgs(), &oldest)
-	if err := s.reader.QueryRowContext(ctx, `SELECT `+summaryColumns+`, MIN(created_at) FROM usage_records`).
+	if err := s.reader.QueryRowContext(ctx, `SELECT `+summaryColumns+`, MIN(created_at) FROM usage_records WHERE `+clientRequests).
 		Scan(args...); err != nil {
 		return t, err
 	}
@@ -113,7 +118,7 @@ func (s *Store) UsageHealth(ctx context.Context, since, bucketMs int64) ([]Healt
 		SELECT ((created_at - ?1) / ?2) * ?2 + ?1 AS bucket, status_code BETWEEN 200 AND 299 AS ok,
 		       COALESCE(CASE WHEN json_valid(detail_json) THEN json_extract(detail_json, '$.error.kind') END, '') AS kind,
 		       COUNT(*)
-		FROM usage_records WHERE created_at >= ?1
+		FROM usage_records WHERE created_at >= ?1 AND `+clientRequests+`
 		GROUP BY bucket, ok, kind ORDER BY bucket`, since, bucketMs)
 	if err != nil {
 		return nil, err
@@ -141,7 +146,7 @@ type UsageLatency struct {
 func (s *Store) UsageLatencies(ctx context.Context, since int64) ([]UsageLatency, error) {
 	rows, err := s.reader.QueryContext(ctx, `
 		SELECT created_at, first_token_ms, latency_ms FROM usage_records
-		WHERE created_at >= ? AND status_code BETWEEN 200 AND 299 ORDER BY created_at`, since)
+		WHERE created_at >= ? AND status_code BETWEEN 200 AND 299 AND `+clientRequests+` ORDER BY created_at`, since)
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +178,7 @@ func (s *Store) UsageByAccount(ctx context.Context, since int64) ([]*AccountUsag
 	rows, err := s.reader.QueryContext(ctx, `
 		SELECT account_id, COUNT(*), COALESCE(SUM(status_code NOT BETWEEN 200 AND 299), 0),
 		       COALESCE(SUM(total_tokens), 0), MAX(created_at)
-		FROM usage_records WHERE created_at >= ? AND account_id > 0
+		FROM usage_records WHERE created_at >= ? AND account_id > 0 AND `+clientRequests+`
 		GROUP BY account_id ORDER BY COUNT(*) DESC, account_id`, since)
 	if err != nil {
 		return nil, err

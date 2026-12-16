@@ -20,10 +20,18 @@ func TestUsageTotalsSurvivePurge(t *testing.T) {
 		t.Fatalf("empty totals: %+v %v", tot, err)
 	}
 	recs := []*UsageRecord{
+		// 管理端发起的（账号检测、降智检测）不算，第一批清理的只有它们。
+		{RequestID: "quiz", APIKeyID: -1, StatusCode: 200, PromptTokens: 900, TotalTokens: 2000, CostNanos: i64(9), CreatedAt: 900},
+		{RequestID: "probe", APIKeyID: 0, StatusCode: 500, CreatedAt: 1200},
 		{RequestID: "a", StatusCode: 200, PromptTokens: 100, OutputTokens: 10, CachedTokens: i64(60), TotalTokens: 110, CostNanos: i64(500), CreatedAt: 1000},
 		{RequestID: "b", StatusCode: 429, CreatedAt: 1500},
 		{RequestID: "c", StatusCode: 200, PromptTokens: 20, OutputTokens: 5, TotalTokens: 25, CreatedAt: 1800}, // 没有价格
 		{RequestID: "d", StatusCode: 200, PromptTokens: 7, OutputTokens: 3, CachedTokens: i64(1), TotalTokens: 10, CostNanos: i64(40), CreatedAt: 5000},
+	}
+	for _, r := range recs {
+		if r.RequestID != "quiz" && r.RequestID != "probe" {
+			r.APIKeyID = 1
+		}
 	}
 	if err := s.InsertUsage(ctx, recs...); err != nil {
 		t.Fatal(err)
@@ -68,6 +76,14 @@ func TestUsageOverviewQueries(t *testing.T) {
 		{RequestID: "5", AccountID: 2, StatusCode: 200, TotalTokens: 1, CreatedAt: 3 * q},
 		{RequestID: "old", AccountID: 2, StatusCode: 200, CreatedAt: 50}, // 起点之前
 	}
+	for _, r := range recs {
+		r.APIKeyID = 1
+	}
+	// 管理端发起的不算：账号检测失败、降智检测很慢。
+	recs = append(recs,
+		&UsageRecord{RequestID: "probe", AccountID: 1, APIKeyID: 0, StatusCode: 500, TotalTokens: 99, LatencyMs: 10, CreatedAt: 150,
+			Detail: []byte(`{"error":{"kind":"server_error"}}`)},
+		&UsageRecord{RequestID: "quiz", AccountID: 2, APIKeyID: -1, StatusCode: 200, TotalTokens: 50, LatencyMs: 60_000, CreatedAt: 160})
 	if err := s.InsertUsage(ctx, recs...); err != nil {
 		t.Fatal(err)
 	}

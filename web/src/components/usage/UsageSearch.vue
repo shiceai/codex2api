@@ -2,7 +2,7 @@
 import { ref, watch } from 'vue'
 import { Search } from '@lucide/vue'
 import { api, type Account, type ApiKey, type UsageModel } from '@/api/client'
-import { PROBE_KEY_ID, PROBE_KEY_LABEL } from '@/lib/usage'
+import { adminKeys } from '@/lib/usage'
 import { fmtNum } from '@/lib/utils'
 import { Command, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -37,7 +37,7 @@ async function load() {
       accounts.value = (a.accounts ?? []).map(({ id, email, name }) => ({ id, email, name }))
       keys.value = [
         ...(k.keys ?? []).map(({ id, name, prefix }) => ({ id, name, prefix })),
-        { id: PROBE_KEY_ID, name: PROBE_KEY_LABEL, prefix: '' },
+        ...adminKeys.map(({ id, name }) => ({ id, name, prefix: '' })),
       ]
       loaded.value = true
     }

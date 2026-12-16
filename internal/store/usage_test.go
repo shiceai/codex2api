@@ -138,9 +138,9 @@ func TestUsageHourlyAlignsToSince(t *testing.T) {
 	const h = int64(3600_000)
 	since := 100*h + h/2
 	if err := s.InsertUsage(ctx,
-		&UsageRecord{RequestModel: "m", StatusCode: 200, CreatedAt: since},
-		&UsageRecord{RequestModel: "m", StatusCode: 200, CreatedAt: since + h - 1},
-		&UsageRecord{RequestModel: "m", StatusCode: 200, CreatedAt: since + h},
+		&UsageRecord{RequestModel: "m", APIKeyID: 1, StatusCode: 200, CreatedAt: since},
+		&UsageRecord{RequestModel: "m", APIKeyID: 1, StatusCode: 200, CreatedAt: since + h - 1},
+		&UsageRecord{RequestModel: "m", APIKeyID: 1, StatusCode: 200, CreatedAt: since + h},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -164,10 +164,11 @@ func TestUsageHourly(t *testing.T) {
 	const h = int64(3600_000)
 	base := 100 * h
 	recs := []*UsageRecord{
-		{RequestModel: "m", StatusCode: 200, PromptTokens: 1, OutputTokens: 2, TotalTokens: 3, CreatedAt: base - 1},
-		{RequestModel: "m", StatusCode: 200, PromptTokens: 10, OutputTokens: 5, TotalTokens: 15, CreatedAt: base},
-		{RequestModel: "m", StatusCode: 429, CreatedAt: base + h - 1},
-		{RequestModel: "m", StatusCode: 200, PromptTokens: 4, OutputTokens: 6, TotalTokens: 10, CreatedAt: base + 2*h + 5},
+		{RequestModel: "m", APIKeyID: 1, StatusCode: 200, PromptTokens: 1, OutputTokens: 2, TotalTokens: 3, CreatedAt: base - 1},
+		{RequestModel: "m", APIKeyID: 1, StatusCode: 200, PromptTokens: 10, OutputTokens: 5, TotalTokens: 15, CreatedAt: base},
+		{RequestModel: "m", APIKeyID: 1, StatusCode: 429, CreatedAt: base + h - 1},
+		{RequestModel: "m", APIKeyID: 1, StatusCode: 200, PromptTokens: 4, OutputTokens: 6, TotalTokens: 10, CreatedAt: base + 2*h + 5},
+		{RequestModel: "m", APIKeyID: -1, StatusCode: 200, PromptTokens: 7, TotalTokens: 99, CreatedAt: base + 5}, // 降智检测，不算
 	}
 	if err := s.InsertUsage(ctx, recs...); err != nil {
 		t.Fatal(err)

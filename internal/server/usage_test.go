@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shiceai/codex2api/internal/relay"
 	"github.com/shiceai/codex2api/internal/store"
 )
 
@@ -121,9 +122,9 @@ func TestOverviewHourly(t *testing.T) {
 
 	now := time.Now().UnixMilli()
 	if err := st.InsertUsage(context.Background(),
-		&store.UsageRecord{RequestModel: "m", StatusCode: 200, TotalTokens: 7, CreatedAt: now},
-		&store.UsageRecord{RequestModel: "m", StatusCode: 500, CreatedAt: now},
-		&store.UsageRecord{RequestModel: "m", StatusCode: 200, TotalTokens: 9, CreatedAt: now - 30*3600_000},
+		&store.UsageRecord{RequestModel: "m", APIKeyID: 1, StatusCode: 200, TotalTokens: 7, CreatedAt: now},
+		&store.UsageRecord{RequestModel: "m", APIKeyID: 1, StatusCode: 500, CreatedAt: now},
+		&store.UsageRecord{RequestModel: "m", APIKeyID: 1, StatusCode: 200, TotalTokens: 9, CreatedAt: now - 30*3600_000},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -171,9 +172,9 @@ func TestOverviewSince(t *testing.T) {
 	// 起点故意不在整点（+5:30 时区的本地零点就是这样），也不能晚于现在。
 	since := now.Add(-90 * time.Minute).UnixMilli()
 	if err := st.InsertUsage(context.Background(),
-		&store.UsageRecord{RequestModel: "m", StatusCode: 200, TotalTokens: 5, CreatedAt: since},
-		&store.UsageRecord{RequestModel: "m", StatusCode: 200, TotalTokens: 5, CreatedAt: now.UnixMilli()},
-		&store.UsageRecord{RequestModel: "m", StatusCode: 200, TotalTokens: 5, CreatedAt: since - 1},
+		&store.UsageRecord{RequestModel: "m", APIKeyID: 1, StatusCode: 200, TotalTokens: 5, CreatedAt: since},
+		&store.UsageRecord{RequestModel: "m", APIKeyID: 1, StatusCode: 200, TotalTokens: 5, CreatedAt: now.UnixMilli()},
+		&store.UsageRecord{RequestModel: "m", APIKeyID: 1, StatusCode: 200, TotalTokens: 5, CreatedAt: since - 1},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -300,11 +301,13 @@ func TestUsageSummary(t *testing.T) {
 	day := (24 * time.Hour).Milliseconds()
 	ms := func(v int64) *int64 { return &v }
 	if err := st.InsertUsage(ctx,
-		&store.UsageRecord{RequestModel: "m1", StatusCode: 200, PromptTokens: 100, OutputTokens: 20, CachedTokens: ms(40), TotalTokens: 120,
+		&store.UsageRecord{RequestModel: "m1", APIKeyID: 1, StatusCode: 200, PromptTokens: 100, OutputTokens: 20, CachedTokens: ms(40), TotalTokens: 120,
 			CostNanos: ms(1000), Stream: true, CreatedAt: now - 1000},
-		&store.UsageRecord{RequestModel: "m1", StatusCode: 429, CreatedAt: now - 2000},
-		&store.UsageRecord{RequestModel: "m2", StatusCode: 200, PromptTokens: 10, OutputTokens: 5, TotalTokens: 15, CreatedAt: now - 3000},
-		&store.UsageRecord{RequestModel: "m1", StatusCode: 200, TotalTokens: 7, CostNanos: ms(70), CreatedAt: now - day - 1000}, // 昨天
+		&store.UsageRecord{RequestModel: "m1", APIKeyID: 1, StatusCode: 429, CreatedAt: now - 2000},
+		&store.UsageRecord{RequestModel: "m2", APIKeyID: 1, StatusCode: 200, PromptTokens: 10, OutputTokens: 5, TotalTokens: 15, CreatedAt: now - 3000},
+		&store.UsageRecord{RequestModel: "m1", APIKeyID: 1, StatusCode: 200, TotalTokens: 7, CostNanos: ms(70), CreatedAt: now - day - 1000}, // 昨天
+		// 降智检测：用量页的合计照列表算，全部用量的累计不算。
+		&store.UsageRecord{RequestModel: "m3", APIKeyID: -1, StatusCode: 200, TotalTokens: 900, CreatedAt: now - 10*day},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -332,5 +335,78 @@ func TestUsageSummary(t *testing.T) {
 	}
 	if resp := doReq(t, srv, http.MethodGet, "/api/admin/usage/summary?status=bad", nil, ""); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("bad status: %d", resp.StatusCode)
+	}
+}
+
+// 降智检测的用量记在 Key -1 下：按 Key 筛选能列出来，详情带上对应的答题记录；概览不算它。
+func TestUsageQuizKey(t *testing.T) {
+	svc, st := newTestService(t)
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	importAndKey(t, srv)
+	ctx := context.Background()
+	accs, err := st.ListAccounts(ctx, svc.enc)
+	if err != nil || len(accs) != 1 {
+		t.Fatalf("accounts: %v %v", accs, err)
+	}
+	acc := accs[0].ID
+	now := time.Now().UnixMilli()
+	if err := st.InsertUsage(ctx,
+		&store.UsageRecord{RequestID: "client", APIKeyID: 1, AccountID: acc, RequestModel: "m", StatusCode: 200, TotalTokens: 10, CreatedAt: now - 3},
+		&store.UsageRecord{RequestID: "quiz", APIKeyID: relay.QuizKeyID, AccountID: acc, RequestModel: "m", StatusCode: 200, TotalTokens: 500, CreatedAt: now - 2},
+		&store.UsageRecord{RequestID: "quiz-old", APIKeyID: relay.QuizKeyID, AccountID: acc, RequestModel: "m", StatusCode: 200, CreatedAt: now - 1},
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddQuizResult(ctx, &store.QuizResult{AccountID: acc, BatchID: 1, Question: "candy", QuestionName: "糖果题",
+		Expected: "21", Answer: "21", Model: "m", Outcome: store.QuizCorrect, ReasoningTokens: 800, RequestID: "quiz"}); err != nil {
+		t.Fatal(err)
+	}
+
+	var logs struct {
+		Records []struct {
+			ID        int64  `json:"id"`
+			RequestID string `json:"request_id"`
+		} `json:"records"`
+	}
+	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/usage/logs?api_key_id=-1", nil, ""), &logs)
+	ids := map[string]int64{}
+	for _, r := range logs.Records {
+		ids[r.RequestID] = r.ID
+	}
+	if len(logs.Records) != 2 || ids["quiz"] == 0 || ids["quiz-old"] == 0 {
+		t.Fatalf("按 Key -1 筛选：%+v", logs.Records)
+	}
+	var sum struct {
+		Summary store.UsageSummary `json:"summary"`
+		Totals  store.UsageTotals  `json:"totals"`
+	}
+	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/usage/summary?api_key_id=-1", nil, ""), &sum)
+	if sum.Summary.Requests != 2 || sum.Summary.TotalTokens != 500 || sum.Totals.Requests != 1 || sum.Totals.TotalTokens != 10 {
+		t.Fatalf("合计照筛选算、累计只算客户端：%+v %+v", sum.Summary, sum.Totals)
+	}
+
+	var one struct {
+		Quiz *store.QuizResult `json:"quiz"`
+	}
+	decode(t, doReq(t, srv, http.MethodGet, fmt.Sprintf("/api/admin/usage/logs/%d", ids["quiz"]), nil, ""), &one)
+	if one.Quiz == nil || one.Quiz.Question != "candy" || one.Quiz.Outcome != store.QuizCorrect || one.Quiz.ReasoningTokens != 800 {
+		t.Fatalf("详情应带答题记录：%+v", one.Quiz)
+	}
+	one.Quiz = nil
+	decode(t, doReq(t, srv, http.MethodGet, fmt.Sprintf("/api/admin/usage/logs/%d", ids["quiz-old"]), nil, ""), &one)
+	if one.Quiz != nil {
+		t.Fatalf("答题记录已清掉的不带：%+v", one.Quiz)
+	}
+
+	var ov struct {
+		Today     store.UsageSummary `json:"today"`
+		ByAccount []struct {
+			Requests int64 `json:"requests"`
+		} `json:"by_account"`
+	}
+	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/overview", nil, ""), &ov)
+	if ov.Today.Requests != 1 || ov.Today.TotalTokens != 10 || len(ov.ByAccount) != 1 || ov.ByAccount[0].Requests != 1 {
+		t.Fatalf("概览不应算降智检测：%+v %+v", ov.Today, ov.ByAccount)
 	}
 }
