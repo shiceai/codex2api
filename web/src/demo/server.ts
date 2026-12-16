@@ -1268,6 +1268,16 @@ const quizPending = new Map<number, boolean>()
 let nextQuizId = 1
 const effortScale: Record<string, number> = { low: 0.3, medium: 0.6, high: 1, xhigh: 1.6, max: 2.2 }
 
+// 糖果题的回答照真实回答的样子：先给结论，再分点讲理由，带 Markdown 和公式。
+const CANDY_RIGHT =
+  '最少取出 **21 个**。\n\n取法：利用手感区分形状，取出：\n\n- 圆形糖果 9 个\n- 五角星形糖果 12 个\n\n' +
+  '五角星形里非苹果味只有 \\(6+4=10\\) 个，取 12 个必定有五角星苹果味；非桃子味只有 \\(7+4=11\\) 个，必定有五角星桃子味。' +
+  '圆形西瓜味只有 8 个，取 9 个圆形必定有圆形苹果味或桃子味，和五角星形的另一种口味配成一对。'
+const CANDY_WRONG =
+  '最少需要取出 **29 个**糖果。\n\n理由：满足条件的组合是圆形苹果味 + 五角星形桃子味，或五角星形苹果味 + 圆形桃子味。' +
+  '为了尽可能多拿糖却仍不满足条件：\n\n1. 圆形苹果味（7 个）与五角星形桃子味（6 个）最多拿较多的一类，即 7 个；\n' +
+  '2. 五角星形苹果味（7 个）与圆形桃子味（9 个）最多拿 9 个；\n3. 西瓜味不影响条件，可以全部拿走：\\(8+4=12\\) 个。\n\n' +
+  '因此最多 \\(7+9+12=28\\) 个仍不满足，再取 1 个即可，共 29 个。'
 function quizAnswer(a: DemoAccount, q: QuizQuestion, model: string, effort: string, at: number, batch: number): QuizResult {
   const base = Math.round(between(2600, 4200) * (effortScale[effort] ?? 1))
   const r: QuizResult = {
@@ -1275,7 +1285,7 @@ function quizAnswer(a: DemoAccount, q: QuizQuestion, model: string, effort: stri
     effort, outcome: 'correct', input_tokens: between(180, 260), output_tokens: 0, reasoning_tokens: base, duration_ms: between(9000, 38000),
     request_id: hex(16),
   }
-  const wrongAnswer = q.id === 'candy' ? weighted([['最少需要取出 17 个。', 2], ['19', 1], ['答案是 22。', 1]]) : '不确定。'
+  const wrongAnswer = q.id === 'candy' ? weighted([[CANDY_WRONG, 3], ['最少需要取出 **17 个**。', 1], ['答案是 22。', 1]]) : '不确定。'
   if (a.tier === 'free' && rand() < 0.25) {
     return { ...r, outcome: 'failed', reasoning_tokens: 0, input_tokens: 0, duration_ms: between(300, 900), status: 429, error_kind: 'rate_limit', error: 'Rate limit reached, please try again later.' }
   }
@@ -1288,7 +1298,7 @@ function quizAnswer(a: DemoAccount, q: QuizQuestion, model: string, effort: stri
   } else if (rand() < 0.05) {
     r.outcome = 'wrong'
   }
-  r.answer = r.outcome === 'correct' ? (q.id === 'candy' ? '最少需要取出 21 个糖果。' : q.answer) : wrongAnswer
+  r.answer = r.outcome === 'correct' ? (q.id === 'candy' ? CANDY_RIGHT : q.answer) : wrongAnswer
   r.output_tokens = r.reasoning_tokens + between(10, 40)
   return r
 }
@@ -1312,19 +1322,25 @@ function quizMedians(batch: number) {
     for (const r of list) r.reasoning_median = median
   }
 }
-// 开场的记录：Alice 答对，Bob 有一次推理偏短，Dave 近两次答错（疑似降智）。
+// 开场的记录：每 6 小时检测一次、每次答 3 遍，Alice 答对，Bob 偶尔推理偏短，Dave 推理偏短、多半答错（疑似降智）。
 for (const [id, n] of [[1, 6], [2, 6], [4, 5]] as const) {
   const a = accounts.find((x) => x.id === id)!
   for (let i = n; i > 0; i--) {
     const batch = start - i * 6 * HOUR
-    addQuizResult(quizAnswer(a, quizBuiltin[0]!, demoModels.main.id, 'high', batch + between(10, 90) * 1000, batch))
+    let at = batch
+    for (let run = 0; run < 3; run++) {
+      at += between(10, 40) * 1000
+      addQuizResult(quizAnswer(a, quizBuiltin[0]!, demoModels.main.id, 'high', at, batch))
+    }
   }
 }
-// 开场记录的推理 Token 中位数：当作同一次检测里还有几个正常账号（推理 Token 在常见范围）。
+// 开场记录的推理 Token 中位数：按正常的账号算（Alice，再当作同一次检测里还有两个正常账号），不让 Bob、Dave 偏短的回答
+// 把中位数拉低。
 for (let i = 6; i > 0; i--) {
   const batch = start - i * 6 * HOUR
   const list = [...quizLog.values()].flat().filter((r) => r.batch_id === batch)
-  const v = [...list.map((r) => r.reasoning_tokens), between(2600, 4200), between(2600, 4200)].sort((x, y) => x - y)
+  const normal = list.filter((r) => r.account_id === 1).map((r) => r.reasoning_tokens)
+  const v = [...normal, between(2600, 4200), between(2600, 4200)].sort((x, y) => x - y)
   for (const r of list) r.reasoning_median = v[Math.floor(v.length / 2)]
 }
 

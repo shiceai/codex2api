@@ -1,21 +1,22 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Brain } from '@lucide/vue'
+import { Brain, ChevronRight } from '@lucide/vue'
 import { api, errorMessage, type Account, type QuizResult } from '@/api/client'
 import { useConfirm } from '@/lib/confirm'
 import { accountLabel } from '@/lib/plan'
-import { isShort, outcomeLabels, outcomeTones, suspicion } from '@/lib/quiz'
+import { answerSummary, isShort, outcomeLabels, outcomeTones, suspicion } from '@/lib/quiz'
 import { toastError } from '@/lib/toast'
 import { reasoningText, resultLabel } from '@/lib/usage'
-import { fmtDuration, fmtNum, fmtTime } from '@/lib/utils'
+import { cn, fmtDuration, fmtNum, fmtShortTime } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import BaseDialog from '@/components/BaseDialog.vue'
+import CopyId from '@/components/CopyId.vue'
 import DotBadge from '@/components/DotBadge.vue'
 import HttpStatus from '@/components/HttpStatus.vue'
 
-// 账号的降智检测记录（最近 50 次，新的在前）：每次答题的结果、题目、模型和推理强度、推理 Token（和同一次检测的中位数比，
-// 偏短的标橙）、耗时、回答（点开看全文）或失败原因。账号表的检测结果点开；底部可以再检测或清空记录。
-// version 变了（检测进行中又答完一道）时重新加载。account 为空时关闭。
+// 账号的降智检测记录（最近 50 次）：按检测分组，新的检测在前，组标题写时间、模型、推理强度和推理中位数；每次答题一行：
+// 结果、推理 Token（偏短的标橙）、耗时和回答的第一句（没答成时是失败原因），点开看回答全文、正确答案和请求 ID。
+// 账号表的检测结果点开；底部可以再检测或清空记录。version 变了（检测进行中又答完一道）时重新加载。account 为空时关闭。
 const account = defineModel<Account | null>('account', { required: true })
 const props = defineProps<{ version: number }>()
 const emit = defineEmits<{ quiz: [account: Account]; cleared: [] }>()
@@ -58,11 +59,45 @@ watch(
 )
 
 const suspect = computed(() => suspicion(results.value))
+
+// 一次检测的记录：start 是第一道题答完的时间；只有一道题时 median 是它的推理中位数（写在组标题），行里不写题目名，
+// 多道题时各行写题目名、中位数在展开里。
+interface Batch {
+  id: number
+  start: number
+  model: string
+  effort?: string
+  multi: boolean
+  median?: number
+  items: QuizResult[]
+}
+// 接口给的记录新的在前，同一次检测的挨着：组按新的在前，组内按答题顺序。
+const batches = computed(() => {
+  const out: Batch[] = []
+  for (const r of results.value) {
+    let b = out[out.length - 1]
+    if (!b || b.id !== r.batch_id) {
+      b = { id: r.batch_id, start: r.created_at, model: r.model, effort: r.effort, multi: false, items: [] }
+      out.push(b)
+    }
+    b.items.unshift(r)
+    b.start = r.created_at
+  }
+  for (const b of out) {
+    b.multi = new Set(b.items.map((r) => r.question)).size > 1
+    if (!b.multi) b.median = b.items.find((r) => r.reasoning_median)?.reasoning_median
+  }
+  return out
+})
+
 function toggle(id: number) {
   const next = new Set(expanded.value)
   if (!next.delete(id)) next.add(id)
   expanded.value = next
 }
+const servedOther = (r: QuizResult) => !!r.served_model && r.served_model.toLowerCase() !== r.model.toLowerCase()
+const failure = (r: QuizResult) =>
+  [r.error_kind ? resultLabel(r.error_kind) : '', r.error ?? ''].filter(Boolean).join('：') || '没答成'
 
 async function clear() {
   const a = account.value
@@ -94,37 +129,54 @@ async function clear() {
       <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
       <p v-if="suspect" class="text-sm font-semibold text-red-600 dark:text-red-400">疑似降智：{{ suspect }}</p>
       <p v-if="!results.length && !loading && !error" class="py-6 text-center text-sm text-muted-foreground">还没有检测记录</p>
-      <div v-if="results.length" class="divide-y rounded-lg border">
-        <div v-for="r in results" :key="r.id" class="space-y-1.5 px-3 py-2.5 text-sm">
-          <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <DotBadge :tone="outcomeTones[r.outcome]">{{ outcomeLabels[r.outcome] }}</DotBadge>
-            <span>{{ r.question_name }}</span>
-            <span class="text-muted-foreground">{{ r.model }}<template v-if="r.effort"> · {{ reasoningText(r.effort) }}</template></span>
-            <span class="ml-auto text-xs text-muted-foreground tabular-nums">{{ fmtTime(r.created_at) }}</span>
+      <section v-for="b in batches" :key="b.id" class="overflow-hidden rounded-lg border">
+        <header class="flex flex-wrap gap-x-1.5 border-b bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground tabular-nums">
+          <span>{{ fmtShortTime(b.start) }}</span>
+          <span>· {{ b.model }}</span>
+          <span v-if="b.effort">· {{ reasoningText(b.effort) }}</span>
+          <span v-if="b.median">· 推理中位数 {{ fmtNum(b.median) }}</span>
+        </header>
+        <div class="divide-y">
+          <div v-for="r in b.items" :key="r.id" class="text-sm">
+            <button
+              type="button"
+              class="flex w-full items-center gap-2 px-3 py-2 text-left outline-none hover:bg-muted/40 focus-visible:bg-muted/40"
+              :aria-expanded="expanded.has(r.id)"
+              @click="toggle(r.id)"
+            >
+              <DotBadge :tone="outcomeTones[r.outcome]" class="shrink-0">{{ outcomeLabels[r.outcome] }}</DotBadge>
+              <!-- 宽屏时题目名、推理、耗时各占固定宽度，回答摘要对齐成一列；手机上摘要换到下一行 -->
+              <span class="min-w-0 flex-1 sm:flex sm:items-center sm:gap-3">
+                <span v-if="b.multi" class="block truncate sm:w-24 sm:shrink-0">{{ r.question_name }}</span>
+                <span v-if="r.outcome !== 'failed'" class="flex shrink-0 gap-3 text-xs text-muted-foreground tabular-nums">
+                  <span :class="['sm:w-32', isShort(r) && 'text-amber-700 dark:text-amber-400']">推理 {{ fmtNum(r.reasoning_tokens) }}<template v-if="isShort(r)">（偏短）</template></span>
+                  <span class="sm:w-14 sm:text-right">{{ fmtDuration(r.duration_ms) }}</span>
+                </span>
+                <span v-if="r.outcome === 'failed'" class="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                  <HttpStatus v-if="r.status" :code="r.status" class="shrink-0" />
+                  <span class="truncate">{{ failure(r) }}</span>
+                </span>
+                <span v-else class="block truncate max-sm:mt-0.5">{{ answerSummary(r.answer ?? '') }}</span>
+              </span>
+              <ChevronRight :class="cn('size-4 shrink-0 text-muted-foreground transition-transform', expanded.has(r.id) && 'rotate-90')" />
+            </button>
+            <div v-if="expanded.has(r.id)" class="space-y-2 px-3 pb-3">
+              <p
+                v-if="r.outcome !== 'failed'"
+                class="max-h-64 overflow-y-auto rounded-md bg-muted/50 px-2.5 py-2 text-xs whitespace-pre-wrap wrap-anywhere"
+              >{{ r.answer }}</p>
+              <p v-else class="text-xs wrap-anywhere text-muted-foreground">{{ failure(r) }}</p>
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
+                <span>正确答案 {{ r.expected }}</span>
+                <span v-if="b.multi && r.reasoning_median">推理中位数 {{ fmtNum(r.reasoning_median) }}</span>
+                <span v-if="servedOther(r)">上游实际模型 {{ r.served_model }}</span>
+                <span v-if="r.outcome === 'failed'">耗时 {{ fmtDuration(r.duration_ms) }}</span>
+                <span v-if="r.request_id" class="inline-flex items-center gap-1">请求 ID <CopyId :id="r.request_id" /></span>
+              </div>
+            </div>
           </div>
-          <div class="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
-            <span v-if="r.outcome !== 'failed'" :class="isShort(r) && 'text-amber-700 dark:text-amber-400'">
-              推理 {{ fmtNum(r.reasoning_tokens) }} Token<template v-if="r.reasoning_median">（中位数 {{ fmtNum(r.reasoning_median) }}<template v-if="isShort(r)">，偏短</template>）</template>
-            </span>
-            <span>耗时 {{ fmtDuration(r.duration_ms) }}</span>
-            <span>答案 {{ r.expected }}</span>
-            <span v-if="r.served_model && r.served_model.toLowerCase() !== r.model.toLowerCase()">上游报的模型 {{ r.served_model }}</span>
-          </div>
-          <div v-if="r.outcome === 'failed'" class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <HttpStatus v-if="r.status" :code="r.status" />
-            <span class="wrap-anywhere">{{ r.error_kind ? resultLabel(r.error_kind) : '' }}<template v-if="r.error_kind && r.error">：</template>{{ r.error }}</span>
-          </div>
-          <button
-            v-else
-            type="button"
-            :class="['block w-full rounded-sm text-left text-xs wrap-anywhere outline-none focus-visible:ring-2 focus-visible:ring-ring/50', expanded.has(r.id) ? 'whitespace-pre-wrap' : 'line-clamp-2']"
-            :title="expanded.has(r.id) ? '收起' : '展开全文'"
-            @click="toggle(r.id)"
-          >
-            {{ r.answer }}
-          </button>
         </div>
-      </div>
+      </section>
     </div>
 
     <template #footer>

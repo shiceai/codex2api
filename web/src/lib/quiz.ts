@@ -21,6 +21,17 @@ export function suspicion(results: QuizResult[]): string {
   return ''
 }
 
+// answerSummary 取回答的第一句话（第一个非空行）做摘要：去掉标题、引用、列表的前缀和加粗、行内代码、公式的标记，
+// 回答一般先给结论（"最少需要取出 **29 个**糖果。"），一眼能看出答了什么。
+export function answerSummary(answer: string): string {
+  const line = answer.split('\n').find((l) => l.trim()) ?? ''
+  return line
+    .trim()
+    .replace(/^(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)+/, '')
+    .replace(/\*\*|__|`|\\[()[\]]|\$/g, '')
+    .trim()
+}
+
 // running 报告检测是否还在进行。
 export const running = (job: QuizJob | null | undefined): job is QuizJob => !!job && !job.finished_at
 
