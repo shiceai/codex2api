@@ -57,7 +57,8 @@ func summarizeRequest(body []byte, bytes int) *store.UsageRequestSummary {
 			s.TextChars += utf8.RuneCountInString(item.Get("arguments").String() + item.Get("input").String())
 		case "function_call_output", "custom_tool_call_output", "local_shell_call_output":
 			s.FunctionResponses++
-			s.TextChars += utf8.RuneCountInString(item.Get("output").String())
+			// 输出是字符串或内容数组（文字、图片、文件），数组里的图片、文件计进媒体，不按原文计进文字。
+			countContent(s, media, item.Get("output"))
 		case "", "message":
 			role := item.Get("role").String()
 			if role != "" {

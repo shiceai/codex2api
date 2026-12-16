@@ -143,6 +143,19 @@ func TestCaptureRateLimitAndQueue(t *testing.T) {
 	}
 }
 
+// 工具结果是内容数组时：文字计进字数，图片按媒体类型计（不把 base64 原文当文字）。
+func TestRequestSummaryToolOutputContent(t *testing.T) {
+	body := []byte(`{"input":[
+		{"type":"custom_tool_call_output","call_id":"t1","output":[{"type":"input_text","text":"截图"},
+			{"type":"input_image","image_url":"data:image/png;base64,AAAAAAAA"}]},
+		{"type":"function_call_output","call_id":"t2","output":"ok"}]}`)
+	s := summarizeRequest(body, len(body))
+	if s.FunctionResponses != 2 || s.TextChars != 4 || len(s.Media) != 1 || s.Media[0].MimeType != "image/png" ||
+		s.Media[0].Count != 1 || s.Media[0].Bytes != 6 {
+		t.Fatalf("工具结果的摘要不对：%+v", s)
+	}
+}
+
 // 增量续接：摘要是完整的对话，另记实际发出的部分（只有新增的输入）；字节数都是发出的。
 func TestRequestSummaryIncremental(t *testing.T) {
 	full := []byte(`{"input":[{"role":"user","content":"hi"},
