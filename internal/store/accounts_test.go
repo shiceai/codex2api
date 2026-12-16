@@ -18,7 +18,8 @@ func (fakeEncryptor) Decrypt(s string) (string, error) {
 	return strings.TrimPrefix(s, "enc:"), nil
 }
 
-// 凭据加密存储；同一个上游账号（identity）重复导入返回 ErrConflict；刷新快照只改给了的部分和对应的刷新时间。
+// 凭据加密存储；同一个上游账号（identity）重复导入返回 ErrConflict；带快照建账号时同步、刷新时间记成建账号的时间（不早于
+// 加入时间）；刷新快照只改给了的部分和对应的刷新时间。
 func TestAccountCredentialAndSnapshot(t *testing.T) {
 	s, err := Open(t.TempDir())
 	if err != nil {
@@ -42,8 +43,19 @@ func TestAccountCredentialAndSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Credential != "tok_1" || got.ModelsRefreshedAt != 42 || got.QuotaRefreshedAt != 0 || got.QuotaJSON != "" {
+	if got.Credential != "tok_1" || got.SyncedAt != a.CreatedAt || got.ModelsRefreshedAt != a.CreatedAt || got.QuotaRefreshedAt != 0 || got.QuotaJSON != "" {
 		t.Fatalf("新建结果：%+v", got)
+	}
+	b := &Account{Identity: "u2", Credential: "tok_b", QuotaJSON: `[{"name":"w"}]`, SyncedAt: 1}
+	if err := s.CreateAccount(ctx, enc, b); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetAccount(ctx, enc, b.ID); got.QuotaRefreshedAt != got.CreatedAt || got.SyncedAt != got.CreatedAt {
+		t.Fatalf("带额度新建：%+v", got)
+	}
+	// 后面按刷新时间变没变判断：先把建账号时记的时间挪早
+	if _, err := s.execCtx(ctx, `UPDATE accounts SET synced_at=42, models_refreshed_at=42 WHERE id=?`, a.ID); err != nil {
+		t.Fatal(err)
 	}
 
 	// 只刷新额度：目录不变，额度和套餐写入，同步时间不变。

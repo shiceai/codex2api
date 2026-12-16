@@ -68,7 +68,9 @@ func (a *Account) Enabled() bool { return a.Status == StatusEnabled }
 
 func nowMs() int64 { return time.Now().UnixMilli() }
 
-// CreateAccount 插入一个账号（快照的刷新时间都记成 SyncedAt）；identity（同一个上游账号）冲突时返回 ErrConflict。
+// CreateAccount 插入一个账号；identity（同一个上游账号）冲突时返回 ErrConflict。SyncedAt 不为 0 表示带着导入时取的
+// 快照，同步时间和快照的刷新时间都记成建账号的时间：快照在建账号之前取，按调用方的时间记会早于加入时间几毫秒，额度预测
+// 会当成本周期还没有读数。
 func (s *Store) CreateAccount(ctx context.Context, enc Encryptor, a *Account) error {
 	credEnc, err := enc.Encrypt(a.Credential)
 	if err != nil {
@@ -81,6 +83,9 @@ func (s *Store) CreateAccount(ctx context.Context, enc Encryptor, a *Account) er
 	}
 	if a.ModelsJSON == "" {
 		a.ModelsJSON = "[]"
+	}
+	if a.SyncedAt != 0 {
+		a.SyncedAt = now
 	}
 	a.ModelsRefreshedAt = a.SyncedAt
 	if a.QuotaJSON != "" {
