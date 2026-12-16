@@ -83,6 +83,56 @@ func TestTopLevel(t *testing.T) {
 	}
 }
 
+// 推理强度换档只改 effort 这个值：空白、转义照样找得到，请求体其他部分逐字节不变；不是字符串、没换档时原样返回。
+func TestReplaceEffort(t *testing.T) {
+	cases := []struct{ body, to, want, wantEffort string }{
+		{`{"input":[{"effort":"x"}],"reasoning" : { "effort" : "none" , "summary":"auto"}}`, "low",
+			`{"input":[{"effort":"x"}],"reasoning" : { "effort" : "low" , "summary":"auto"}}`, "low"},
+		{`{"reasoning":{"effort":"\u006eone"}}`, "low", `{"reasoning":{"effort":"low"}}`, "low"},
+		{`{"reasoning":{"effort":1}}`, "low", `{"reasoning":{"effort":1}}`, "1"},
+		{`{"reasoning":{"effort":"high"}}`, "high", `{"reasoning":{"effort":"high"}}`, "high"},
+		{`{"reasoning":{}}`, "low", `{"reasoning":{}}`, ""},
+	}
+	for _, c := range cases {
+		f := topLevel(gjson.Parse(c.body), responsesFields)
+		out, effort := replaceEffort([]byte(c.body), f["reasoning"].Get("effort"), c.to)
+		if string(out) != c.want || effort != c.wantEffort {
+			t.Errorf("%s → %s %q", c.body, out, effort)
+		}
+	}
+}
+
+// 模型不支持的推理强度按模型目录换成最近的一档（mock-standard 是 low、medium、high），发给上游和记进用量的都是换后的；
+// 支持的、不认得的档位原样交给上游。WebSocket 入站一样。
+func TestResponsesEffortFollowsModelLevels(t *testing.T) {
+	up := mockupstream.NewServer()
+	svc, st := newTestServiceWith(t, up)
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	h := importAndKey(t, srv)
+
+	for i, c := range []struct{ effort, want string }{{"none", "low"}, {"xhigh", "high"}, {"medium", "medium"}, {"ultra", "ultra"}} {
+		resp := doReq(t, srv, http.MethodPost, "/v1/responses", h,
+			`{"model":"mock-standard","input":"hi","reasoning":{"effort":"`+c.effort+`"}}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: status %d: %s", c.effort, resp.StatusCode, readBody(resp))
+		}
+		_ = readBody(resp)
+		if sent := up.LastBody(testToken); sent["reasoning"].(map[string]any)["effort"] != c.want {
+			t.Fatalf("%s: sent body = %v", c.effort, sent)
+		}
+		if rec := waitUsage(t, st, i+1)[0]; rec.Reasoning != c.want {
+			t.Fatalf("%s: usage record = %+v", c.effort, rec)
+		}
+	}
+
+	c := dialResponsesWS(t, srv, h)
+	completedID(t, wsTurn(t, c, `{"type":"response.create","model":"mock-standard","input":"hi","reasoning":{"effort":"none"}}`))
+	if sent := up.LastBody(testToken); sent["reasoning"].(map[string]any)["effort"] != "low" {
+		t.Fatalf("websocket: sent body = %v", sent)
+	}
+}
+
 // 流式：上游的事件原样转发（event 行加 data 行），最后是带完整输出的 response.completed；推理强度记进用量。
 func TestResponsesStream(t *testing.T) {
 	svc, st := newTestService(t)

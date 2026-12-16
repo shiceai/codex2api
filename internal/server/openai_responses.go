@@ -1,9 +1,11 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -11,13 +13,15 @@ import (
 
 	"github.com/tidwall/gjson"
 
+	"github.com/shiceai/codex2api/internal/convert"
 	"github.com/shiceai/codex2api/internal/openai"
 	"github.com/shiceai/codex2api/internal/relay"
 	"github.com/shiceai/codex2api/internal/store"
 )
 
-// OpenAI Responses 入站：POST /v1/responses（Codex 等）。Responses 是中间格式，请求体原样交给执行层，这里只取出
-// 模型、是否流式、推理强度和会话标识（prompt_cache_key）；响应（非流式的响应对象、流式的事件）原样转发。
+// OpenAI Responses 入站：POST /v1/responses（Codex 等）。Responses 是中间格式，请求体原样交给执行层（只把模型不支持的
+// 推理强度换成支持的一档），这里只取出模型、是否流式、推理强度和会话标识（prompt_cache_key）；响应（非流式的响应
+// 对象、流式的事件）原样转发。
 // 怎么改写成上游要的请求由上游适配决定。
 
 // readInboundBody 读取入站请求体，失败时已写回 413 或 400；超过上限时另记一条用量。
@@ -77,6 +81,36 @@ func topLevel(obj gjson.Result, keys []string) map[string]gjson.Result {
 	return out
 }
 
+// responsesEfforts 是 Responses 入站认得的推理强度，从低到高；ultra 这类特殊档位不在里面，原样交给上游。
+var responsesEfforts = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+
+// supportedEffort 把请求体里的推理强度（reasoning 是顶层的 reasoning 字段）换成模型支持的一档（按模型目录里的档位，
+// 见 convert.SupportedEffort），返回请求体和换后的推理强度。
+func (s *Service) supportedEffort(ctx context.Context, body []byte, reasoning gjson.Result, model string) ([]byte, string) {
+	effort := reasoning.Get("effort")
+	info, _ := s.relay.ModelInfo(model)
+	out, to := replaceEffort(body, effort, convert.SupportedEffort(effort.String(), responsesEfforts, info.Efforts))
+	if to != effort.String() {
+		slog.DebugContext(ctx, "模型不支持这一档推理强度，换成支持的一档", "model", model, "from", effort.String(), "to", to)
+	}
+	return out, to
+}
+
+// replaceEffort 把 body 里的 effort（gjson 从 body 取出的字符串值）换成 to，只改这个值，请求体其他部分不动；
+// to 和原值相同、effort 不是字符串或位置对不上时原样返回。to 只会是 responsesEfforts 里的档位，不用转义。
+func replaceEffort(body []byte, effort gjson.Result, to string) ([]byte, string) {
+	from := effort.String()
+	end := effort.Index + len(effort.Raw)
+	if to == from || effort.Type != gjson.String || effort.Index <= 0 || end > len(body) ||
+		string(body[effort.Index:end]) != effort.Raw {
+		return body, from
+	}
+	out := make([]byte, 0, len(body)-len(effort.Raw)+len(to)+2)
+	out = append(out, body[:effort.Index]...)
+	out = append(append(append(out, '"'), to...), '"')
+	return append(out, body[end:]...), to
+}
+
 // handleResponses 处理 POST /v1/responses。
 func (s *Service) handleResponses(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
@@ -102,7 +136,8 @@ func (s *Service) handleResponses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req := inboundRequest(r, requested, stream)
-	req.Body, req.Model, req.Reasoning = body, model, f["reasoning"].Get("effort").String()
+	req.Model = model
+	req.Body, req.Reasoning = s.supportedEffort(r.Context(), body, f["reasoning"], model)
 	req.ServiceTier = relay.NormalizeServiceTier(f["service_tier"].String())
 	withPromptCacheKey(&req, f["prompt_cache_key"].String())
 	withCodexThread(&req, r.Header, f["client_metadata"])

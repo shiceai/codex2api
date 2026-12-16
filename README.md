@@ -158,7 +158,7 @@ X-OpenAI-Actor-Authorization = "proxy-managed"
 - `model_catalog_url` 让 CLI 用网关的模型目录（模型能力、推理档位都和上游一致）；不写时 CLI 用内置的元数据。
 - `remote_compaction = "v2"` 让长会话由上游压缩（和直连官方一样，保留加密的上下文）；不写时 CLI 在本地把历史换成一段
   文字摘要，细节丢得多。
-- 思考强度跟 `model_reasoning_effort`，原样交给上游；同一会话的请求优先用同一账号。
+- 思考强度跟 `model_reasoning_effort`，模型不支持的档位按最近的一档；同一会话的请求优先用同一账号。
 - `http_headers` 里的这个头让 CLI 开启生图工具（不带时 CLI 不提供生图）；生图派给号池里的付费账号，消耗它们的额度。
 
 ## 在 Claude Code 中使用

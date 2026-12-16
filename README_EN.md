@@ -185,8 +185,8 @@ X-OpenAI-Actor-Authorization = "proxy-managed"
   without it the CLI uses its built-in metadata.
 - `remote_compaction = "v2"` lets the upstream compact long sessions, as it does when the CLI talks to OpenAI directly (the
   context is kept in encrypted form); without it the CLI replaces the history with a local text summary and loses more detail.
-- Reasoning effort follows `model_reasoning_effort` and goes to the upstream unchanged; requests in a session stay on the same
-  account.
+- Reasoning effort follows `model_reasoning_effort`, falling back to the nearest level a model supports; requests in a
+  session stay on the same account.
 - The header under `http_headers` turns on the CLI's image generation tool (without it the CLI offers no image generation);
   images go to the paid accounts in the pool and use their quota.
 

@@ -174,6 +174,8 @@ Responses 是上游的格式，请求体基本原样发出，只按 Codex 的要
   字符串 `input` 展开成一条用户消息，`system` 角色的消息改成 `developer`；联网搜索工具的旧名字 `web_search_preview`
   改成 `web_search`。账号的模型目录声明了 `cyber` 的 `standard` 时，正式请求没带 `access_programs` 的补上
   `{"cyber":"standard"}`（官方 CLI 也带这一项）；客户端带了的照旧，预热请求不补。
+- `reasoning.effort` 是模型不支持的档位时（按模型目录里的档位）换成最近的一档，规则同 Chat Completions；`ultra` 这类
+  特殊档位和不认得的值原样发出。
 - 网关不保存响应，只支持无状态的用法：客户端每轮带上完整对话（Codex 就是这样，`store: false`）。经 WebSocket 连接时
   可以用 `previous_response_id` 接着这条连接上的上一个响应，见[客户端经 WebSocket 连接](#客户端经-websocket-连接)。
 - 上游总是流式返回：客户端要非流式时网关收完整个事件流再回响应对象，流式时事件原样转发。上游的 `response.metadata`
