@@ -431,6 +431,8 @@ type Request struct {
 	// 子线程跟着 Session 这个会话的账号走：不分模型，会话还没有绑定时由它绑上，已有的绑定不改（只有主对话自己会改绑）；
 	// 交给上游的对话标识按 Thread 算，各自用自己的连接和续接。
 	Thread string
+	// Replayed 是入站把历史里几条回复换回了上游的原始输出（见 server 的 replay.go），记进用量详情。
+	Replayed int
 	// ContentKey 是没有会话标识时按对话开头的内容算的指纹（入站给，见 server.contentKey）：会话粘性和交给上游的对话标识
 	// 按它认对话。开头一字不差的不同对话也会认成一个，所以只按优先粘（见 waitPrefer）。
 	ContentKey string
@@ -551,7 +553,7 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 		r.recordKeyRejected(ctx, req, start, keyWait, rej.err.Status, rej.kind, rej.err.Message)
 		return nil, rej.err
 	}
-	resp, err := r.generate(ctx, req, cfg, &trace{start: start, client: req.clientTransport(), keyWait: keyWait})
+	resp, err := r.generate(ctx, req, cfg, &trace{start: start, client: req.clientTransport(), keyWait: keyWait, replayed: req.Replayed})
 	if err != nil {
 		release()
 		return nil, err

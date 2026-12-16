@@ -129,6 +129,7 @@
   - `adaptive` 没给 `effort` 时用上游的默认强度；`disabled` 用 low（上游不能完全不思考）；都没写时用上游的默认强度。
   - 开了思考（`enabled`、`adaptive`）时回思考摘要，作为 `thinking` 块返回，签名是上游的加密思考内容。客户端下一轮带回
     思考块时上游接着之前的思考；别处来的思考块（如官方 Claude 的签名）上游认不了，去掉。
+  - 没开思考、客户端没带回思考块时，上一轮的推理也能补回，见 Chat Completions 的"多轮对话的推理"。
 - **结构化输出**：`output_config.format`（JSON Schema）照转，按非严格模式发（不要求每个属性都列进 `required`）。
 - **其它参数**：`max_tokens`、`temperature`、`top_p` 上游不收，不生效；`stop_sequences`、`top_k` 忽略。
 - **响应**：结束原因为 `end_turn`、`tool_use`、`max_tokens`（输出到上限）或 `refusal`（上游内容过滤）。流式的
@@ -144,7 +145,7 @@
 
 - **消息**：`system`、`developer` 转成 developer 消息；`user` 的文字、图片（`image_url`，data URL 和图片地址都行）、
   文件（`file`）照转；`assistant` 的正文、拒绝和 `tool_calls` 照转；`tool` 消息转成调用结果（`custom` 工具对应
-  `custom_tool_call_output`）。历史里的 `reasoning_content` 忽略。
+  `custom_tool_call_output`）。历史里的 `reasoning_content` 忽略，上一轮的推理由网关补回（见下）。
 - **调用结果的配对**：`tool` 消息按 `tool_call_id` 配前面的调用，可以隔着别的消息；没带 `tool_call_id` 的配紧挨着的那批
   调用里第一个还没有结果的。配不上的结果（没有这个调用、已经有结果、同一个 ID 有多个调用）丢掉，上游不收没有对应调用的结果。
   结果内容是序列化成字符串的内容块数组、里面有内联图片（data URL）时，按内容块转，图片照样交给模型。
@@ -152,6 +153,10 @@
 - **工具**：`function`、`custom` 工具照转（参数定义整理同 Anthropic Messages），`web_search_options` 转成上游的联网搜索；
   `tool_choice`、`parallel_tool_calls` 照转。
 - **思考**：`reasoning_effort` 换成推理强度（不写时用上游的默认强度），思考摘要放在 `reasoning_content`。
+- **多轮对话的推理**（Chat Completions 和 Anthropic Messages）：网关记下每次回复时上游的原始输出（含加密的推理），客户端
+  下一轮带回这条回复时换回去，上游能接着之前的推理，同一条上游 WebSocket 连接上也能增量续接。只在前面的对话和生成这条
+  回复时一字不差、回复的正文和工具调用也对得上时才换：改过、删过前面的消息就不换（换了上游也会删掉）。记录按 API Key
+  分开，只在内存里（共 64 MB），闲置 2 小时或重启后失效，之后这个对话照常能用，只是补不回之前的推理。
 - **其它参数**：`response_format`（结构化输出）、`verbosity` 照转；`max_completion_tokens`（或 `max_tokens`）、
   `temperature`、`top_p` 上游不收，不生效；`stop`、`seed`、`logprobs` 等忽略。
 - **响应**：`finish_reason` 为 `stop`、`tool_calls`、`length`（输出到上限）或 `content_filter`；联网搜索的引用放在

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/shiceai/codex2api/internal/convert"
 	"github.com/shiceai/codex2api/internal/relay"
 )
 
@@ -32,6 +33,7 @@ type streamConverter interface {
 
 // generateConverted 没有会话标识时按内容认对话（见 withContentAffinity），检查 Key 的模型限制和额度后交给执行层，把返回的 Responses 结果转回入站接口的格式：非流式用
 // convertFinal 转响应对象，流式用 newStreamer 创建的转换器，上游太久没数据时补 ping。图片模型回 400（见 imageOnly）。
+// 历史里认得出的回复换回上游的原始输出，完整返回的回复记下来给下一轮用（见 replay.go）。
 func (s *Service) generateConverted(w http.ResponseWriter, r *http.Request, req relay.Request, start time.Time,
 	convertFinal func(raw []byte) ([]byte, error), newStreamer func(out io.Writer) streamConverter, ping []byte) {
 	if msg := s.imageOnly(req.Model); msg != "" {
@@ -48,6 +50,7 @@ func (s *Service) generateConverted(w http.ResponseWriter, r *http.Request, req 
 	if s.quotaExceeded(w, r, req, start) {
 		return
 	}
+	end, remember := s.replay.apply(&req)
 	resp, err := s.relay.Generate(r.Context(), req)
 	if err != nil {
 		writeRelayError(w, r, err, req.Model, req.Stream)
@@ -66,6 +69,9 @@ func (s *Service) generateConverted(w http.ResponseWriter, r *http.Request, req 
 			inboundError(w, r, http.StatusBadGateway, "invalid upstream response")
 			return
 		}
+		if items, ok := convert.OutputOf(string(raw)); ok && remember {
+			s.replay.remember(req.APIKeyID, end, items)
+		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(out)
@@ -73,7 +79,22 @@ func (s *Service) generateConverted(w http.ResponseWriter, r *http.Request, req 
 	}
 	out := newSSEWriter(w, ping)
 	defer out.Close()
-	convertStream(resp.Body, newStreamer(out))
+	var output convert.Output
+	convertStream(resp.Body, outputTap{newStreamer(out), &output})
+	if items, ok := output.Items(); ok && remember {
+		s.replay.remember(req.APIKeyID, end, items)
+	}
+}
+
+// outputTap 把流式事件另交给 output 收集上游的原始输出（补回推理用）。
+type outputTap struct {
+	streamConverter
+	output *convert.Output
+}
+
+func (t outputTap) Event(data []byte) {
+	t.output.Event(data)
+	t.streamConverter.Event(data)
 }
 
 // convertStream 逐行读执行层的 SSE，把每个 data 交给转换器；读完调 Finish，上游中途出错（太久没数据被断开、推来错误

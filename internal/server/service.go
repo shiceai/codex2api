@@ -57,6 +57,8 @@ type Service struct {
 	quotaAlertMu sync.Mutex
 	// planAlertMu 让订阅快到期的检查（见 planalert.go）一次只跑一个，免得同一次到期发两次。
 	planAlertMu sync.Mutex
+	// replay 记下 Chat、Anthropic 回复的上游原始输出，下一轮换回去（见 replay.go）。
+	replay *replayCache
 	// aliases 是生效的模型别名规则（见 modelalias.go），零值可用。
 	aliases modelAliases
 	// hidden 是对外模型列表里隐藏的模型（见 modellist.go），零值可用。
@@ -118,6 +120,7 @@ func NewService(ctx context.Context, cfg config.Config, st *store.Store, enc *cr
 		build:    readBuildInfo(cfg.Version),
 		upgrade:  upg,
 		notifier: notify.New(st, enc),
+		replay:   newReplayCache(),
 
 		trusted:    trusted,
 		adminAllow: adminAllow,

@@ -58,7 +58,7 @@ ships with an admin console. It belongs to the same family as [AGY2API](https://
   (`model_catalog_url`) and runs each model with the upstream's own capabilities
 - **Chat Completions and Anthropic Messages**: converted to Responses for the upstream, with tool use, images, files, thinking and
   structured output; Anthropic effort and thinking budgets map to the upstream's reasoning levels, thinking blocks round-trip with
-  their signatures, and `count_tokens` is available
+  their signatures, and `count_tokens` is available; in multi-turn conversations the gateway restores the previous turns' reasoning
 - **Image generation**: `/v1/images/generations` and `/v1/images/edits` (JSON or multipart form), sent only to paid accounts
   that can generate images, with the official image models in the model list; the Codex CLI's image tool works through the
   gateway, and its images stay on the conversation's account
