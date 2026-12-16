@@ -17,6 +17,7 @@ export const resultLabels: Record<string, string> = {
   client_error: '请求错误',
   invalid_request: '请求格式不对',
   request_too_large: '请求体太大',
+  input_too_large: '输入超长',
   no_account: '无可用账号',
   model_not_found: '模型不存在',
   canceled: '客户端取消',

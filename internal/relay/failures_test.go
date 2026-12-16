@@ -98,7 +98,7 @@ func TestFailureSources(t *testing.T) {
 		string(upstream.KindForbidden), string(upstream.KindQuotaExhausted),
 		string(upstream.KindRateLimit), string(upstream.KindModelCapacity), string(upstream.KindServerError), string(upstream.KindClientError),
 		KindNoAccount, KindModelNotFound, KindCanceled, KindTransport, KindProxy, KindKeyQuota, KindKeyConcurrency, KindKeyRate, KindModelNotAllowed,
-		KindInvalidRequest, KindRequestTooLarge, KindPoolPaused, KindStreamIdle, string(mockupstream.KindUnsupported),
+		KindInvalidRequest, KindRequestTooLarge, KindInputTooLarge, KindPoolPaused, KindStreamIdle, string(mockupstream.KindUnsupported),
 	}
 	for _, k := range kinds {
 		if r.FailureSource(k) == "" {

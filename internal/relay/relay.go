@@ -536,7 +536,7 @@ func (r *Relay) check(ctx context.Context, req Request, start time.Time) *Error 
 // 读完上游的整个响应才返回，之前的读取失败也换号；没有能生图的账号时返回 403。
 //
 // API Key 设了并发、每分钟请求数上限时先取 Key 的执行名额（见 keylimit.go），取不到时返回 429；名额在 Response.Close
-// 或失败返回时归还。
+// 或失败返回时归还。一条用户消息的文字超过适配给的上限时不选号、不发上游，返回 400（见 inputlimit.go）。
 func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 	start := time.Now()
 	// 封禁后全池暂停中：不选号，直接拒绝。
@@ -545,6 +545,9 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 	}
 	cfg := r.config() // 整个请求（含换号重试）用同一份配置
 	if err := r.check(ctx, req, start); err != nil {
+		return nil, err
+	}
+	if err := r.checkInput(ctx, req, start); err != nil {
 		return nil, err
 	}
 	release, keyWait, rej, err := r.keyLimits.admit(ctx, req.APIKeyID, req.KeyLimits, cfg.policy.KeyQueue, cfg.policy.KeyQueueWait)

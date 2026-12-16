@@ -41,6 +41,7 @@ var (
 	_ upstream.ProxySpecifier = (*Adapter)(nil)
 	_ upstream.VersionChecker = (*Adapter)(nil)
 	_ upstream.ResetCrediter  = (*Adapter)(nil)
+	_ upstream.InputLimiter   = (*Adapter)(nil)
 )
 
 // mockDocument 是带代理的凭据写法：{"token":"…","proxy":"http://…"}，proxy 为空串表示直连，没有这个字段表示没指定。
@@ -164,6 +165,9 @@ func (a *Adapter) Plans() []upstream.Plan {
 		{ID: PlanMax, Name: "Mock Max", Group: "模拟", Codes: []string{"ultra"}, Concurrency: 10, Legacy: "ultra"},
 	}
 }
+
+// MaxInputChars 是一条用户消息的文字上限，同 Codex 官方客户端（1 << 20）。
+func (a *Adapter) MaxInputChars() int { return 1 << 20 }
 
 // Kinds 列出假上游特有的失败分类。
 func (a *Adapter) Kinds() []upstream.Kind { return []upstream.Kind{KindUnsupported} }

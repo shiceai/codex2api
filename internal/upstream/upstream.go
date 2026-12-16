@@ -228,6 +228,13 @@ type Pinger interface {
 	PingURL() string
 }
 
+// InputLimiter 是适配可以另外实现的接口：官方客户端在本地拦下太长的用户输入、不发给上游。通用层在选号前照样拦下
+// （返回和上游拒绝超长输入时一样的错误），上游不会收到官方客户端发不出的请求。不实现时不拦。
+type InputLimiter interface {
+	// MaxInputChars 是一条用户消息的文字最多多少字符（按 Unicode 字符数，图片、文件不算），0 表示不限。
+	MaxInputChars() int
+}
+
 // VersionChecker 是适配可以另外实现的接口：请求里声明的官方客户端版本跟着官方的最新版走。通用层在后台定时调用
 // CheckVersion（运维页的"官方版本检查"任务，也能手动运行），查过后把 ClientVersion 落库，下次启动时交给 UseVersion，
 // 不用等查到才换回来。不实现时没有这个任务。
