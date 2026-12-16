@@ -208,7 +208,7 @@ const availability = computed(() => {
             <InfoPopover label="今日趋势">
               <p>今天每小时一根柱子（耗时是每小时一个点），悬停或点按看这一小时的明细。</p>
               <p>Token：缓存读取是输入里命中缓存的部分，推理是模型思考用的 Token。</p>
-              <p>耗时只算成功的请求；首字时间只有流式请求有。</p>
+              <p>耗时只算成功的请求；首字是上游开始响应的时间，不含模型思考。</p>
             </InfoPopover>
           </CardTitle>
           <CardAction><SegmentedControl v-model="trendMode" :options="trendModes" label="指标" hide-label /></CardAction>

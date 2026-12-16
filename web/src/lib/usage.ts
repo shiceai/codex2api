@@ -95,15 +95,22 @@ export function isOK(code: number): boolean {
   return code >= 200 && code < 300
 }
 
-// 快、一般、慢三档的颜色，速率和等待（见 waitOf）共用。
+// 快、一般、慢三档的颜色，速率和首字（见 waitOf）共用。
 const toneFast = 'text-emerald-700 dark:text-emerald-400'
 const toneFair = 'text-amber-700 dark:text-amber-400'
 const toneSlow = 'text-red-600 dark:text-red-400'
 
-// 速率 = (输出 + 推理) ÷ 总耗时，即整个请求的实际吞吐（含排队和首字前的时间）。不用"总耗时 − 首字"：上游常把
-// 流式回复憋到最后一次发完（首字几乎等于总耗时），分母只剩几毫秒，会算出几千甚至上百万 tok/s。
-// 按快慢上色：≥ 30 tok/s 绿，10～30 橙，< 10 红。输出加推理不足 20 个 token 时不评价（输出太短，速率主要被
-// 固定开销拉低），显示灰色。出错、没有输出或生图时不算。
+// 首字 = 从网关收到请求到上游开始响应（HTTP 的响应头、WebSocket 的第一个事件），含排队、选号和建连，不含模型思考和
+// 生成，流式、非流式都有。新记录的 first_token_ms 就是它；老记录的 first_token_ms 是第一个输出（只有流式有），
+// 先用详情里记的上游响应时间，两者都没有（没发到上游）时为 null。
+export function firstTokenOf(r: UsageRecord): number | null {
+  return r.detail?.timings?.header_ms ?? r.first_token_ms ?? null
+}
+
+// 速率 = (输出 + 推理) ÷ 生成用时，生成用时 = 总耗时 − 首字：上游开始响应以后每秒的输出（含思考），不含排队、建连和
+// 上游开始响应前的等待。首字在生成开始前就到（不是第一个输出），上游把流式回复憋到最后一起发时分母也不会只剩几毫秒。
+// 没有首字（没发到上游的老记录）时用总耗时。按快慢上色：≥ 30 tok/s 绿，10～30 橙，< 10 红。输出加推理不足 20 个
+// token 时不评价（输出太短，速率主要被固定开销拉低），显示灰色。出错、没有输出或生图时不算。ms 是分母。
 const rateFast = 30
 const rateSlow = 10
 const rateMinTokens = 20
@@ -111,39 +118,37 @@ export interface Rate {
   text: string
   tone: string
   note: string
+  ms: number
 }
 export function rateOf(r: UsageRecord): Rate {
   const tokens = r.output_tokens + (r.thoughts_tokens ?? 0)
-  const ms = r.latency_ms
+  const first = firstTokenOf(r)
+  const ms = first != null && r.latency_ms > first ? r.latency_ms - first : r.latency_ms
   // 生图的输出是图片，按 token 算的速率没有意义。
-  if (!isOK(r.status_code) || tokens <= 0 || ms <= 0 || r.protocol === 'openai_images') return { text: '—', tone: 'text-muted-foreground', note: '' }
+  if (!isOK(r.status_code) || tokens <= 0 || ms <= 0 || r.protocol === 'openai_images') return { text: '—', tone: 'text-muted-foreground', note: '', ms }
   const v = (tokens / ms) * 1000
   const text = `${v >= 100 ? Math.round(v) : v.toFixed(1)} tok/s`
-  if (tokens < rateMinTokens) return { text, tone: 'text-muted-foreground', note: `输出太少（${tokens} 个 token），速率不具参考性` }
-  if (v >= rateFast) return { text, tone: toneFast, note: `快（≥ ${rateFast} tok/s）` }
-  if (v >= rateSlow) return { text, tone: toneFair, note: `一般（${rateSlow}～${rateFast} tok/s）` }
-  return { text, tone: toneSlow, note: `慢（< ${rateSlow} tok/s）` }
+  if (tokens < rateMinTokens) return { text, tone: 'text-muted-foreground', note: `输出太少（${tokens} 个 token），速率不具参考性`, ms }
+  if (v >= rateFast) return { text, tone: toneFast, note: `快（≥ ${rateFast} tok/s）`, ms }
+  if (v >= rateSlow) return { text, tone: toneFair, note: `一般（${rateSlow}～${rateFast} tok/s）`, ms }
+  return { text, tone: toneSlow, note: `慢（< ${rateSlow} tok/s）`, ms }
 }
 
-// 等待：客户端等到第一个字的时间。流式看首字，非流式看总耗时（整段生成完才返回）；流式的总耗时主要看输出长短，
-// 由速率评价，不在这里。按快慢上色：≤ 5 秒绿，5～10 秒橙，> 10 秒红。只看成功的请求（生图除外），其余 tone 为空、不上色。
-// stream 表示看的是首字（有首字时间）。
-const waitFast = 5_000
-const waitSlow = 10_000
+// 首字按快慢上色：≤ 2 秒绿，2～5 秒橙，> 5 秒红。只看成功的请求（生图除外），其余 tone 为空、不上色；总耗时主要看
+// 输出长短，由速率评价，不上色。
+const waitFast = 2_000
+const waitSlow = 5_000
 export interface Wait {
-  stream: boolean
   tone: string
   note: string
 }
 export function waitOf(r: UsageRecord): Wait {
-  const stream = r.first_token_ms != null
+  const ms = firstTokenOf(r)
   // 生图本来就要几十秒，不按快慢上色。
-  if (!isOK(r.status_code) || r.protocol === 'openai_images') return { stream, tone: '', note: '' }
-  const ms = r.first_token_ms ?? r.latency_ms
-  const by = stream ? '按首字' : '按总耗时'
-  if (ms <= waitFast) return { stream, tone: toneFast, note: `${by}：快（≤ 5 秒）` }
-  if (ms <= waitSlow) return { stream, tone: toneFair, note: `${by}：一般（5～10 秒）` }
-  return { stream, tone: toneSlow, note: `${by}：慢（> 10 秒）` }
+  if (ms == null || !isOK(r.status_code) || r.protocol === 'openai_images') return { tone: '', note: '' }
+  if (ms <= waitFast) return { tone: toneFast, note: '快（≤ 2 秒）' }
+  if (ms <= waitSlow) return { tone: toneFair, note: '一般（2～5 秒）' }
+  return { tone: toneSlow, note: '慢（> 5 秒）' }
 }
 
 // 管理端的账号检测记进用量时密钥 ID 为 0（真实的 Key 从 1 开始），显示为"账号检测"。

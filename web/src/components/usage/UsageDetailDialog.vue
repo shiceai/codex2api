@@ -8,6 +8,7 @@ import { fmtBytes, fmtDuration, fmtNum, fmtSpan, fmtTime } from '@/lib/utils'
 import {
   affinityText,
   clientWS,
+  firstTokenOf,
   PROBE_KEY_ID,
   PROBE_KEY_LABEL,
   protocolLabel,
@@ -61,9 +62,10 @@ const stats = computed(() => {
   if (!r) return []
   const rate = rateOf(r)
   const wait = waitOf(r)
+  const first = firstTokenOf(r)
   return [
-    { label: '总耗时', value: fmtDuration(r.latency_ms), ...(wait.stream ? {} : { tone: wait.tone, note: wait.note }) },
-    { label: '首字', value: r.first_token_ms != null ? fmtDuration(r.first_token_ms) : '—', ...(wait.stream ? { tone: wait.tone, note: wait.note } : {}) },
+    { label: '总耗时', value: fmtDuration(r.latency_ms) },
+    { label: '首字', value: first != null ? fmtDuration(first) : '—', tone: wait.tone, note: wait.note },
     { label: 'Token', value: fmtNum(r.total_tokens) },
     { label: '速率', value: rate.text, tone: rate.tone, note: rate.note },
     { label: '费用', value: fmtCost(r.cost_nanos) },

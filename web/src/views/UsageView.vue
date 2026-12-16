@@ -30,7 +30,7 @@ import UsageDetailDialog from '@/components/usage/UsageDetailDialog.vue'
 import UsageStatus from '@/components/usage/UsageStatus.vue'
 import UsageSearch from '@/components/usage/UsageSearch.vue'
 import UsageStatCards from '@/components/usage/UsageStatCards.vue'
-import { PROBE_KEY_ID, PROBE_KEY_LABEL, protocolLabel, rateOf, reasoningClass, reasoningText, uaShort, waitOf } from '@/lib/usage'
+import { firstTokenOf, PROBE_KEY_ID, PROBE_KEY_LABEL, protocolLabel, rateOf, reasoningClass, reasoningText, uaShort, waitOf } from '@/lib/usage'
 
 type RangeKey = 'today' | 'yesterday' | '1h' | '24h' | '7d' | '30d'
 type Dimension = 'model' | 'account' | 'apiKey'
@@ -59,7 +59,7 @@ const columnDefs: ColumnDef[] = [
   { key: 'token', label: 'Token', defaultVisible: true },
   // 按官方价估算，悬停看算式（设了下游倍率时算式里有下游计费）。
   { key: 'cost', label: '费用', defaultVisible: true },
-  // 流式显示"首字 / 总耗时"，非流式只有总耗时。
+  // 显示"首字 / 总耗时"（首字是上游开始响应的时间，见 firstTokenOf），没发到上游的只有总耗时。
   { key: 'latency', label: '耗时', defaultVisible: true },
   { key: 'rate', label: '速率', defaultVisible: true },
   { key: 'account', label: '账号', defaultVisible: true },
@@ -405,7 +405,7 @@ const protocolOptions = [
             <span v-if="r.cost_nanos != null" class="inline-flex items-center gap-1">
               <Globe v-if="r.web_search_calls > 0" class="size-3" aria-label="含联网搜索费" />{{ fmtCost(r.cost_nanos) }}
             </span>
-            <span>耗时 <template v-if="r.first_token_ms != null"><span :class="waitOf(r).tone">{{ fmtDuration(r.first_token_ms) }}</span> / </template><span :class="!waitOf(r).stream && waitOf(r).tone">{{ fmtDuration(r.latency_ms) }}</span></span>
+            <span>耗时 <template v-if="firstTokenOf(r) != null"><span :class="waitOf(r).tone">{{ fmtDuration(firstTokenOf(r)!) }}</span> / </template>{{ fmtDuration(r.latency_ms) }}</span>
             <span :class="rateOf(r).tone">{{ rateOf(r).text }}</span>
             <button type="button" class="ml-auto text-foreground underline-offset-2 hover:underline" @click="detailId = r.id">详情</button>
           </div>
@@ -431,13 +431,13 @@ const protocolOptions = [
                   <TooltipTrigger as-child>
                     <span class="cursor-help border-b border-dashed border-muted-foreground/40">{{ labelOf[key] }}</span>
                   </TooltipTrigger>
-                  <TooltipContent>流式：首字 / 总耗时；非流式：总耗时</TooltipContent>
+                  <TooltipContent>首字 / 总耗时，首字是上游开始响应的时间，不含思考</TooltipContent>
                 </Tooltip>
                 <Tooltip v-else-if="key === 'rate'">
                   <TooltipTrigger as-child>
                     <span class="cursor-help border-b border-dashed border-muted-foreground/40">{{ labelOf[key] }}</span>
                   </TooltipTrigger>
-                  <TooltipContent>(输出 + 推理) ÷ 总耗时，含首字前的时间</TooltipContent>
+                  <TooltipContent>(输出 + 推理) ÷ 生成用时（总耗时 − 首字）</TooltipContent>
                 </Tooltip>
                 <template v-else>{{ labelOf[key] }}</template>
               </TableHead>
@@ -552,12 +552,12 @@ const protocolOptions = [
                   <TooltipContent v-if="r.user_agent" class="max-w-96 break-all">{{ r.user_agent }}</TooltipContent>
                 </Tooltip>
 
-                <!-- 耗时：流式在总耗时前面带上首字，总耗时始终在右边对齐；客户端等到第一个字的时间（流式首字、非流式总耗时）
-                     按快慢上色（见 waitOf），出错的首字照旧灰色；悬停看各阶段明细 -->
+                <!-- 耗时：总耗时前面带上首字（上游开始响应），总耗时始终在右边对齐；首字按快慢上色（见 waitOf），
+                     出错的首字照旧灰色，总耗时不上色（输出长短由速率评价）；悬停看各阶段明细 -->
                 <HoverCard v-else-if="key === 'latency'" :open-delay="150" :close-delay="80">
                   <HoverCardTrigger as-child>
                     <span tabindex="0" class="cursor-default border-b border-dashed border-muted-foreground/40 outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring/50">
-                      <template v-if="r.first_token_ms != null"><span :class="waitOf(r).tone || 'text-muted-foreground'">{{ fmtDuration(r.first_token_ms) }}</span><span class="text-muted-foreground"> / </span></template><span :class="!waitOf(r).stream && waitOf(r).tone">{{ fmtDuration(r.latency_ms) }}</span>
+                      <template v-if="firstTokenOf(r) != null"><span :class="waitOf(r).tone || 'text-muted-foreground'">{{ fmtDuration(firstTokenOf(r)!) }}</span><span class="text-muted-foreground"> / </span></template><span>{{ fmtDuration(r.latency_ms) }}</span>
                     </span>
                   </HoverCardTrigger>
                   <HoverCardContent align="end" class="w-60">
@@ -570,7 +570,7 @@ const protocolOptions = [
                     <span :class="cn('cursor-default', rateOf(r).tone)">{{ rateOf(r).text }}</span>
                   </TooltipTrigger>
                   <TooltipContent class="block">
-                    <div>(输出 + 推理) ÷ 总耗时 {{ fmtDuration(r.latency_ms) }}</div>
+                    <div>(输出 + 推理) ÷ 生成用时 {{ fmtDuration(rateOf(r).ms) }}</div>
                     <div v-if="rateOf(r).note">{{ rateOf(r).note }}</div>
                   </TooltipContent>
                 </Tooltip>

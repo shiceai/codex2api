@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { UsageLog } from '@/api/client'
-import { waitOf } from '@/lib/usage'
+import { firstTokenOf, waitOf } from '@/lib/usage'
 import { fmtDuration } from '@/lib/utils'
 
-// 一条用量的耗时明细：上游自报的处理时长、请求阶段（首个输出、正文、完成）、传输阶段（Key 排队、等冷却、选号、取令牌、
-// 连接、请求发出、响应头、首个上游帧、流式的上游最长空闲、并发占用）。客户端等到第一个字的时间（流式首字、非流式总耗时）
-// 按快慢上色，档位写在请求阶段下面。耗时悬浮和详情弹窗共用。老记录没有详情时只有首字和总耗时。
+// 一条用量的耗时明细：上游自报的处理时长、请求阶段（首字即上游开始响应、首个输出、生成、总耗时）、传输阶段（Key 排队、
+// 等冷却、选号、取令牌、连接、请求发出、首个上游帧、流式的上游最长空闲、并发占用）。首字按快慢上色，档位写在请求阶段
+// 下面。耗时悬浮和详情弹窗共用。老记录没有详情时只有首字和总耗时。
 const props = defineProps<{ record: UsageLog }>()
 
 interface Row {
@@ -35,13 +35,13 @@ const sections = computed<Section[]>(() => {
     })
   }
   const req: Row[] = []
-  if (r.first_token_ms != null) req.push({ label: '首个输出等待', value: fmtDuration(r.first_token_ms), tone: wait.tone })
-  if (r.first_token_ms != null && t?.first_text_ms != null) {
-    req.push({ label: '首个输出到正文', value: fmtDuration(Math.max(0, t.first_text_ms - r.first_token_ms)) })
-  }
-  if (t?.first_text_ms != null) req.push({ label: '正文到完成', value: fmtDuration(Math.max(0, r.latency_ms - t.first_text_ms)) })
-  req.push({ label: '总耗时', value: fmtDuration(r.latency_ms), strong: true, tone: wait.stream ? '' : wait.tone })
-  out.push({ title: '请求阶段', source: '本地', rows: req, note: wait.note })
+  const first = firstTokenOf(r)
+  if (first != null) req.push({ label: '首字（上游开始响应）', value: fmtDuration(first), tone: wait.tone })
+  // 首个输出：第一个增量（含思考摘要），推理模型要先想一会儿，是客户端实际等到内容的时间。
+  if (t?.first_text_ms != null) req.push({ label: '首个输出', value: fmtDuration(t.first_text_ms) })
+  if (first != null) req.push({ label: '生成', value: fmtDuration(Math.max(0, r.latency_ms - first)) })
+  req.push({ label: '总耗时', value: fmtDuration(r.latency_ms), strong: true })
+  out.push({ title: '请求阶段', source: '本地', rows: req, note: wait.note && `首字${wait.note}` })
   if (t) {
     const tr: Row[] = []
     if (t.key_wait_ms != null) tr.push({ label: '密钥排队', value: fmtDuration(t.key_wait_ms) })
@@ -52,7 +52,6 @@ const sections = computed<Section[]>(() => {
       tr.push({ label: '上游连接', value: t.conn_reused ? '复用' : `新建 ${fmtDuration(t.conn_ms ?? 0)}` })
     }
     if (t.sent_ms != null) tr.push({ label: '请求发出', value: fmtDuration(t.sent_ms) })
-    if (t.header_ms != null) tr.push({ label: '上游响应头', value: fmtDuration(t.header_ms) })
     if (t.first_event_ms != null) tr.push({ label: '首个上游帧', value: fmtDuration(t.first_event_ms) })
     if (t.max_gap_ms != null) tr.push({ label: '上游最长空闲', value: fmtDuration(t.max_gap_ms) })
     const slot = r.detail?.slot
