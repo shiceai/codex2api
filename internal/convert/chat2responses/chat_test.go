@@ -91,6 +91,36 @@ func TestConvertRequestEncryptedReasoning(t *testing.T) {
 	}
 }
 
+// reasoning_effort 模型不支持时往下取最近的一档，没有更低的再往上取；不知道档位、模型支持时原样给。none 换成 low 后
+// 和 low 一样要思考摘要和加密推理。
+func TestConvertRequestSupportedEffort(t *testing.T) {
+	astra := []string{"low", "medium", "high", "xhigh", "max"}
+	for _, c := range []struct {
+		effort    string
+		supported []string
+		want      string
+		reasoning string
+	}{
+		{"none", astra, "low", `{"effort":"low","summary":"auto"}`},
+		{"minimal", astra, "low", `{"effort":"low","summary":"auto"}`},
+		{"max", []string{"none", "low", "medium", "high"}, "high", `{"effort":"high","summary":"auto"}`},
+		{"minimal", []string{"none", "low", "medium"}, "none", `{"effort":"none"}`},
+		{"none", []string{"none", "low"}, "none", `{"effort":"none"}`},
+		{"none", nil, "none", `{"effort":"none"}`},
+		{"turbo", astra, "turbo", `{"effort":"turbo","summary":"auto"}`},
+	} {
+		got, err := ConvertRequest([]byte(`{"model":"m","reasoning_effort":"`+c.effort+`","messages":[{"role":"user","content":"hi"}]}`),
+			Options{Efforts: c.supported})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := decode(t, got.Body)
+		if got.Effort != c.want || compact(t, body["reasoning"]) != c.reasoning || (body["include"] == nil) != (c.want == "none") {
+			t.Errorf("%q in %v：%q %s", c.effort, c.supported, got.Effort, got.Body)
+		}
+	}
+}
+
 // 请求体没有 prompt_cache_key 时用选项里的（会话头），有时以请求体为准；Converted.PromptCacheKey 只取请求体的。
 func TestConvertRequestPromptCacheKey(t *testing.T) {
 	c, err := ConvertRequest([]byte(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`), Options{PromptCacheKey: "sess"})

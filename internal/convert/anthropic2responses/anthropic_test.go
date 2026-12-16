@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/shiceai/codex2api/internal/convert"
 )
 
 func decode(t *testing.T, raw []byte) map[string]any {
@@ -141,7 +143,7 @@ func TestSupportedEffort(t *testing.T) {
 		{"high", []string{"minimal", "turbo"}, "high"},
 		{"", []string{"low"}, ""},
 	} {
-		if got := supportedEffort(c.effort, c.supported); got != c.want {
+		if got := convert.SupportedEffort(c.effort, efforts, c.supported); got != c.want {
 			t.Errorf("%q in %v: got %q want %q", c.effort, c.supported, got, c.want)
 		}
 	}

@@ -218,8 +218,8 @@ resp = client.responses.create(model="gpt-5.6-luna", input="Hello")
 print(resp.output_text)
 ```
 
-- Chat Completions (`client.chat.completions.create`) works too: set reasoning with `reasoning_effort`, and the reasoning summary
-  is in `reasoning_content`; see the [API reference](docs/api.md#openai-chat-completions) for the conversion rules.
+- Chat Completions (`client.chat.completions.create`) works too: set reasoning with `reasoning_effort` (a level the model does not
+  support falls back to the nearest one), and the reasoning summary is in `reasoning_content`; see the [API reference](docs/api.md#openai-chat-completions) for the conversion rules.
 - Responses is stateless only: send the full conversation every turn (`store: false`); over a WebSocket connection,
   `previous_response_id` can continue the previous response on that connection.
 - The upstream does not accept parameters such as `max_output_tokens` and `temperature`, so they have no effect; requests with the

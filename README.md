@@ -189,8 +189,8 @@ resp = client.responses.create(model="gpt-5.6-luna", input="你好")
 print(resp.output_text)
 ```
 
-- Chat Completions（`client.chat.completions.create`）也能用：思考强度用 `reasoning_effort`，思考摘要在 `reasoning_content`；
-  转换规则见[接口说明](docs/api.md#openai-chat-completions)。
+- Chat Completions（`client.chat.completions.create`）也能用：思考强度用 `reasoning_effort`（模型不支持的档位按最近的一档），
+  思考摘要在 `reasoning_content`；转换规则见[接口说明](docs/api.md#openai-chat-completions)。
 - Responses 只支持无状态的用法：每轮带上完整对话（`store: false`），经 WebSocket 连接时可以用 `previous_response_id`
   接着这条连接上的上一个响应。
 - `max_output_tokens`、`temperature` 等参数上游不收，不生效；同一对话带同一个 `prompt_cache_key` 时优先用同一账号。

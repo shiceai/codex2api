@@ -135,7 +135,7 @@ func ConvertRequest(raw []byte, opts Options) (*Converted, error) {
 	}
 	c := &Converted{Model: in.Model, Stream: in.Stream, names: map[string]string{}}
 	c.Effort, c.Thinking = effortOf(&in)
-	c.Effort = supportedEffort(c.Effort, opts.Efforts)
+	c.Effort = convert.SupportedEffort(c.Effort, efforts, opts.Efforts)
 
 	items := make([]any, 0, len(in.Messages)+1)
 	system, err := systemParts(in.System)
@@ -248,26 +248,6 @@ func effortOf(in *request) (effort string, thinking bool) {
 		}
 	}
 	return effort, false
-}
-
-// supportedEffort 把强度换成模型支持的档位（supported 从低到高）：支持或不知道（supported 为空、没有认得的档位）
-// 时原样返回；不支持时往下取最近的一档，没有更低的再往上取。只在 efforts 的档位里取，不会换成 ultra 这类特殊档位。
-func supportedEffort(effort string, supported []string) string {
-	i := slices.Index(efforts, effort)
-	if i < 0 || len(supported) == 0 || slices.Contains(supported, effort) {
-		return effort
-	}
-	for j := i - 1; j >= 0; j-- {
-		if slices.Contains(supported, efforts[j]) {
-			return efforts[j]
-		}
-	}
-	for j := i + 1; j < len(efforts); j++ {
-		if slices.Contains(supported, efforts[j]) {
-			return efforts[j]
-		}
-	}
-	return effort
 }
 
 // systemParts 把 system（顶层的，或 messages 里 system 角色的内容：字符串或文字块数组）转成 input_text，去掉 Claude Code

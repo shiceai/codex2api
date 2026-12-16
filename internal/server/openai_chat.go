@@ -3,7 +3,10 @@ package server
 import (
 	"io"
 	"net/http"
+	"strings"
 	"time"
+
+	"github.com/tidwall/gjson"
 
 	"github.com/shiceai/codex2api/internal/convert/chat2responses"
 )
@@ -19,13 +22,16 @@ func (s *Service) handleChatCompletions(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	session, _ := clientSession(r)
-	c, err := chat2responses.ConvertRequest(body, chat2responses.Options{PromptCacheKey: session})
+	// reasoning_effort 按目标模型支持的档位换，档位来自号池里的模型目录（目录还没有这个模型时不换）
+	model := s.resolveModel(strings.TrimSpace(gjson.GetBytes(body, "model").String()))
+	info, _ := s.relay.ModelInfo(model)
+	c, err := chat2responses.ConvertRequest(body, chat2responses.Options{PromptCacheKey: session, Efforts: info.Efforts})
 	if err != nil {
 		inboundError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
 	req := inboundRequest(r, c.Model, c.Stream)
-	req.Body, req.Model, req.Reasoning = c.Body, s.resolveModel(c.Model), c.Effort
+	req.Body, req.Model, req.Reasoning = c.Body, model, c.Effort
 	withServiceTier(&req)
 	withPromptCacheKey(&req, c.PromptCacheKey)
 	s.generateConverted(w, r, req, start,

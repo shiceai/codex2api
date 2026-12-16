@@ -31,7 +31,13 @@ type Options struct {
 	// PromptCacheKey 是请求体里没有 prompt_cache_key 时带上的缓存路由键（一般是请求头里的会话标识），同一对话的请求
 	// 带同一个，上游能命中之前的缓存。为空时不带。
 	PromptCacheKey string
+	// Efforts 是目标模型支持的推理强度档位（从低到高，见 upstream.Model.Efforts），为空时不知道、要什么给什么。
+	// reasoning_effort 模型不支持时往下取最近的一档，没有更低的再往上取（如只从 low 起的模型收到 none 时用 low）。
+	Efforts []string
 }
+
+// efforts 是 reasoning_effort 的档位，从低到高；和上游（Codex）的档位同名。
+var efforts = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
 
 // request 是 Chat Completions 请求里转换要用的字段，其余的不认（忽略）。
 type request struct {
@@ -134,7 +140,7 @@ type tool struct {
 //   - system、developer 消息转成 developer 消息，user 的文字、图片、文件转成 input_*，assistant 的正文转成
 //     output_text，工具调用和 tool 消息转成 function_call、function_call_output（custom 工具对应 custom_*）；
 //   - tools、tool_choice、parallel_tool_calls 改成 Responses 的写法，web_search_options 转成联网搜索工具；
-//   - response_format、verbosity 转成 text，reasoning_effort 转成 reasoning（并要思考摘要，转回 reasoning_content；
+//   - response_format、verbosity 转成 text，reasoning_effort 按模型支持的档位转成 reasoning（并要思考摘要，转回 reasoning_content；
 //     另要加密推理，下一轮补回推理用，见 convert.Replay）；
 //   - 输出上限、采样参数等同义字段照搬（上游不收的由上游适配去掉）。
 //
@@ -185,7 +191,7 @@ func ConvertRequest(raw []byte, opts Options) (*Converted, error) {
 		body["parallel_tool_calls"] = *in.ParallelToolCalls
 	}
 
-	effort := strings.TrimSpace(in.ReasoningEffort)
+	effort := convert.SupportedEffort(strings.TrimSpace(in.ReasoningEffort), efforts, opts.Efforts)
 	reasoning := map[string]any{}
 	if effort != "" {
 		reasoning["effort"] = effort

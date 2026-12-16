@@ -152,7 +152,8 @@
 - **不支持**：`n` 大于 1、音频输入和输出、旧的 `functions`、`function_call` 写法，返回 400。
 - **工具**：`function`、`custom` 工具照转（参数定义整理同 Anthropic Messages），`web_search_options` 转成上游的联网搜索；
   `tool_choice`、`parallel_tool_calls` 照转。
-- **思考**：`reasoning_effort` 换成推理强度（不写时用上游的默认强度），思考摘要放在 `reasoning_content`。
+- **思考**：`reasoning_effort` 换成推理强度（不写时用上游的默认强度），思考摘要放在 `reasoning_content`。模型不支持这一档时
+  （按模型目录里的档位）往下取最近的一档，没有更低的再往上取，例如从 low 起的模型收到 `none` 时用 low。
 - **多轮对话的推理**（Chat Completions 和 Anthropic Messages）：网关记下每次回复时上游的原始输出（含加密的推理），客户端
   下一轮带回这条回复时换回去，上游能接着之前的推理，同一条上游 WebSocket 连接上也能增量续接。只在前面的对话和生成这条
   回复时一字不差、回复的正文和工具调用也对得上时才换：改过、删过前面的消息就不换（换了上游也会删掉）。记录按 API Key

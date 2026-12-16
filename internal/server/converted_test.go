@@ -199,6 +199,29 @@ func TestMessagesEffortFollowsModelLevels(t *testing.T) {
 	}
 }
 
+// Chat Completions 的 reasoning_effort 模型不支持时同样按模型目录换档：mock-standard 从 low 起，none 换成 low。
+func TestChatEffortFollowsModelLevels(t *testing.T) {
+	up := mockupstream.NewServer()
+	svc, st := newTestServiceWith(t, up)
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	importTestAccount(t, srv, testToken)
+	h := map[string]string{"Authorization": "Bearer " + createTestKey(t, srv, `{"name":"chat"}`)}
+
+	resp := doReq(t, srv, http.MethodPost, "/v1/chat/completions", h, `{"model":"mock-standard","reasoning_effort":"none",
+		"messages":[{"role":"user","content":"hi"}]}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d: %s", resp.StatusCode, readBody(resp))
+	}
+	_ = readBody(resp)
+	if sent := up.LastBody(testToken); sent["reasoning"].(map[string]any)["effort"] != "low" {
+		t.Fatalf("sent body = %v", sent)
+	}
+	if rec := waitUsage(t, st, 1)[0]; rec.Reasoning != "low" {
+		t.Fatalf("usage record = %+v", rec)
+	}
+}
+
 // Anthropic Messages 流式：message_start、thinking 块、text 块、message_delta、message_stop；中途出错时补 error 事件。
 func TestMessagesStream(t *testing.T) {
 	up := mockupstream.NewServer()
