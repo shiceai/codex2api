@@ -487,7 +487,7 @@ function fakeRecord(at: number): UsageRecord {
     : client === 'sdk' && rand() < 0.4 ? 'header' as const : client === 'openai' && rand() < 0.5 ? 'prompt_cache_key' as const : undefined
   const affinitySource = sessionSource ?? ('content' as const)
   const reasoning = client === 'claude_code' ? (m === demoModels.small ? '' : m === demoModels.large ? 'high' : 'medium')
-    : client === 'codex' ? weighted([['medium', 3], ['high', 2]])
+    : client === 'codex' ? weighted([['medium', 6], ['high', 4], ['xhigh', 1], ['max', 1], ['disabled', 1]]) // disabled 是 persistent 档位
     : client === 'sdk' && m !== demoModels.small ? weighted([['', 2], ['adaptive', 2], ['budget:4096', 1]])
     : client === 'openai' && m !== demoModels.small ? weighted([['', 3], ['medium', 1], ['high', 1]]) : ''
   // 连接方式：Codex 多数经 WebSocket 连进来；认得出对话的请求上游多走 WebSocket，多数复用连接，Codex 的历史带条目 ID，

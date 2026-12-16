@@ -83,14 +83,24 @@ export function reasoningText(v: string): string {
   if (n < 0) return '动态'
   return n === 0 ? '不思考' : `预算 ${n.toLocaleString()}`
 }
+// 推理强度的颜色：none、minimal、low 灰，medium 到 max 依次蓝、紫、橙、玫红；persistent（请求里写作 disabled）和 ultra
+// 是长时间工作、自动分派这类特殊模式，不在强弱顺序里，用青色。
+const toneMuted = 'border-border text-muted-foreground'
+const toneSpecial = 'border-teal-500/30 bg-teal-500/10 text-teal-700 dark:text-teal-300'
+const reasoningTones: Record<string, string> = {
+  none: toneMuted,
+  minimal: toneMuted,
+  low: toneMuted,
+  medium: 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+  high: 'border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300',
+  xhigh: 'border-orange-500/30 bg-orange-500/10 text-orange-700 dark:text-orange-300',
+  max: 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300',
+  ultra: toneSpecial,
+  persistent: toneSpecial,
+  disabled: toneSpecial,
+}
 export function reasoningClass(v: string): string {
-  const tones: Record<string, string> = {
-    low: 'border-border text-muted-foreground',
-    medium: 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300',
-    high: 'border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300',
-    xhigh: 'border-orange-500/30 bg-orange-500/10 text-orange-700 dark:text-orange-300',
-  }
-  return tones[v] ?? 'border-border text-foreground'
+  return reasoningTones[v] ?? 'border-border text-foreground'
 }
 
 export function isOK(code: number): boolean {
