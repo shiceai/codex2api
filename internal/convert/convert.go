@@ -1,5 +1,5 @@
-// Package convert 是入站转换的公共部分：读中间格式（OpenAI Responses）的最终响应和流式事件，以及各入站转换都用到的
-// 小工具（工具参数的 JSON Schema 清理、调用 ID 缩短、生成响应 ID）。各入站的转换在按方向命名的子包里
+// Package convert 是入站转换的公共部分：读中间格式（OpenAI Responses）的最终响应和流式事件，补回推理（见 Replay），
+// 以及各入站转换都用到的小工具（工具参数的 JSON Schema 清理、调用 ID 缩短、生成响应 ID）。各入站的转换在按方向命名的子包里
 // （chat2responses、anthropic2responses）。
 package convert
 

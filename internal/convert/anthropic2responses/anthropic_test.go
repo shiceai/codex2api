@@ -193,6 +193,11 @@ func TestConvertSystemMessage(t *testing.T) {
 	if want := "developer:顶层,user:读 note.txt,developer:# Environment,assistant:好,developer:之后的提醒"; strings.Join(got, ",") != want {
 		t.Fatalf("input = %v，应为 %s", got, want)
 	}
+	// 没开思考也要加密思考内容（下一轮补回推理用），但不要思考摘要。
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(c.Body, &top); err != nil || string(top["include"]) != `["reasoning.encrypted_content"]` || top["reasoning"] != nil {
+		t.Errorf("没开思考：include %s reasoning %s", top["include"], top["reasoning"])
+	}
 	if _, err := ConvertRequest([]byte(`{"model":"m","messages":[{"role":"user","content":"hi"},{"role":"system","content":3}]}`), Options{}); err == nil ||
 		!strings.Contains(err.Error(), "messages[1].content") {
 		t.Errorf("system 消息的内容不对时应报出位置：%v", err)

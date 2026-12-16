@@ -134,7 +134,8 @@ type tool struct {
 //   - system、developer 消息转成 developer 消息，user 的文字、图片、文件转成 input_*，assistant 的正文转成
 //     output_text，工具调用和 tool 消息转成 function_call、function_call_output（custom 工具对应 custom_*）；
 //   - tools、tool_choice、parallel_tool_calls 改成 Responses 的写法，web_search_options 转成联网搜索工具；
-//   - response_format、verbosity 转成 text，reasoning_effort 转成 reasoning（并要思考摘要，转回 reasoning_content）；
+//   - response_format、verbosity 转成 text，reasoning_effort 转成 reasoning（并要思考摘要，转回 reasoning_content；
+//     另要加密推理，下一轮补回推理用，见 convert.Replay）；
 //   - 输出上限、采样参数等同义字段照搬（上游不收的由上游适配去掉）。
 //
 // 表达不了的（n 大于 1、音频、旧的 functions 写法）返回错误，由入站回 400。
@@ -191,6 +192,7 @@ func ConvertRequest(raw []byte, opts Options) (*Converted, error) {
 	}
 	if effort != "none" {
 		reasoning["summary"] = "auto"
+		body["include"] = []string{"reasoning.encrypted_content"}
 	}
 	body["reasoning"] = reasoning
 

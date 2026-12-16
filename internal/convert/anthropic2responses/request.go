@@ -118,7 +118,8 @@ const attributionPrefix = "x-anthropic-billing-header:"
 //   - 带签名的 thinking 块转回 reasoning（签名就是之前转出去的加密思考内容，上游能接着之前的思考）；
 //   - 自定义工具转成 function 工具（参数定义整理成上游收的 JSON Schema，超过 64 个字符的工具名缩短，结果里还原），
 //     联网搜索工具转成 web_search，其余服务端工具去掉；
-//   - thinking、output_config.effort 转成推理强度，开了思考时要思考摘要和加密思考内容（转回 thinking 块）；
+//   - thinking、output_config.effort 转成推理强度，要加密思考内容（开了思考时转回 thinking 块的签名，下一轮补回推理也用，
+//     见 convert.Replay），开了思考时另要思考摘要；
 //   - 结构化输出转成 text.format，输出上限、采样参数照搬（上游不收的由上游适配去掉）。
 func ConvertRequest(raw []byte, opts Options) (*Converted, error) {
 	var in request
@@ -178,9 +179,9 @@ func ConvertRequest(raw []byte, opts Options) (*Converted, error) {
 	if c.Effort != "" {
 		reasoning["effort"] = c.Effort
 	}
+	body["include"] = []string{"reasoning.encrypted_content"}
 	if c.Thinking {
 		reasoning["summary"] = "auto"
-		body["include"] = []string{"reasoning.encrypted_content"}
 	}
 	if len(reasoning) > 0 {
 		body["reasoning"] = reasoning

@@ -61,6 +61,7 @@ func TestConvertRequest(t *testing.T) {
 	checks := map[string]string{
 		"tool_choice":         `{"name":"get_weather","type":"function"}`,
 		"reasoning":           `{"effort":"high","summary":"auto"}`,
+		"include":             `["reasoning.encrypted_content"]`,
 		"text":                `{"format":{"name":"out","schema":{"type":"object"},"strict":true,"type":"json_schema"}}`,
 		"max_output_tokens":   `100`,
 		"temperature":         `0.2`,
@@ -72,6 +73,21 @@ func TestConvertRequest(t *testing.T) {
 		if got := compact(t, body[k]); got != want {
 			t.Errorf("%s: got %s want %s", k, got, want)
 		}
+	}
+}
+
+// 不写推理强度时也要思考摘要和加密推理（下一轮补回推理用）；none 时不思考，两样都不要。
+func TestConvertRequestEncryptedReasoning(t *testing.T) {
+	c, err := ConvertRequest([]byte(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := decode(t, c.Body); compact(t, body["include"]) != `["reasoning.encrypted_content"]` || compact(t, body["reasoning"]) != `{"summary":"auto"}` {
+		t.Fatalf("默认强度：%s", c.Body)
+	}
+	c, _ = ConvertRequest([]byte(`{"model":"m","reasoning_effort":"none","messages":[{"role":"user","content":"hi"}]}`), Options{})
+	if body := decode(t, c.Body); body["include"] != nil || compact(t, body["reasoning"]) != `{"effort":"none"}` {
+		t.Fatalf("none：%s", c.Body)
 	}
 }
 
