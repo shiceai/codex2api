@@ -94,6 +94,9 @@ type Relay struct {
 
 	// resetting 是正在用额度重置卡的账号（见 resetcredit.go）：同一个账号一次只用一张。
 	resetting sync.Map
+
+	// quiz 是降智检测的任务（见 quiz.go）。
+	quiz quizRunner
 }
 
 // SetUsageHook 设置每条用量记录排队落库前的回调，只能在开始服务前调用一次。回调在请求路径上同步执行，要快。
@@ -148,8 +151,9 @@ func (r *Relay) Cooldowns() map[int64][]pool.CooldownInfo {
 	return r.pool.Cooldowns()
 }
 
-// Close 停止后台额度和目录刷新、接收用量记录和失败请求正文，等排队的写完；ctx 到期则不再等待。应在 HTTP 服务停止后调用。
+// Close 停止降智检测、后台额度和目录刷新、接收用量记录和失败请求正文，等排队的写完；ctx 到期则不再等待。应在 HTTP 服务停止后调用。
 func (r *Relay) Close(ctx context.Context) error {
+	r.stopQuiz(ctx)
 	r.stopQuotaRefresh(ctx)
 	r.stopWindowOpen(ctx)
 	r.stopResetAuto(ctx)

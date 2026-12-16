@@ -70,12 +70,14 @@ type accountView struct {
 	Profile string `json:"profile"`
 }
 
-// modelView 是账号模型目录里的一个模型：ID、显示名和上下文窗口（输入、输出 token 上限，上游没给时为 0）。
+// modelView 是账号模型目录里的一个模型：ID、显示名、上下文窗口（输入、输出 token 上限，上游没给时为 0）和支持的推理强度
+// （从低到高，上游没给时为空；降智检测选强度用）。
 type modelView struct {
-	ID              string `json:"id"`
-	Name            string `json:"name"`
-	MaxInputTokens  int    `json:"max_input_tokens"`
-	MaxOutputTokens int    `json:"max_output_tokens"`
+	ID              string   `json:"id"`
+	Name            string   `json:"name"`
+	MaxInputTokens  int      `json:"max_input_tokens"`
+	MaxOutputTokens int      `json:"max_output_tokens"`
+	Efforts         []string `json:"efforts,omitempty"`
 }
 
 // accountProxyView 是账号绑定的代理：账号页显示代理名，悬停看出口 IP 和地区（取自最近一次测试）。
@@ -134,7 +136,8 @@ func (s *Service) toAccountViewWith(a *store.Account, snap accountSnapshot) acco
 		if name == "" {
 			name = m.ID
 		}
-		models = append(models, modelView{ID: m.ID, Name: name, MaxInputTokens: m.MaxInputTokens, MaxOutputTokens: m.MaxOutputTokens})
+		models = append(models, modelView{ID: m.ID, Name: name, MaxInputTokens: m.MaxInputTokens, MaxOutputTokens: m.MaxOutputTokens,
+			Efforts: m.Efforts})
 	}
 	cds := make([]cooldownView, 0, len(cooldowns[a.ID]))
 	for _, c := range cooldowns[a.ID] {

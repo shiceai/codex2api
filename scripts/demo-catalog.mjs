@@ -27,6 +27,7 @@ const catalog = {
   // 只留界面用到的字段；额度、套餐由演示后端按每个演示账号生成。
   models: source.models.map((m) => ({
     id: m.id, name: m.name, max_input_tokens: m.max_input_tokens, max_output_tokens: m.max_output_tokens,
+    ...(m.efforts?.length ? { efforts: m.efforts } : {}),
   })),
   // 价格只留官方价：手动价（含按其他模型计价）是这台服务自己的设置，演示后端另有自己的。
   prices: {

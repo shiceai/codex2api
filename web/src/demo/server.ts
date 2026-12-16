@@ -55,6 +55,9 @@ import type {
   ProxyScheme,
   QuotaForecast,
   QuotaWindow,
+  QuizJob,
+  QuizQuestion,
+  QuizResult,
   RetentionSettings,
   RetentionView,
   UsageRequestSummary,
@@ -1243,6 +1246,190 @@ on('POST', '/accounts/recheck-banned', async () => {
     return { id: a.id, email: a.email, result: i === 0 ? 'unbanned' : 'banned', model: catalog.models[0]?.id, status: i === 0 ? 200 : 403 }
   })
   return { results }
+})
+// --- 降智检测 ---
+
+// 演示站不调上游：答题结果按账号编：Dave 推理被压短、常答错（模拟降智），Bob 偶尔推理偏短，Free 新号偶尔限流，其余
+// 基本答对；推理 Token 随推理强度变。每道题 1～3 秒答完，同时最多 3 个账号，同服务端的规则（停用、冷却跳过，限流后
+// 这个账号剩下的题不问，结束时按题写推理 Token 中位数）。
+const CANDY_PROMPT =
+  '不使用任何外部工具回答以下问题：\n\n在一个黑色的袋子里放有三种口味的糖果，每种糖果有两种不同的形状（圆形和五角星形，不同的形状靠手感可以分辨）。' +
+  '现已知不同口味的糖和不同形状的数量统计如下表。参赛者需要在活动前决定摸出的糖果数目，那么，最少取出多少个糖果才能保证手中同时拥有不同形状的' +
+  '苹果味和桃子味的糖？（同时手中有圆形苹果味匹配五角星桃子味糖果，或者有圆形桃子味匹配五角星苹果味糖果都满足要求）\n\n' +
+  '        苹果味  桃子味  西瓜味\n圆形       7      9      8\n五角星形   7      6      4\n'
+const quizBuiltin: QuizQuestion[] = [{ id: 'candy', name: '糖果题', prompt: CANDY_PROMPT, answer: '21', match: 'contains', builtin: true }]
+let quizBank: QuizQuestion[] = []
+const quizQuestions = () => [...quizBuiltin, ...quizBank]
+// quizLog 是各账号的答题记录（新的在前，最多 50 条）。
+const quizLog = new Map<number, QuizResult[]>()
+let quizJob: QuizJob | null = null
+// quizPending 是还没答完的账号：true 正在答，false 排队。
+const quizPending = new Map<number, boolean>()
+let nextQuizId = 1
+const effortScale: Record<string, number> = { low: 0.3, medium: 0.6, high: 1, xhigh: 1.6, max: 2.2 }
+
+function quizAnswer(a: DemoAccount, q: QuizQuestion, model: string, effort: string, at: number, batch: number): QuizResult {
+  const base = Math.round(between(2600, 4200) * (effortScale[effort] ?? 1))
+  const r: QuizResult = {
+    id: nextQuizId++, account_id: a.id, batch_id: batch, created_at: at, question: q.id, question_name: q.name, expected: q.answer, model,
+    effort, outcome: 'correct', input_tokens: between(180, 260), output_tokens: 0, reasoning_tokens: base, duration_ms: between(9000, 38000),
+    request_id: hex(16),
+  }
+  const wrongAnswer = q.id === 'candy' ? weighted([['最少需要取出 17 个。', 2], ['19', 1], ['答案是 22。', 1]]) : '不确定。'
+  if (a.tier === 'free' && rand() < 0.25) {
+    return { ...r, outcome: 'failed', reasoning_tokens: 0, input_tokens: 0, duration_ms: between(300, 900), status: 429, error_kind: 'rate_limit', error: 'Rate limit reached, please try again later.' }
+  }
+  if (a.id === 4) {
+    r.reasoning_tokens = between(480, 560)
+    r.duration_ms = between(3000, 6000)
+    if (rand() < 0.7) r.outcome = 'wrong'
+  } else if (a.id === 2 && rand() < 0.3) {
+    r.reasoning_tokens = between(500, 700)
+  } else if (rand() < 0.05) {
+    r.outcome = 'wrong'
+  }
+  r.answer = r.outcome === 'correct' ? (q.id === 'candy' ? '最少需要取出 21 个糖果。' : q.answer) : wrongAnswer
+  r.output_tokens = r.reasoning_tokens + between(10, 40)
+  return r
+}
+function addQuizResult(r: QuizResult) {
+  quizLog.set(r.account_id, [r, ...(quizLog.get(r.account_id) ?? [])].slice(0, 50))
+}
+// quizMedians 按题写一次检测里有效回答的推理 Token 中位数（至少 3 条）。
+function quizMedians(batch: number) {
+  const groups = new Map<string, QuizResult[]>()
+  for (const list of quizLog.values()) {
+    for (const r of list) {
+      if (r.batch_id !== batch || r.outcome === 'failed') continue
+      groups.set(r.question, [...(groups.get(r.question) ?? []), r])
+    }
+  }
+  for (const list of groups.values()) {
+    if (list.length < 3) continue
+    const v = list.map((r) => r.reasoning_tokens).sort((x, y) => x - y)
+    const n = v.length
+    const median = n % 2 ? v[(n - 1) / 2]! : Math.floor((v[n / 2 - 1]! + v[n / 2]!) / 2)
+    for (const r of list) r.reasoning_median = median
+  }
+}
+// 开场的记录：Alice 答对，Bob 有一次推理偏短，Dave 近两次答错（疑似降智）。
+for (const [id, n] of [[1, 6], [2, 6], [4, 5]] as const) {
+  const a = accounts.find((x) => x.id === id)!
+  for (let i = n; i > 0; i--) {
+    const batch = start - i * 6 * HOUR
+    addQuizResult(quizAnswer(a, quizBuiltin[0]!, demoModels.main.id, 'high', batch + between(10, 90) * 1000, batch))
+  }
+}
+// 开场记录的推理 Token 中位数：当作同一次检测里还有几个正常账号（推理 Token 在常见范围）。
+for (let i = 6; i > 0; i--) {
+  const batch = start - i * 6 * HOUR
+  const list = [...quizLog.values()].flat().filter((r) => r.batch_id === batch)
+  const v = [...list.map((r) => r.reasoning_tokens), between(2600, 4200), between(2600, 4200)].sort((x, y) => x - y)
+  for (const r of list) r.reasoning_median = v[Math.floor(v.length / 2)]
+}
+
+function quizView(): QuizJob | null {
+  if (!quizJob) return null
+  const running: number[] = []
+  const queued: number[] = []
+  for (const [id, on] of quizPending) (on ? running : queued).push(id)
+  return { ...quizJob, running: running.sort((x, y) => x - y), queued: queued.sort((x, y) => x - y) }
+}
+on('GET', '/quiz', () => {
+  const recent: Record<string, QuizResult[]> = {}
+  for (const [id, list] of quizLog) {
+    if (list.length && accounts.some((a) => a.id === id)) recent[id] = list.slice(0, 10).map((r) => ({ ...r, answer: r.answer?.slice(0, 120) }))
+  }
+  return { job: quizView(), questions: quizQuestions(), recent }
+})
+on('POST', '/quiz', (_m, _q, b) => {
+  if (quizJob && !quizJob.finished_at) fail(409, '已有检测在进行，等它结束或停止后再开始')
+  const ids = [...new Set((b.account_ids as number[]) ?? [])]
+  const all = quizQuestions()
+  const questions = [...new Set((b.questions as string[]) ?? [])].map((id) => all.find((q) => q.id === id) ?? fail(400, '题库里没有这道题，刷新后再试'))
+  const model = String(b.model ?? '').trim()
+  const effort = String(b.effort ?? '').trim()
+  const runs = Number(b.runs) || 0
+  if (!ids.length) fail(400, '没有选账号')
+  if (!questions.length) fail(400, '没有选题目')
+  if (!model) fail(400, '没有选模型')
+  if (runs < 1 || runs > 10) fail(400, '每道题答 1～10 次')
+  if (ids.length * questions.length * runs > 1000) fail(400, '一次最多答 1000 道题（账号数 × 题数 × 次数）')
+  const batch = ids.length > 1
+  const skips: { id: number; reason: string }[] = []
+  const targets: DemoAccount[] = []
+  for (const id of ids) {
+    const a = accounts.find((x) => x.id === id)
+    let reason = ''
+    if (!a) reason = '账号不存在'
+    else if (!a.models.some((m) => m.id === model)) reason = '模型目录里没有这个模型'
+    else if (batch && a.status !== 'enabled') reason = '已停用'
+    else if (batch && a.cooldowns.some((c) => c.model === model && c.until > Date.now())) reason = '这个模型在冷却'
+    if (reason) skips.push({ id, reason })
+    else targets.push(a!)
+  }
+  if (!targets.length) {
+    if (skips.length === 1) fail(400, '不能检测：' + skips[0]!.reason)
+    const count = new Map<string, number>()
+    for (const s of skips) count.set(s.reason, (count.get(s.reason) ?? 0) + 1)
+    fail(400, '选中的账号都不能检测：' + [...count].map(([r, n]) => `${n} 个${r}`).join('、'))
+  }
+  const now = Date.now()
+  const job: QuizJob = {
+    id: now, started_at: now, model, effort, total: targets.length * questions.length * runs, correct: 0, wrong: 0, failed: 0, skipped: 0,
+    running: [], queued: [], skipped_accounts: skips.length ? skips : undefined,
+  }
+  quizJob = job
+  quizPending.clear()
+  for (const a of targets) quizPending.set(a.id, false)
+  const queue = [...targets]
+  const worker = async () => {
+    for (let a = queue.shift(); a; a = queue.shift()) {
+      quizPending.set(a.id, true)
+      let left = questions.length * runs
+      answer: for (let i = 0; i < runs; i++) {
+        for (const q of questions) {
+          if (job.stopping) break answer
+          await sleep(between(1000, 3000))
+          const r = quizAnswer(a, q, model, effort, Date.now(), job.id)
+          addQuizResult(r)
+          left--
+          job[r.outcome]++
+          if (r.outcome === 'failed') break answer
+        }
+      }
+      job.skipped += left
+      quizPending.delete(a.id)
+    }
+  }
+  void Promise.all(Array.from({ length: Math.min(3, targets.length) }, worker)).then(() => {
+    quizMedians(job.id)
+    job.finished_at = Date.now()
+  })
+  return quizView()
+})
+on('POST', '/quiz/stop', () => {
+  if (!quizJob) fail(404, '没有在进行的检测')
+  if (!quizJob!.finished_at) quizJob!.stopping = true
+  return quizView()
+})
+on('PUT', '/quiz/questions', (_m, _q, b) => {
+  const list = ((b.questions as QuizQuestion[]) ?? []).map((q) => ({
+    id: q.id || `q${hex(8)}`, name: String(q.name ?? '').trim(), prompt: String(q.prompt ?? '').trim(), answer: String(q.answer ?? '').trim(),
+    match: q.match,
+  }))
+  if (list.length > 20) fail(400, '题库最多 20 道题')
+  list.forEach((q, i) => {
+    if (!q.name || !q.prompt || !q.answer) fail(400, `第 ${i + 1} 道题的名称、题目、答案都要填`)
+    if (q.match !== 'contains' && q.match !== 'exact') fail(400, `第 ${i + 1} 道题的判定方式不对`)
+  })
+  quizBank = list
+  return { questions: quizQuestions() }
+})
+on('GET', '/accounts/(\\d+)/quiz', (m) => ({ results: quizLog.get(Number(m[1])) ?? [] }))
+on('DELETE', '/accounts/(\\d+)/quiz', (m) => {
+  quizLog.delete(Number(m[1]))
+  return ok
 })
 on('GET', '/accounts/(\\d+)/stats', (m, q) => accountStats(Number(m[1]), Number(q.get('since')) || 0))
 on('POST', '/accounts/batch', (_m, _q, b) => {

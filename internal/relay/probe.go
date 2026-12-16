@@ -39,6 +39,11 @@ type ProbeResult struct {
 	// CooldownMs、Disabled 是这次检测失败引起的冷却和停用（停用原因），和正常请求一样生效。
 	CooldownMs int64  `json:"cooldown_ms,omitempty"`
 	Disabled   string `json:"disabled,omitempty"`
+
+	// final 是成功时上游的最终响应对象，usage 是它的用量，served 是上游报的实际模型（降智检测用）。
+	final  []byte
+	usage  *upstream.Usage
+	served string
 }
 
 // probeBody 是检测用的 Responses 请求体：一句用户消息。
@@ -66,19 +71,25 @@ func (r *Relay) Probe(ctx context.Context, accountID int64, model string, req Re
 		return ProbeResult{}, ErrProbeModel
 	}
 	req.Body, req.Model, req.Stream, req.APIKeyID = probeBody(model), model, false, ProbeKeyID
-	start := time.Now()
-
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
-	res := r.probe(ctx, pool.DetachedLease(account, model), req, &trace{start: start}, false)
-	res.Model = model
-	res.LatencyMs = time.Since(start).Milliseconds()
+	res := r.probeWith(ctx, account, model, req, probeTimeout)
 	slog.InfoContext(ctx, "账号检测", "account_id", accountID, "model", model, "ok", res.OK, "status", res.Status,
 		"kind", res.Kind, "latency_ms", res.LatencyMs, "disabled", res.Disabled)
 	return res, nil
 }
 
-// probe 发出检测请求，处理结果并记用量；耗时和模型由 Probe 填。reauthed 表示已经因上游拒绝访问令牌强制刷新过。
+// probeWith 用账号发一次检测请求（req 已填好请求体、模型、不流式和 ProbeKeyID），最多等 timeout；不选号、不占并发名额、
+// 不看冷却。填上模型和耗时。
+func (r *Relay) probeWith(ctx context.Context, account *pool.Account, model string, req Request, timeout time.Duration) ProbeResult {
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	res := r.probe(ctx, pool.DetachedLease(account, model), req, &trace{start: start}, false)
+	res.Model = model
+	res.LatencyMs = time.Since(start).Milliseconds()
+	return res
+}
+
+// probe 发出检测请求，处理结果并记用量；耗时和模型由 probeWith 填。reauthed 表示已经因上游拒绝访问令牌强制刷新过。
 func (r *Relay) probe(ctx context.Context, lease *pool.Lease, req Request, tr *trace, reauthed bool) ProbeResult {
 	var res ProbeResult
 	started := time.Now()
@@ -112,6 +123,7 @@ func (r *Relay) probe(ctx context.Context, lease *pool.Lease, req Request, tr *t
 			resp.Close()
 			res.OK = true
 			res.Reply = replyText(final)
+			res.final, res.usage, res.served = final, up.Stream.Usage(), up.ServedModel
 			return res
 		case errors.As(err, &se):
 			up.Body.Close()

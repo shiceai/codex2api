@@ -83,6 +83,9 @@ ships with an admin console. It belongs to the same family as [AGY2API](https://
 - **Lower risk**: optional warm-up for new accounts (gradual ramp-up) and ban protection (pauses the whole pool for a while after
   an account is suspended); a fixed egress proxy per account (http, https, socks5), with egress and latency-to-upstream tests;
   the time zone reported by Codex clients is rewritten to the account's egress (detected for each proxy, or set by hand)
+- **Degradation check**: send the same test question to accounts from the Accounts page (the common candy puzzle is built in,
+  and you can add your own); accounts that keep answering wrong or reason far less than usual are flagged as possibly degraded,
+  and each account keeps its recent answers
 - **API keys**: expiry, token cap, concurrency and requests per minute, allowed models, allowed account groups
 
 ### Usage and operations

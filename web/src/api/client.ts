@@ -192,12 +192,14 @@ export const api = {
 }
 
 // --- 类型 ---
-// ModelInfo 是账号模型目录里的一个模型：上下文窗口（输入、输出 token 上限）上游没给时为 0。
+// ModelInfo 是账号模型目录里的一个模型：上下文窗口（输入、输出 token 上限）上游没给时为 0；efforts 是支持的推理强度
+// （从低到高），上游没给时没有。
 export interface ModelInfo {
   id: string
   name: string
   max_input_tokens: number
   max_output_tokens: number
+  efforts?: string[]
 }
 export type AccountState = 'ok' | 'cooling' | 'paused' | 'pending'
 export interface Account {
@@ -416,6 +418,67 @@ export interface RecheckResult {
   status?: number
   kind?: string
   message?: string
+}
+// QuizQuestion 是一道降智检测题：match 是判定方式（contains 回答里有答案，exact 回答和答案一样），builtin 是内置题（不能改）。
+export interface QuizQuestion {
+  id: string
+  name: string
+  prompt: string
+  answer: string
+  match: 'contains' | 'exact'
+  builtin?: boolean
+}
+// QuizOutcome 是一次答题的结果：答对、答错、没答成（上游出错、超时、没有回答）。
+export type QuizOutcome = 'correct' | 'wrong' | 'failed'
+// QuizResult 是一次答题的记录。question_name、expected 是答题时的题目名称和答案；reasoning_median 是同一次检测里
+// 同一道题有效回答的推理 Token 中位数（不到 3 条时没有）；request_id 和用量记录对得上；失败时 status、error_kind、error 是原因。
+export interface QuizResult {
+  id: number
+  account_id: number
+  batch_id: number
+  created_at: number
+  question: string
+  question_name: string
+  expected: string
+  model: string
+  effort?: string
+  outcome: QuizOutcome
+  answer?: string
+  input_tokens: number
+  output_tokens: number
+  reasoning_tokens: number
+  reasoning_median?: number
+  duration_ms: number
+  served_model?: string
+  request_id?: string
+  status?: number
+  error_kind?: string
+  error?: string
+}
+// QuizJob 是降智检测任务的进度：total 是要答的题数，答了的按结果计数，没问的计进 skipped；running、queued 是正在答、
+// 排队的账号；skipped_accounts 是开始时跳过的账号和原因。finished_at 有值时已结束。
+export interface QuizJob {
+  id: number
+  started_at: number
+  finished_at?: number
+  stopping?: boolean
+  model: string
+  effort?: string
+  total: number
+  correct: number
+  wrong: number
+  failed: number
+  skipped: number
+  running: number[]
+  queued: number[]
+  skipped_accounts?: { id: number; reason: string }[]
+}
+// QuizState 是 GET /api/admin/quiz：当前或最近一次检测（没检测过时为 null）、全部检测题（内置在前）、各账号最近的答题
+// （账号 ID → 新的在前，回答截短）。
+export interface QuizState {
+  job: QuizJob | null
+  questions: QuizQuestion[]
+  recent: Record<string, QuizResult[]>
 }
 // TokenPeriod 是 Token 上限的周期，按服务器时区划分。
 export type TokenPeriod = 'day' | 'month' | 'total'

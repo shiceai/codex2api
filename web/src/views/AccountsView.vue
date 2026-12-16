@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Check, Ellipsis, FileText, Gauge, Stethoscope, FolderInput, Folders, Minus, Network, RefreshCw, Tag, Tags, Trash2, Plus, Power, PowerOff, ShieldCheck } from '@lucide/vue'
+import { Brain, Check, Ellipsis, FileText, Gauge, Stethoscope, FolderInput, Folders, Minus, Network, RefreshCw, Tag, Tags, Trash2, Plus, Power, PowerOff, ShieldCheck } from '@lucide/vue'
 import { toast, type ExternalToast } from 'vue-sonner'
 import {
   api,
@@ -17,6 +17,8 @@ import {
   type RecheckResult,
   type Concurrency,
   type WarmupState,
+  type QuizJob,
+  type QuizQuestion,
 } from '@/api/client'
 import { accountLabel, followDefault, planDefault } from '@/lib/plan'
 import { fmtAgo } from '@/lib/utils'
@@ -24,6 +26,7 @@ import { allTags, fetchGroups, hasTag } from '@/lib/groups'
 import { modelCount, modelOptions, resolvable } from '@/lib/models'
 import { stickyActionCell, stickyActionHead, useColumnPrefs, type ColumnDef } from '@/lib/columns'
 import { useLive } from '@/lib/live'
+import { running, useQuiz } from '@/lib/quiz'
 import { usePaged } from '@/lib/pagination'
 import { useConfirm } from '@/lib/confirm'
 import { toastError } from '@/lib/toast'
@@ -53,6 +56,11 @@ import AccountQuotaDialog from '@/components/accounts/AccountQuotaDialog.vue'
 import AccountProxyPicker from '@/components/accounts/AccountProxyPicker.vue'
 import AccountConcurrencyPicker from '@/components/accounts/AccountConcurrencyPicker.vue'
 import ProbeDialog from '@/components/accounts/ProbeDialog.vue'
+import QuizBankDialog from '@/components/accounts/QuizBankDialog.vue'
+import QuizDialog from '@/components/accounts/QuizDialog.vue'
+import QuizHistoryDialog from '@/components/accounts/QuizHistoryDialog.vue'
+import QuizProgress from '@/components/accounts/QuizProgress.vue'
+import QuizStrip from '@/components/accounts/QuizStrip.vue'
 import AssignProxyDialog from '@/components/accounts/AssignProxyDialog.vue'
 import BatchTagsDialog from '@/components/accounts/BatchTagsDialog.vue'
 import GroupsDialog from '@/components/accounts/GroupsDialog.vue'
@@ -73,18 +81,21 @@ const accounts = ref<Account[]>([])
 // 名称、标识（详情里有）默认隐藏，常见宽度下表格放得下。
 // 短值的列（分组、状态、额度、并发、代理、最近同步、模型数）居中；名称这类长文字靠左。
 // 本地存储的键带版本：改默认的列和顺序时升级，让新默认生效（自己调过的要重新调一次）。
+// 降智检测列只在有检测记录或检测进行中时出现（没用过这个功能的不占宽度），出现后放不下时表格横向滚动。
 const columnDefs: ColumnDef[] = [
   { key: 'name', label: '名称', defaultVisible: false },
   { key: 'hint', label: '标识', defaultVisible: false },
   { key: 'group', label: '分组', defaultVisible: true },
   { key: 'status', label: '状态', defaultVisible: true },
   { key: 'quota', label: '额度', defaultVisible: true },
+  { key: 'quiz', label: '降智检测', defaultVisible: true },
   { key: 'models', label: '模型', defaultVisible: true },
   { key: 'concurrency', label: '并发', defaultVisible: true },
   { key: 'proxy', label: '代理', defaultVisible: true },
   { key: 'synced', label: '最近同步', defaultVisible: true },
 ]
 const columns = useColumnPrefs('codex2api_accounts_columns_v5', columnDefs)
+const shownColumns = computed(() => columns.value.visible.filter((k) => k !== 'quiz' || quizAny.value))
 // 实时并发：轮询 /api/admin/live，账号列显示"当前 / 上限"。离开页面自动停。
 const live = useLive()
 // 账号此刻进行中的生成请求数：/live 取到后以它为准（没有的账号就是 0），还没取到时用列表里带的快照。
@@ -212,6 +223,64 @@ function openProbe(a: Account) {
   probeAccount.value = a
   probeOpen.value = true
 }
+
+// --- 降智检测 ---
+
+// 检测状态：进行中时轮询，结束时汇总提示并刷新账号列表（检测失败可能冷却、停用了账号）。
+const {
+  state: quizState,
+  job: quizJob,
+  pending: quizPending,
+  recentOf: quizRecent,
+  any: quizAny,
+  refresh: refreshQuiz,
+  started: quizStarted,
+} = useQuiz(onQuizFinished)
+// 检测弹窗的账号（行操作是一个，选择栏是勾选的），检测记录弹窗的账号，题库弹窗。
+const showQuiz = ref(false)
+const quizTargets = ref<Account[]>([])
+function openQuiz(list: Account[]) {
+  quizTargets.value = list
+  showQuiz.value = true
+}
+const openSelectedQuiz = () => openQuiz(accounts.value.filter((a) => selected.value.has(a.id)))
+const historyOf = ref<Account | null>(null)
+// 检测记录弹窗开着时，这个账号又答完一道题就重新加载。
+const historyVersion = computed(() => (historyOf.value ? (quizRecent(historyOf.value.id)[0]?.id ?? 0) : 0))
+function quizFromHistory(a: Account) {
+  historyOf.value = null
+  openQuiz([a])
+}
+const showBank = ref(false)
+function onBankSaved(questions: QuizQuestion[]) {
+  quizState.value = { ...quizState.value, questions }
+}
+const quizStopping = ref(false)
+async function stopQuiz() {
+  quizStopping.value = true
+  try {
+    await api.post('/api/admin/quiz/stop')
+  } catch (e) {
+    toastError('停止降智检测失败', e)
+  } finally {
+    quizStopping.value = false
+  }
+  await refreshQuiz()
+}
+// 结束时的汇总：各结果的题数（跳过是停止或账号冷却后没问的题），开始时没检测的账号按原因合计；有答错或失败的用警告样式。
+function onQuizFinished(job: QuizJob) {
+  const counts: [string, number][] = [['答对', job.correct], ['答错', job.wrong], ['失败', job.failed], ['跳过', job.skipped]]
+  const parts = counts.filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n}`)
+  const lines = [parts.length ? parts.join('、') : '没有答完的题目']
+  const reasons = new Map<string, number>()
+  for (const s of job.skipped_accounts ?? []) reasons.set(s.reason, (reasons.get(s.reason) ?? 0) + 1)
+  if (reasons.size) lines.push('未检测的账号：' + [...reasons].map(([r, n]) => `${n} 个${r}`).join('、'))
+  const title = job.stopping ? '降智检测已停止' : '降智检测完成'
+  const options: ExternalToast = { description: lines.join('\n'), duration: 10000, classes: { description: 'whitespace-pre-line' } }
+  if (job.wrong || job.failed) toast.warning(title, options)
+  else toast.success(title, options)
+  load()
+}
 // 分组管理、批量设置分组、批量编辑标签的弹窗。
 const showGroups = ref(false)
 const showSetGroup = ref(false)
@@ -289,6 +358,7 @@ async function load() {
     if (detail.value) detail.value = accounts.value.find((a) => a.id === detail.value?.id) ?? null
     if (modelsOf.value) modelsOf.value = accounts.value.find((a) => a.id === modelsOf.value?.id) ?? null
     if (quotaOf.value) quotaOf.value = accounts.value.find((a) => a.id === quotaOf.value?.id) ?? null
+    if (historyOf.value) historyOf.value = accounts.value.find((a) => a.id === historyOf.value?.id) ?? null
   } catch (e) {
     loadError.value = errorMessage(e)
   }
@@ -477,6 +547,8 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
 <template>
   <div class="space-y-6">
     <PageActions>
+      <!-- 降智检测进行中：进度按钮，点开可以停止 -->
+      <QuizProgress v-if="running(quizJob)" :job="quizJob" :stopping="quizStopping" @stop="stopQuiz" />
       <!-- 显示列只对表格有用：和表格同一个容器查询，卡片布局时不显示 -->
       <div class="hidden @min-[68rem]/main:block"><ColumnSettings v-model="columns" :defs="columnDefs" /></div>
       <!-- 检测封禁：只在有被封禁的账号时出现，手机上只显示图标 -->
@@ -486,7 +558,8 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
       <!-- 分组、标签：手机上顶栏放不下，只显示图标 -->
       <Button variant="outline" size="sm" class="max-sm:px-2" @click="showGroups = true"><Folders /><span class="max-sm:sr-only">分组</span></Button>
       <Button variant="outline" size="sm" class="max-sm:px-2" @click="showTagManager = true"><Tags /><span class="max-sm:sr-only">标签</span></Button>
-      <Button size="sm" @click="openAdd"><Plus />添加账号</Button>
+      <!-- 降智检测进行中顶栏多了进度按钮，手机上添加账号只显示图标 -->
+      <Button size="sm" :class="running(quizJob) && 'max-sm:px-2'" @click="openAdd"><Plus /><span :class="running(quizJob) && 'max-sm:sr-only'">添加账号</span></Button>
     </PageActions>
 
     <LoadError v-if="loadError" :message="loadError" />
@@ -596,6 +669,10 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
           <div :class="dimmed(a)">
             <QuotaSummary :account="a" :low-quota="lowQuota" :quota-refresh="quotaRefresh" row clickable @open="quotaOf = a" />
           </div>
+          <div v-if="quizRecent(a.id).length || quizPending.has(a.id)" :class="['flex items-center gap-2 text-xs text-muted-foreground', dimmed(a)]">
+            <span>降智检测</span>
+            <QuizStrip :results="quizRecent(a.id)" :pending="quizPending.get(a.id)" @open="historyOf = a" />
+          </div>
           <!-- 手机上没有悬停，停用原因直接显示（不变淡） -->
           <div v-if="a.status !== 'enabled' && a.disabled_reason" class="text-xs text-muted-foreground">停用原因：{{ a.disabled_reason }}</div>
         </div>
@@ -634,11 +711,12 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
               </Checkbox>
             </TableHead>
             <TableHead class="w-full">账号</TableHead>
-            <template v-for="key in columns.visible" :key="key">
+            <template v-for="key in shownColumns" :key="key">
               <TableHead v-if="key === 'name'">名称</TableHead>
               <TableHead v-else-if="key === 'hint'">标识</TableHead>
               <TableHead v-else-if="key === 'group'" class="text-center">分组</TableHead>
               <TableHead v-else-if="key === 'quota'" class="text-center">额度</TableHead>
+              <TableHead v-else-if="key === 'quiz'" class="text-center whitespace-nowrap">降智检测</TableHead>
               <TableHead v-else-if="key === 'models'" class="text-center">模型</TableHead>
               <TableHead v-else-if="key === 'concurrency'" class="text-center">并发</TableHead>
               <TableHead v-else-if="key === 'status'" class="text-center">状态</TableHead>
@@ -661,7 +739,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
               </div>
               <AccountTagsPicker :account="a" :suggestions="tags" class="mt-1" @changed="load" />
             </TableCell>
-            <template v-for="key in columns.visible" :key="key">
+            <template v-for="key in shownColumns" :key="key">
               <TableCell v-if="key === 'name'" class="text-muted-foreground" :class="dimmed(a)">{{ a.name || '—' }}</TableCell>
               <TableCell v-else-if="key === 'hint'" class="font-mono text-xs whitespace-nowrap text-muted-foreground" :class="dimmed(a)">{{ a.hint || '—' }}</TableCell>
               <!-- 分组：点击修改 -->
@@ -673,6 +751,11 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
                 <div class="flex justify-center">
                   <QuotaSummary :account="a" :low-quota="lowQuota" :quota-refresh="quotaRefresh" clickable @open="quotaOf = a" />
                 </div>
+              </TableCell>
+              <!-- 降智检测：最近 10 次答题，点击打开检测记录 -->
+              <TableCell v-else-if="key === 'quiz'" class="text-center" :class="dimmed(a)">
+                <QuizStrip v-if="quizRecent(a.id).length || quizPending.has(a.id)" :results="quizRecent(a.id)" :pending="quizPending.get(a.id)" @open="historyOf = a" />
+                <span v-else class="text-muted-foreground">—</span>
               </TableCell>
               <!-- 模型：点数字打开模型弹窗；没有模型目录（没同步过）时不能点 -->
               <TableCell v-else-if="key === 'models'" class="text-center tabular-nums" :class="dimmed(a)">
@@ -710,6 +793,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
               <div class="flex justify-center gap-0.5">
                 <IconAction label="详情" @click="detail = a"><FileText /></IconAction>
                 <IconAction label="检测" @click="openProbe(a)"><Stethoscope /></IconAction>
+                <IconAction label="降智检测" @click="openQuiz([a])"><Brain /></IconAction>
                 <IconAction label="同步" :disabled="busy === a.id" @click="sync(a.id)">
                   <RefreshCw :class="busy === a.id ? 'animate-spin' : ''" />
                 </IconAction>
@@ -723,8 +807,8 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
             </TableCell>
           </TableRow>
           <!-- 勾选框、账号、操作三列固定，加上显示的可选列 -->
-          <TableEmpty v-if="!accounts.length" :colspan="columns.visible.length + 3">还没有账号，点击右上角"添加账号"。</TableEmpty>
-          <TableEmpty v-else-if="!visible.length" :colspan="columns.visible.length + 3">{{ emptyText }}</TableEmpty>
+          <TableEmpty v-if="!accounts.length" :colspan="shownColumns.length + 3">还没有账号，点击右上角"添加账号"。</TableEmpty>
+          <TableEmpty v-else-if="!visible.length" :colspan="shownColumns.length + 3">{{ emptyText }}</TableEmpty>
         </TableBody>
       </Table>
     </div>
@@ -753,6 +837,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
       <Button variant="ghost" size="sm" class="max-sm:hidden" :disabled="!!batchBusy" @click="showSetGroup = true"><FolderInput />设置分组</Button>
       <Button variant="ghost" size="sm" class="max-sm:hidden" :disabled="!!batchBusy" @click="showTags = true"><Tag />编辑标签</Button>
       <Button variant="ghost" size="sm" class="max-sm:hidden" :disabled="!!batchBusy" @click="openSelectedQuota"><Gauge />额度设置</Button>
+      <Button variant="ghost" size="sm" class="max-sm:hidden" :disabled="!!batchBusy" @click="openSelectedQuiz"><Brain />降智检测</Button>
       <DropdownMenu>
         <DropdownMenuTrigger as-child>
           <Button variant="ghost" size="sm" class="px-2 sm:hidden" :disabled="!!batchBusy"><Ellipsis /><span class="sr-only">更多</span></Button>
@@ -762,6 +847,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
           <DropdownMenuItem @select="showSetGroup = true"><FolderInput />设置分组</DropdownMenuItem>
           <DropdownMenuItem @select="showTags = true"><Tag />编辑标签</DropdownMenuItem>
           <DropdownMenuItem @select="openSelectedQuota"><Gauge />额度设置</DropdownMenuItem>
+          <DropdownMenuItem @select="openSelectedQuiz"><Brain />降智检测</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
       <Button
@@ -818,5 +904,15 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
       @settings="quotaOf && openQuota([quotaOf])"
     />
     <QuotaSettingsDialog v-model:open="showQuota" :accounts="quotaFor" @done="load" />
+    <QuizDialog
+      v-model:open="showQuiz"
+      :accounts="quizTargets"
+      :questions="quizState.questions"
+      :busy="running(quizJob)"
+      @started="quizStarted"
+      @bank="showBank = true"
+    />
+    <QuizHistoryDialog v-model:account="historyOf" :version="historyVersion" @quiz="quizFromHistory" @cleared="refreshQuiz" />
+    <QuizBankDialog v-model:open="showBank" :questions="quizState.questions" @saved="onBankSaved" />
   </div>
 </template>
