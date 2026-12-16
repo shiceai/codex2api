@@ -28,8 +28,8 @@ func byModel(entries []Entry) map[string]Entry {
 
 func eq(p *int64, v int64) bool { return p != nil && *p == v }
 
-// OpenAI 价格页：各档位的短、长上下文价，30 分钟、12 小时写入价；老型号的三列表；促销价优先于原价；专用模型的
-// 长短上下文两行合成一个；图片模型读标准档的文字、图片两组单价；没有 token 价格的（嵌入、审核）、实时语音模型、别的表
+// OpenAI 价格页：各档位的短、长上下文价，30 分钟、12 小时写入价；老型号的三列表；Batch 一节里小标题下的 Flex 表；
+// 促销价优先于原价；专用模型的长短上下文两行合成一个；图片模型读标准档的文字、图片两组单价；没有 token 价格的（嵌入、审核）、实时语音模型、别的表
 // （音频）不读；联网搜索价附在每个型号上。
 func TestParseOpenAI(t *testing.T) {
 	entries, skipped, err := parseOpenAI(readFixture(t, "openai_pricing.md"))
@@ -106,8 +106,26 @@ func TestParseOpenAI(t *testing.T) {
 	if _, _, err := parseOpenAI([]byte(strings.Replace(full, "### Standard pricing data", "### Other", 1))); err == nil {
 		t.Fatal("page without the standard table should fail")
 	}
-	if _, _, err := parseOpenAI([]byte(strings.ReplaceAll(full, "Short context: ≤272K", "Short:"))); err == nil {
+	const sentence = "Use **Short** for up to 272,000 input tokens."
+	if _, _, err := parseOpenAI([]byte(strings.ReplaceAll(full, sentence, ""))); err == nil {
 		t.Fatal("page without the long context threshold should fail")
+	}
+	// 促销价表优先于同档位的其他表，原价（list）表不读。
+	promo := full + "\n### Ultrafast promotion pricing data\n\n| Model | Input | Output | Cached input |\n| --- | --- | --- | --- |\n" +
+		"| gpt-6.2-sol | $5.00 | $25.00 | $0.25 |\n"
+	entries, _, err = parseOpenAI([]byte(promo))
+	if pm := byModel(entries); err != nil || pm["gpt-6.2-sol"].Price.Ultrafast == nil || pm["gpt-6.2-sol"].Price.Ultrafast.Input != 5_000_000 ||
+		pm["gpt-6.1-sol"].Price.Ultrafast == nil || pm["gpt-6.1-sol"].Price.Ultrafast.Input != 12_000_000 {
+		t.Fatalf("promotion: %v %+v", err, pm["gpt-6.2-sol"].Price.Ultrafast)
+	}
+	entries, _, err = parseOpenAI([]byte(strings.Replace(full, "### Ultrafast pricing data", "### Ultrafast list pricing data", 1)))
+	if p := byModel(entries)["gpt-6.1-sol"].Price; err != nil || p.Ultrafast != nil {
+		t.Fatalf("list: %v %+v", err, p.Ultrafast)
+	}
+	// 早先的阈值写法。
+	entries, _, err = parseOpenAI([]byte(strings.ReplaceAll(full, sentence, "Short context: ≤256K input tokens.")))
+	if p := byModel(entries)["gpt-6-luna"].Price; err != nil || p.Standard == nil || p.Standard.Long == nil || p.Standard.Long.Threshold != 256_000 {
+		t.Fatalf("old threshold: %v %+v", err, p.Standard)
 	}
 	// 认不出的型号说明：这个型号跳过并说明原因。
 	odd := strings.Replace(full, "| gpt-6-luna | $0.10 |", "| gpt-6-luna (preview) | $0.10 |", 1)

@@ -11,11 +11,12 @@ import (
 //
 //   - "### <档位> pricing data" 下的表（Standard、Flex、Fast、Ultrafast，Ultrafast 有促销价时用促销价，不读原价
 //     "list"；Batch 不读，Codex 用不到），列是短上下文的输入、输出、缓存读取、30 分钟写入、12 小时写入，再是长上下文的
-//     同样五列；老型号的表只有输入、输出、缓存读取三列；
+//     同样五列；老型号的表只有输入、输出、缓存读取三列。一节里分几个档位时（"### Batch pricing data" 下的
+//     "#### Batch"、"#### Flex"），按小标题的档位读；
 //   - 专用模型（"### Grouped Pricing Table data"，前面一行是档位名）的表，多一列分类，长短上下文分成
 //     "(short context)"、"(long context)" 两行；
 //   - 工具价格表里的联网搜索（"$10.00 / 1k calls"）；
-//   - 长上下文的阈值（"Short context: ≤272K input tokens"）；
+//   - 长上下文的阈值（"Use **Short** for up to 272,000 input tokens"，早先是 "Short context: ≤272K input tokens"）；
 //   - 图片模型（标准档的 "### Grouped Pricing Table data"，列是型号、模态、输入、输出、缓存读取，每个型号分 Image、
 //     Text 两行）：只读输出图片的型号（Image 行有输出价，没有 Audio 行；实时语音模型的同类表有 Audio 行、Image 行
 //     没有输出价），Text 行是标准档、Image 行是图片单价（Price.Image）。
@@ -24,13 +25,15 @@ import (
 const openaiPricingURL = "https://developers.openai.com/api/docs/pricing.md"
 
 var (
-	openaiHeading   = regexp.MustCompile(`^### (Standard|Batch|Flex|Fast|Ultrafast)( promotion| list)? pricing data$`)
-	openaiTag       = regexp.MustCompile(`<[^>]*>`)
-	openaiLink      = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
-	openaiModel     = regexp.MustCompile(`^([a-z0-9][a-z0-9._-]*)(?: \((.+)\))?$`)
-	openaiPrice     = regexp.MustCompile(`^\$([0-9][0-9,]*(?:\.[0-9]+)?)$`)
-	openaiThreshold = regexp.MustCompile(`Short context: ≤ ?([0-9]+)K input tokens`)
-	openaiSearch    = regexp.MustCompile(`^\$([0-9][0-9,]*(?:\.[0-9]+)?) / 1k calls`)
+	openaiHeading    = regexp.MustCompile(`^### (Standard|Batch|Flex|Fast|Ultrafast)( promotion| list)? pricing data$`)
+	openaiSubBand    = regexp.MustCompile(`^#### (Standard|Batch|Flex|Fast|Ultrafast)$`)
+	openaiTag        = regexp.MustCompile(`<[^>]*>`)
+	openaiLink       = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
+	openaiModel      = regexp.MustCompile(`^([a-z0-9][a-z0-9._-]*)(?: \((.+)\))?$`)
+	openaiPrice      = regexp.MustCompile(`^\$([0-9][0-9,]*(?:\.[0-9]+)?)$`)
+	openaiThreshold  = regexp.MustCompile(`Use \*\*Short\*\* for up to ([0-9][0-9,]*) input tokens`)
+	openaiThresholdK = regexp.MustCompile(`Short context: ≤ ?([0-9]+)K input tokens`)
+	openaiSearch     = regexp.MustCompile(`^\$([0-9][0-9,]*(?:\.[0-9]+)?) / 1k calls`)
 )
 
 // openaiSpeeds 是页面上的档位名对应的计价档位；Batch 不读。
@@ -93,6 +96,8 @@ func parseOpenAI(data []byte) ([]Entry, []Skip, error) {
 				band, promo, grouped = "", false, false
 				if m := openaiHeading.FindStringSubmatch(line); m != nil && m[2] != " list" {
 					band, promo = openaiSpeeds[m[1]], m[2] == " promotion"
+				} else if m := openaiSubBand.FindStringSubmatch(line); m != nil {
+					band = openaiSpeeds[m[1]]
 				} else if line == "### Grouped Pricing Table data" {
 					band, grouped = openaiSpeeds[speed], true
 				}
@@ -234,6 +239,8 @@ func parseOpenAI(data []byte) ([]Entry, []Skip, error) {
 	}
 	var threshold int64
 	if t := openaiThreshold.FindStringSubmatch(text); t != nil {
+		threshold, _ = strconv.ParseInt(strings.ReplaceAll(t[1], ",", ""), 10, 64)
+	} else if t := openaiThresholdK.FindStringSubmatch(text); t != nil {
 		n, _ := strconv.ParseInt(t[1], 10, 64)
 		threshold = n * 1000
 	}
