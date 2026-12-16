@@ -754,7 +754,10 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
               </TableCell>
               <!-- 降智检测：最近 10 次答题，点击打开检测记录 -->
               <TableCell v-else-if="key === 'quiz'" class="text-center" :class="dimmed(a)">
-                <QuizStrip v-if="quizRecent(a.id).length || quizPending.has(a.id)" :results="quizRecent(a.id)" :pending="quizPending.get(a.id)" @open="historyOf = a" />
+                <!-- 套一层 flex：答题条是 inline-flex，直接放在单元格里会落在文字基线上、比别的列偏上 -->
+                <div v-if="quizRecent(a.id).length || quizPending.has(a.id)" class="flex justify-center">
+                  <QuizStrip :results="quizRecent(a.id)" :pending="quizPending.get(a.id)" @open="historyOf = a" />
+                </div>
                 <span v-else class="text-muted-foreground">—</span>
               </TableCell>
               <!-- 模型：点数字打开模型弹窗；没有模型目录（没同步过）时不能点 -->
