@@ -27,6 +27,7 @@ import UpstreamWSBadge from '@/components/usage/UpstreamWSBadge.vue'
 import ClientStreamBadge from '@/components/usage/ClientStreamBadge.vue'
 import DegradeBadges from '@/components/usage/DegradeBadges.vue'
 import AdminBadge from '@/components/usage/AdminBadge.vue'
+import CreditsBadge from '@/components/usage/CreditsBadge.vue'
 import UsageDetailDialog from '@/components/usage/UsageDetailDialog.vue'
 import UsageStatus from '@/components/usage/UsageStatus.vue'
 import UsageSearch from '@/components/usage/UsageSearch.vue'
@@ -380,6 +381,7 @@ const protocolOptions = [
                 {{ r.request_model }}
               </button>
               <AdminBadge :record="r" />
+              <CreditsBadge :record="r" />
               <DegradeBadges :record="r" />
               <Badge v-if="r.reasoning" variant="outline" :class="reasoningClass(r.reasoning)">{{ reasoningText(r.reasoning) }}</Badge>
               <Badge v-if="tierLabel(r.service_tier)" variant="outline" class="text-muted-foreground">{{ tierLabel(r.service_tier) }}</Badge>
@@ -466,6 +468,7 @@ const protocolOptions = [
                     </template>
                   </FilterButton>
                   <AdminBadge :record="r" />
+                  <CreditsBadge :record="r" />
                   <DegradeBadges :record="r" />
                   <Badge v-if="tierLabel(r.service_tier)" variant="outline" class="text-muted-foreground">{{ tierLabel(r.service_tier) }}</Badge>
                   <ClientStreamBadge :record="r" />

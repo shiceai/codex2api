@@ -97,6 +97,8 @@ type Account struct {
 	known bool
 	// quota 是额度窗口，还没查过时为 nil。
 	quota []upstream.QuotaWindow
+	// credits 是付费点数（见 upstream.Credits），还没查到或上游没报时为 nil。
+	credits *upstream.Credits
 }
 
 // NewAccount 用库里的账号构造号池账号（解析模型目录和额度窗口）。号池只放启用的账号；检测停用的账号时直接用它构造。
@@ -107,7 +109,7 @@ func NewAccount(a *store.Account) *Account {
 		models[m.ID] = m
 	}
 	return &Account{Account: a, catalog: catalog, models: models, known: len(models) > 0,
-		quota: upstream.UnmarshalQuota(a.QuotaJSON)}
+		quota: upstream.UnmarshalQuota(a.QuotaJSON), credits: upstream.UnmarshalCredits(a.CreditsJSON)}
 }
 
 // attachNatives 给目录里的模型接上原样对象（按 NativeID），库里没有的留空。只在账号放进快照之前调用。
@@ -166,6 +168,19 @@ func (n Need) resolve(a *Account) (string, bool) {
 
 // Quota 返回账号的额度窗口，还没查过时为 nil。
 func (a *Account) Quota() []upstream.QuotaWindow { return a.quota }
+
+// Credits 返回账号的付费点数，还没查到或上游没报时为 nil。
+func (a *Account) Credits() *upstream.Credits { return a.credits }
+
+// OnCredits 报告账号套餐额度用完后能扣点数接着用：开了点数续用，上游报点数能用。
+func (a *Account) OnCredits() bool {
+	return a.UseCredits && a.credits != nil && a.credits.Usable
+}
+
+// PlanExhausted 返回账号用完了的套餐额度窗口（见 upstream.PlanExhausted），没有时 ok 为 false。
+func (a *Account) PlanExhausted(now time.Time) (upstream.QuotaWindow, bool) {
+	return upstream.PlanExhausted(a.quota, now)
+}
 
 // QuotaLeft 返回这个模型的剩余额度比例（适用窗口里最紧的，见 upstream.QuotaFor），不知道时 ok 为 false。
 // model 为空时看全部窗口。
@@ -419,6 +434,24 @@ func (p *Pool) SetQuota(accountID int64, windows []upstream.QuotaWindow) {
 	}
 }
 
+// SetCredits 换上账号的付费点数（生成请求的响应头里带来的），只改内存快照，同 SetQuota。
+func (p *Pool) SetCredits(accountID int64, c *upstream.Credits) {
+	p.reloadMu.Lock()
+	defer p.reloadMu.Unlock()
+	cur := p.snapshot()
+	for i, a := range cur {
+		if a.ID != accountID {
+			continue
+		}
+		next := slices.Clone(cur)
+		na := *a
+		na.credits = c
+		next[i] = &na
+		p.accounts.Store(&next)
+		return
+	}
+}
+
 // LoadCooldowns 从库读回未过期的冷却（顺手清理过期的），合并进内存。启动时调用一次；
 // 运行中内存是准的，库只是持久化副本。
 func (p *Pool) LoadCooldowns(ctx context.Context) error {
@@ -447,6 +480,8 @@ func (s Scope) Allows(a *store.Account) bool {
 type candidate struct {
 	account *Account
 	model   string
+	// credits 是套餐额度用完了、要扣点数接着用（开了点数续用），排在别的账号后面。
+	credits bool
 }
 
 // SetDefaultConcurrency 设置账号没有单独设置时按套餐的并发上限，立即生效。其他套餐的上限不是正数时不改。
@@ -491,6 +526,8 @@ const (
 	AffinityBusy        = "busy"        // 并发已满（不等它，直接换号）
 	AffinityLowQuota    = "low_quota"   // 剩余额度低于避让阈值，而别的账号充足
 	AffinityQuotaCap    = "quota_cap"   // 额度窗口用到了调度上限，到重置为止不派新请求
+	// AffinityQuotaOut 是套餐额度用完了：没开点数续用（或点数不能用）时到重置为止不派新请求，开了时先用别的账号。
+	AffinityQuotaOut = "quota_exhausted"
 )
 
 // Select 为请求的模型在 scope 里选一个可用账号，占用它的一个并发名额；不等待。
@@ -570,7 +607,7 @@ func (p *Pool) pick(scope Scope, need Need, exclude map[int64]bool, prefer int64
 		}
 		schedulable++
 		if model, ok := need.resolve(a); ok {
-			supported = append(supported, candidate{a, model})
+			supported = append(supported, candidate{account: a, model: model})
 		}
 	}
 	if len(supported) == 0 {
@@ -627,6 +664,20 @@ func (p *Pool) pick(scope Scope, need Need, exclude map[int64]bool, prefer int64
 			note(c.account.ID, AffinityQuotaCap)
 			continue
 		}
+		// 套餐额度用完了（生图另有额度，不看它）：开了点数续用、点数能用时照常选，排在别的账号后面；否则到重置为止
+		// 不选，上游会扣点数或拒绝。
+		if need.Accept == nil {
+			if w, ok := c.account.PlanExhausted(now); ok {
+				if !c.account.OnCredits() {
+					if !w.Reset.IsZero() && (retryAt.IsZero() || w.Reset.Before(retryAt)) {
+						retryAt = w.Reset
+					}
+					note(c.account.ID, AffinityQuotaOut)
+					continue
+				}
+				c.credits = true
+			}
+		}
 		limit := p.Limit(c.account)
 		if wc := p.warmupCfg(); wc != nil {
 			// 请求节奏：距上次发起不足最小间隔，暂不可用，等到 nextFree。
@@ -656,8 +707,8 @@ func (p *Pool) pick(scope Scope, need Need, exclude map[int64]bool, prefer int64
 		candidates = append(candidates, c)
 	}
 	threshold := math.Float64frombits(p.lowQuota.Load())
-	// 严格粘性：优先账号只是并发已满就等它，额度低于避让阈值的不等（空出来也会先避开它）。
-	if waitPrefer && preferBusy != nil {
+	// 严格粘性：优先账号只是并发已满就等它，额度低于避让阈值、要扣点数的不等（空出来也会先避开它）。
+	if waitPrefer && preferBusy != nil && !preferBusy.credits {
 		if rem, ok := preferBusy.account.QuotaLeft(preferBusy.model); threshold <= 0 || !ok || rem >= threshold {
 			return nil, p.freed, &UnavailableError{RetryAt: retryAt, Busy: true, preferBusy: true}
 		}
@@ -678,6 +729,18 @@ func (p *Pool) pick(scope Scope, need Need, exclude map[int64]bool, prefer int64
 		if len(healthy) > 0 {
 			candidates = healthy
 		}
+	}
+	// 要扣点数的排在最后：别的账号还有套餐额度时先用它们。
+	plain := candidates[:0:0]
+	for _, c := range candidates {
+		if !c.credits {
+			plain = append(plain, c)
+		} else {
+			note(c.account.ID, AffinityQuotaOut)
+		}
+	}
+	if len(plain) > 0 {
+		candidates = plain
 	}
 	// 会话粘性：优先账号能接就用它；否则按选号方式选（见 strategy.go）。
 	var c candidate
@@ -742,6 +805,10 @@ func (p *Pool) RecoverableFor(scope Scope, accountID int64, need Need, within ti
 		return false
 	}
 	if w, ok := a.QuotaCap(model, now); ok && (w.Reset.IsZero() || w.Reset.After(limit)) {
+		return false
+	}
+	// 套餐额度用完了：要扣点数的不算恢复（先用别的账号），没开点数续用的到重置为止不能用。
+	if w, ok := a.PlanExhausted(now); ok && need.Accept == nil && (a.OnCredits() || w.Reset.IsZero() || w.Reset.After(limit)) {
 		return false
 	}
 	if threshold := math.Float64frombits(p.lowQuota.Load()); threshold > 0 {
@@ -912,7 +979,8 @@ func (p *Pool) RelaxCooldown(ctx context.Context, accountID int64, model string,
 }
 
 // ReconcileCooldowns 按当前快照里的额度，提前解除已经恢复的"额度耗尽"冷却：冷却写入后查过额度，
-// 该账号这个模型的额度还有剩余。内存和库都删。返回解除的条数。刷新额度后调用。
+// 该账号这个模型的额度还有剩余，或开了点数续用、查到点数能用（套餐额度用完后扣点数接着用；只看目录里的模型，目录还没
+// 查到时同选号一样放行；生图另有额度，不因点数解除）。内存和库都删。返回解除的条数。刷新额度后调用。
 func (p *Pool) ReconcileCooldowns(ctx context.Context) int {
 	accounts := map[int64]*Account{}
 	for _, a := range p.snapshot() {
@@ -931,7 +999,9 @@ func (p *Pool) ReconcileCooldowns(ctx context.Context) int {
 		if !time.UnixMilli(a.QuotaRefreshedAt).After(cd.set) {
 			continue // 额度是冷却之前查的，不能说明已恢复
 		}
-		if rem, ok := a.QuotaLeft(key.model); ok && rem > 0 {
+		_, listed := a.models[key.model]
+		listed = listed || !a.known
+		if rem, ok := a.QuotaLeft(key.model); (ok && rem > 0) || (listed && a.OnCredits()) {
 			delete(p.cooldowns, key)
 			cleared = append(cleared, store.Cooldown{AccountID: key.accountID, Model: key.model})
 		}

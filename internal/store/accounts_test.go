@@ -90,6 +90,50 @@ func TestAccountCredentialAndSnapshot(t *testing.T) {
 }
 
 // 额度重置卡张数：新建时没有为 nil；快照给了才写（0 也写），没给的不改；列卡时单独记。
+// 付费点数：导入时给的写入，快照没给时不改；点数续用的开关默认关，可以开关。
+func TestAccountCredits(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	enc := fakeEncryptor{}
+	a := &Account{Identity: "u1", Credential: "tok_1", CreditsJSON: `{"usable":true,"balance":"5"}`}
+	if err := s.CreateAccount(ctx, enc, a); err != nil {
+		t.Fatal(err)
+	}
+	get := func() *Account {
+		t.Helper()
+		got, err := s.GetAccount(ctx, enc, a.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := get(); got.CreditsJSON != a.CreditsJSON || got.UseCredits {
+		t.Fatalf("导入后：%q %v", got.CreditsJSON, got.UseCredits)
+	}
+	if err := s.UpdateAccountSnapshot(ctx, a.ID, AccountSnapshot{QuotaJSON: "[]"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(); got.CreditsJSON != a.CreditsJSON {
+		t.Fatalf("快照没给点数时不改：%q", got.CreditsJSON)
+	}
+	if err := s.UpdateAccountSnapshot(ctx, a.ID, AccountSnapshot{CreditsJSON: `{"usable":false,"balance":"0"}`}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAccountUseCredits(ctx, a.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(); got.CreditsJSON != `{"usable":false,"balance":"0"}` || !got.UseCredits {
+		t.Fatalf("更新后：%q %v", got.CreditsJSON, got.UseCredits)
+	}
+	if err := s.SetAccountUseCredits(ctx, a.ID+1, true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("账号不存在：%v", err)
+	}
+}
+
 func TestAccountResetCredits(t *testing.T) {
 	s, err := Open(t.TempDir())
 	if err != nil {

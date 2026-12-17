@@ -91,6 +91,8 @@ type Snapshot struct {
 	// ResetCredits 是可用的额度重置卡张数（见 ResetCrediter），随额度一起取；nil 表示这次没取额度或上游没有重置卡，
 	// 通用层保留旧的。
 	ResetCredits *int
+	// Credits 是账号的付费点数（见 CreditReporter），随额度一起取；nil 表示这次没取额度或上游没报点数，通用层保留旧的。
+	Credits *Credits
 }
 
 // TierFree 是免费套餐的 ID（见 Snapshot.Tier）：通用层据此认出降成免费的账号、不提醒免费账号的订阅到期。
@@ -220,6 +222,9 @@ type Call struct {
 	// ServedModel 是上游报的这次实际用的模型，没报时为空。和请求的模型（Request.Model，不分大小写）不同时是上游把
 	// 请求改派到了别的模型：通用层照常返回，记进用量、冷却账号的这个模型、发告警。
 	ServedModel string
+	// Credits 报告这次是套餐额度用完、靠点数放行的：执行层按适配的 CreditReporter 从响应头判断后填上（适配不用填），
+	// 记进用量。
+	Credits bool
 }
 
 // Pinger 是适配可以另外实现的接口：给出测代理延迟用的地址（上游的接入点，不带账号信息、不碰生成和额度接口）。

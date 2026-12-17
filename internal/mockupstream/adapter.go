@@ -36,6 +36,7 @@ const tokenMaxLen = 512
 var (
 	_ upstream.Upstream       = (*Adapter)(nil)
 	_ upstream.QuotaReporter  = (*Adapter)(nil)
+	_ upstream.CreditReporter = (*Adapter)(nil)
 	_ upstream.KindLister     = (*Adapter)(nil)
 	_ upstream.Authorizer     = (*Adapter)(nil)
 	_ upstream.ProxySpecifier = (*Adapter)(nil)
@@ -185,6 +186,19 @@ func (a *Adapter) QuotaFromHeader(h http.Header, _ []upstream.QuotaWindow, _ tim
 	return windows, true
 }
 
+// CreditsFromHeader 取假上游在响应头 CreditsHeader 里带的付费点数，CreditsPaidHeader 说明这次是扣点数放行的。
+func (a *Adapter) CreditsFromHeader(h http.Header) (*upstream.Credits, bool) {
+	raw := h.Get(CreditsHeader)
+	if raw == "" {
+		return nil, false
+	}
+	var c upstream.Credits
+	if json.Unmarshal([]byte(raw), &c) != nil {
+		return nil, false
+	}
+	return &c, h.Get(CreditsPaidHeader) != ""
+}
+
 // Import 认出令牌（整段，或 JSON 写法里的 token），取模型目录和额度作为第一份快照。
 func (a *Adapter) Import(ctx context.Context, hc *http.Client, raw, _ string) (*upstream.Imported, error) {
 	token := strings.TrimSpace(raw)
@@ -263,6 +277,7 @@ func (a *Adapter) Refresh(ctx context.Context, hc *http.Client, _ upstream.Accou
 			Expires int64                  `json:"expires_at"` // 订阅到期时间（Unix 毫秒），0 为不知道
 			Windows []upstream.QuotaWindow `json:"windows"`
 			Credits *int                   `json:"reset_credits"` // 可用的重置卡张数，账号没有重置卡时不给
+			Paid    *upstream.Credits      `json:"credits"`       // 付费点数，账号没有时不给
 		}
 		if _, err := a.get(ctx, hc, token, "/v1/quota", &out); err != nil {
 			return snap, err
@@ -271,7 +286,7 @@ func (a *Adapter) Refresh(ctx context.Context, hc *http.Client, _ upstream.Accou
 		if out.Expires > 0 {
 			snap.PlanExpires = time.UnixMilli(out.Expires)
 		}
-		snap.Quota, snap.ResetCredits = out.Windows, out.Credits
+		snap.Quota, snap.ResetCredits, snap.Credits = out.Windows, out.Credits, out.Paid
 		if snap.Quota == nil {
 			snap.Quota = []upstream.QuotaWindow{}
 		}

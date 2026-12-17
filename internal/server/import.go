@@ -76,7 +76,7 @@ func (s *Service) importCredential(ctx context.Context, raw string, proxy *store
 	if existing == nil {
 		a := &store.Account{Identity: imp.Identity, Credential: imp.Credential, CredentialHint: imp.Hint,
 			Email: rec.Email, Plan: rec.Plan, Tier: rec.Tier, PlanExpiresAt: rec.PlanExpiresAt, ModelsJSON: rec.ModelsJSON, ModelsTag: rec.ModelsTag, QuotaJSON: rec.QuotaJSON,
-			ResetCredits: rec.ResetCredits, SyncedAt: time.Now().UnixMilli(), Status: store.StatusEnabled}
+			ResetCredits: rec.ResetCredits, CreditsJSON: rec.CreditsJSON, SyncedAt: time.Now().UnixMilli(), Status: store.StatusEnabled}
 		if proxy != nil {
 			a.ProxyID = proxy.ID
 		}

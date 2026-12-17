@@ -80,12 +80,13 @@ type UsageSum struct {
 // Priced 报告有没有算出了费用的记录。
 func (u UsageSum) Priced() bool { return u.Requests > u.Unpriced }
 
-// AccountUsageBetween 合计最终由账号完成、完成时间（created_at）在 [from, to) 的有 Token 的用量记录。
+// AccountUsageBetween 合计最终由账号完成、完成时间（created_at）在 [from, to) 的有 Token 的用量记录。扣点数放行的
+// 不算：没用套餐额度。
 func (s *Store) AccountUsageBetween(ctx context.Context, accountID, from, to int64) (UsageSum, error) {
 	var u UsageSum
 	err := s.reader.QueryRowContext(ctx,
 		`SELECT COUNT(*), COALESCE(SUM(total_tokens),0), COALESCE(SUM(cost_nanos),0), COALESCE(SUM(cost_nanos IS NULL),0)
-		 FROM usage_records WHERE account_id=? AND created_at>=? AND created_at<? AND total_tokens>0`,
+		 FROM usage_records WHERE account_id=? AND created_at>=? AND created_at<? AND total_tokens>0 AND credits=0`,
 		accountID, from, to).Scan(&u.Requests, &u.Tokens, &u.CostNanos, &u.Unpriced)
 	return u, err
 }

@@ -239,7 +239,8 @@ func TestCooldownScope(t *testing.T) {
 func TestQuotaCooldownUntilReset(t *testing.T) {
 	e := newEnv(t, "a", "b")
 	reset := time.Now().Add(72 * time.Hour)
-	e.setQuota("a", upstream.QuotaWindow{Name: "每周", Remaining: 0, Reset: reset})
+	// 快照里还剩一点（用完了的不会派过去，见号池的套餐额度用完）。
+	e.setQuota("a", upstream.QuotaWindow{Name: "每周", Remaining: 0.01, Reset: reset})
 	e.up.Script("a", mockupstream.QuotaExhausted)
 	e.up.Script("b", mockupstream.QuotaExhausted)
 	_, _, _, err := e.generate(standard, false)

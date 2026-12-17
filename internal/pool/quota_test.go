@@ -42,11 +42,85 @@ func TestLowQuotaAllLow(t *testing.T) {
 	a := f.addAccount("a@example.com", "enabled", "m")
 	b := f.addAccount("b@example.com", "enabled", "m")
 	f.setQuota(a, "pro", 0.02, time.Now().Add(time.Hour))
-	f.setQuota(b, "pro", 0, time.Now().Add(time.Hour))
+	f.setQuota(b, "pro", 0.01, time.Now().Add(time.Hour))
 	f.pool.SetLowQuota(0.1)
 	if got := f.selectIDs("m", 4); got[a] != 2 || got[b] != 2 {
 		t.Fatalf("all low: want no avoidance, got %v", got)
 	}
+}
+
+// 套餐额度用完（不限模型的窗口剩 0、还没到重置）：没开点数续用或点数不能用时到重置为止不选；开了、点数能用时照常选，
+// 但别的账号还有额度时先用别的；过了重置时间的不算用完。单独计额度的模型的窗口用完不算套餐用完。
+func TestPlanExhaustedCredits(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	a := f.addAccount("a@example.com", "enabled", "m")
+	b := f.addAccount("b@example.com", "enabled", "m")
+	reset := time.Now().Add(time.Hour)
+	f.setQuota(a, "pro", 0, reset)
+	f.setQuota(b, "pro", 0.5, reset)
+	if got := f.selectIDs("m", 4); got[b] != 4 {
+		t.Fatalf("用完的账号不该选：%v", got)
+	}
+	// 只剩用完的账号：不选，最早可用是重置时间。
+	onlyA := map[int64]bool{b: true}
+	_, err := f.pool.Select(nil, "m", onlyA, 0)
+	var ue *UnavailableError
+	if !errors.As(err, &ue) || !ue.RetryAt.Equal(reset.Truncate(time.Millisecond)) {
+		t.Fatalf("只剩用完的账号：%v", err)
+	}
+
+	setCredits := func(id int64, c *upstream.Credits, on bool) {
+		t.Helper()
+		if err := f.store.UpdateAccountSnapshot(ctx, id, store.AccountSnapshot{CreditsJSON: upstream.MarshalCredits(c)}, false); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.SetAccountUseCredits(ctx, id, on); err != nil {
+			t.Fatal(err)
+		}
+		f.reload()
+	}
+	// 有点数但没开点数续用：照样不选。
+	setCredits(a, &upstream.Credits{Usable: true, Balance: "10"}, false)
+	if _, err := f.pool.Select(nil, "m", onlyA, 0); !errors.As(err, &ue) {
+		t.Fatalf("没开点数续用：%v", err)
+	}
+	// 开了、点数不能用：不选。
+	setCredits(a, &upstream.Credits{Balance: "0"}, true)
+	if _, err := f.pool.Select(nil, "m", onlyA, 0); !errors.As(err, &ue) {
+		t.Fatalf("点数不能用：%v", err)
+	}
+	// 开了、点数能用：只剩它时选它。
+	setCredits(a, &upstream.Credits{Usable: true, Balance: "10"}, true)
+	lease, err := f.pool.Select(nil, "m", onlyA, 0)
+	if err != nil || lease.Account.ID != a {
+		t.Fatalf("点数续用：%v %v", lease, err)
+	}
+	lease.Release()
+	// 别的账号能用时先用别的，会话粘性在它上面也换走。
+	lease, err = f.pool.Select(nil, "m", nil, a)
+	if err != nil || lease.Account.ID != b || lease.Affinity != AffinityQuotaOut {
+		t.Fatalf("先用有额度的账号：%+v %v", lease, err)
+	}
+	lease.Release()
+	if f.pool.Recoverable(nil, a, "m", time.Minute) {
+		t.Fatal("要扣点数的不算恢复")
+	}
+	// 内存里换上点数（响应头带来的）马上生效。
+	f.pool.SetCredits(a, &upstream.Credits{Balance: "0"})
+	if _, err := f.pool.Select(nil, "m", onlyA, 0); !errors.As(err, &ue) {
+		t.Fatalf("响应头报点数不能用了：%v", err)
+	}
+
+	// 过了重置时间的不算用完；单独计额度的模型的窗口用完也不算。
+	f.setWindows(a, "pro", upstream.QuotaWindow{Name: "5 小时", Remaining: 0, Reset: time.Now().Add(-time.Minute), Period: 5 * time.Hour},
+		upstream.QuotaWindow{Name: "m 每周", Models: []string{"m"}, Remaining: 0, Reset: reset, Period: 7 * 24 * time.Hour})
+	setCredits(a, &upstream.Credits{}, false)
+	lease, err = f.pool.Select(nil, "m", onlyA, 0)
+	if err != nil || lease.Account.ID != a {
+		t.Fatalf("没用完套餐额度：%v %v", lease, err)
+	}
+	lease.Release()
 }
 
 // 额度耗尽的冷却在冷却之后查到额度有剩余时提前解除；冷却之前查的额度、仍然用完的、别的原因的冷却不动。
@@ -224,5 +298,42 @@ func TestQuotaWindowCapped(t *testing.T) {
 	}
 	if (upstream.QuotaWindow{Remaining: 0, Reset: now}).Capped(100, now) {
 		t.Error("window at its reset time should not be capped")
+	}
+}
+
+// 开了点数续用的账号，额度耗尽的冷却在冷却之后查到点数能用时提前解除；没开的照旧等额度恢复。
+func TestReconcileCooldownsCredits(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	a := f.addAccount("a@example.com", "enabled", "m")
+	b := f.addAccount("b@example.com", "enabled", "m")
+	reset := time.Now().Add(time.Hour)
+	credits := upstream.MarshalCredits(&upstream.Credits{Usable: true, Balance: "10"})
+	for _, id := range []int64{a, b} {
+		if err := f.store.UpdateAccountSnapshot(ctx, id, store.AccountSnapshot{CreditsJSON: credits}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.store.SetAccountUseCredits(ctx, a, true); err != nil {
+		t.Fatal(err)
+	}
+	f.setQuota(a, "pro", 0, reset)
+	f.setQuota(b, "pro", 0, reset)
+	time.Sleep(5 * time.Millisecond)
+	quota := string(upstream.KindQuotaExhausted)
+	f.pool.Cooldown(ctx, a, reset, quota, "m")
+	f.pool.Cooldown(ctx, a, reset, quota, "gpt-image-2") // 生图另有额度，不因点数解除
+	f.pool.Cooldown(ctx, b, reset, quota, "m")
+	if n := f.pool.ReconcileCooldowns(ctx); n != 0 {
+		t.Fatalf("点数是冷却之前查的，不能据此解除：%d", n)
+	}
+	time.Sleep(5 * time.Millisecond)
+	f.setQuota(a, "pro", 0, reset)
+	f.setQuota(b, "pro", 0, reset)
+	if n := f.pool.ReconcileCooldowns(ctx); n != 1 {
+		t.Fatalf("解除了 %d 条，应只解除开了点数续用的", n)
+	}
+	if cds := f.pool.Cooldowns(); len(cds[a]) != 1 || cds[a][0].Model != "gpt-image-2" || len(cds[b]) != 1 {
+		t.Fatalf("cooldowns = %v", cds)
 	}
 }

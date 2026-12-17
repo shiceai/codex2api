@@ -53,6 +53,11 @@ type accountView struct {
 	ResetCredits *int `json:"reset_credits"`
 	// AutoResetCredits 是账号单独的自动使用重置卡设置：空串跟随全局，on 开，off 关。
 	AutoResetCredits string `json:"auto_reset_credits"`
+	// Credits 是付费点数（套餐额度用完后上游改扣点数），还没查到或上游没有点数时为 null；UseCredits 是点数续用的开关；
+	// OnCredits 是此刻套餐额度用完了、在扣点数接着用（开了点数续用、点数能用）。
+	Credits    *upstream.Credits `json:"credits"`
+	UseCredits bool              `json:"use_credits"`
+	OnCredits  bool              `json:"on_credits"`
 	// QuotaSettings 是按额度窗口名的设置（调度上限），QuotaCapped 是此刻用到了调度上限的窗口名（到重置为止不派新请求）。
 	QuotaSettings map[string]store.QuotaSetting `json:"quota_settings"`
 	QuotaCapped   []string                      `json:"quota_capped"`
@@ -147,6 +152,8 @@ func (s *Service) toAccountViewWith(a *store.Account, snap accountSnapshot) acco
 	if w, ok := snap.warmup[a.ID]; ok {
 		warm = toWarmupStateView(w)
 	}
+	quota := upstream.UnmarshalQuota(a.QuotaJSON)
+	_, onCredits := planState(a, quota, time.Now())
 	return accountView{
 		ID:                a.ID,
 		Email:             a.Email,
@@ -165,10 +172,13 @@ func (s *Service) toAccountViewWith(a *store.Account, snap accountSnapshot) acco
 		ModelCount:        len(models),
 		Models:            models,
 		ModelsRefreshedAt: a.ModelsRefreshedAt,
-		Quota:             upstream.UnmarshalQuota(a.QuotaJSON),
+		Quota:             quota,
 		QuotaRefreshedAt:  a.QuotaRefreshedAt,
 		ResetCredits:      a.ResetCredits,
 		AutoResetCredits:  autoResetText(a.AutoResetCredits),
+		Credits:           upstream.UnmarshalCredits(a.CreditsJSON),
+		UseCredits:        a.UseCredits,
+		OnCredits:         onCredits,
 		QuotaSettings:     a.QuotaSettings,
 		QuotaCapped:       quotaCappedNames(a, time.Now()),
 		SyncedAt:          a.SyncedAt,
@@ -241,6 +251,8 @@ type accountSettingsRequest struct {
 	Profile *string `json:"profile"`
 	// AutoResetCredits 是自动使用重置卡：on 开，off 关，空串跟随全局。
 	AutoResetCredits *string `json:"auto_reset_credits"`
+	// UseCredits 是点数续用：套餐额度用完后扣点数接着用。打开时马上查一次额度（连同点数）。
+	UseCredits *bool `json:"use_credits"`
 }
 
 // autoResetText 是账号的自动使用重置卡设置给管理端的写法：nil 是空串（跟随全局），开是 on，关是 off。
@@ -281,8 +293,13 @@ func (s *Service) adminUpdateAccountSettings(w http.ResponseWriter, r *http.Requ
 		adminError(w, http.StatusBadRequest, "max_concurrency must be between 0 and 64 (0 follows the global default)")
 		return
 	}
-	if req.MaxConcurrency == nil && req.GroupID == nil && req.Tags == nil && req.Profile == nil && req.AutoResetCredits == nil {
+	if req.MaxConcurrency == nil && req.GroupID == nil && req.Tags == nil && req.Profile == nil && req.AutoResetCredits == nil &&
+		req.UseCredits == nil {
 		adminError(w, http.StatusBadRequest, "nothing to change")
+		return
+	}
+	if req.UseCredits != nil && !s.relay.SupportsCredits() {
+		adminError(w, http.StatusBadRequest, "this upstream has no paid credits")
 		return
 	}
 	var autoReset *bool
@@ -355,6 +372,9 @@ func (s *Service) adminUpdateAccountSettings(w http.ResponseWriter, r *http.Requ
 	if err == nil && req.AutoResetCredits != nil {
 		err = s.store.SetAccountAutoResetCredits(r.Context(), id, autoReset)
 	}
+	if err == nil && req.UseCredits != nil {
+		err = s.store.SetAccountUseCredits(r.Context(), id, *req.UseCredits)
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		adminError(w, http.StatusNotFound, "account not found")
 		return
@@ -379,12 +399,23 @@ func (s *Service) adminUpdateAccountSettings(w http.ResponseWriter, r *http.Requ
 	if req.AutoResetCredits != nil {
 		attrs = append(attrs, "auto_reset_credits", *req.AutoResetCredits)
 	}
+	if req.UseCredits != nil {
+		attrs = append(attrs, "use_credits", *req.UseCredits)
+	}
 	slog.InfoContext(r.Context(), "已修改账号设置", attrs...)
 	s.reloadAccounts(r.Context())
 	a, err := s.store.GetAccount(r.Context(), s.enc, id)
 	if err != nil {
 		adminError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	// 打开点数续用：马上查一次点数，套餐额度已经用完的账号据此接着用，管理端也看到最新的余额。
+	if req.UseCredits != nil && *req.UseCredits {
+		s.relay.RecheckCredits(r.Context(), a)
+		if a, err = s.store.GetAccount(r.Context(), s.enc, id); err != nil {
+			adminError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"account": s.toAccountView(r.Context(), a)})
 }

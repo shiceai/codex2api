@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// 额度读数：重复的跳过，按窗口和时间段读，只留最近 40 天，删账号连带删；用量按账号和完成时间段合计。
+// 额度读数：重复的跳过，按窗口和时间段读，只留最近 40 天，删账号连带删；用量按账号和完成时间段合计，扣点数放行的不算。
 func TestQuotaSamples(t *testing.T) {
 	s, err := Open(t.TempDir())
 	if err != nil {
@@ -62,6 +62,7 @@ func TestQuotaSamples(t *testing.T) {
 		&UsageRecord{RequestID: "r3", AccountID: a.ID, StatusCode: 429, CreatedAt: 1600},
 		&UsageRecord{RequestID: "r4", AccountID: a.ID, TotalTokens: 7, CostNanos: &cost, CreatedAt: 2000},
 		&UsageRecord{RequestID: "r5", AccountID: a.ID + 1, TotalTokens: 9, CreatedAt: 1200},
+		&UsageRecord{RequestID: "r6", AccountID: a.ID, TotalTokens: 30, CostNanos: &cost, CreatedAt: 1700, Credits: true}, // 扣点数的不算
 	); err != nil {
 		t.Fatal(err)
 	}

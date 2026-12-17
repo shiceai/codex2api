@@ -9,10 +9,11 @@ import { Button } from '@/components/ui/button'
 import BaseDialog from '@/components/BaseDialog.vue'
 import QuotaWindowList from '@/components/QuotaWindowList.vue'
 import AccountQuotaForecast from './AccountQuotaForecast.vue'
+import AccountPaidCredits from './AccountPaidCredits.vue'
 import AccountResetCredits from './AccountResetCredits.vue'
 
-// 账号的额度：额度窗口，有每周或更长的额度窗口时同一个框里分隔线下面是容量预测；上游有额度重置卡（查到过张数）时
-// 下面是重置卡，在这里使用。账号列表点额度、重置卡张数，账号详情里的"重置卡"打开；account 为空时关闭。用了卡触发
+// 账号的额度：额度窗口，有每周或更长的额度窗口时同一个框里分隔线下面是容量预测；上游报了付费点数时下面是点数和
+// 点数续用的开关；上游有额度重置卡（查到过张数）时再下面是重置卡，在这里使用。账号列表点额度、重置卡张数，账号详情里的"重置卡"打开；account 为空时关闭。用了卡、改了点数续用触发
 // changed，由账号页刷新列表（窗口跟着更新）；底部"额度设置"触发 settings，由账号页在上面叠开额度设置弹窗。
 const account = defineModel<Account | null>('account', { required: true })
 // resetCreditAuto 是自动使用重置卡的全局开关。
@@ -64,6 +65,7 @@ watch(
         <QuotaWindowList :account="shown" :low-quota="lowQuota" />
         <AccountQuotaForecast v-if="forecastable(shown.quota)" :account="shown" />
       </div>
+      <AccountPaidCredits v-if="shown.credits" :account="shown" @changed="emit('changed')" />
       <AccountResetCredits v-if="shown.reset_credits != null" :account="shown" :auto-global="resetCreditAuto" @changed="emit('changed')" />
     </div>
     <template #footer>

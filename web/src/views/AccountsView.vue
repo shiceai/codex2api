@@ -39,6 +39,7 @@ import ColumnSettings from '@/components/ColumnSettings.vue'
 import CooldownBadge from '@/components/CooldownBadge.vue'
 import PlanExpiryBadge from '@/components/PlanExpiryBadge.vue'
 import QuotaCapBadge from '@/components/QuotaCapBadge.vue'
+import PlanExhaustedBadge from '@/components/PlanExhaustedBadge.vue'
 import AccountGroupPicker from '@/components/accounts/AccountGroupPicker.vue'
 import AccountTagsPicker from '@/components/accounts/AccountTagsPicker.vue'
 import LoadError from '@/components/LoadError.vue'
@@ -643,6 +644,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
             <WarmupBadge v-if="warmupOf(a)" :state="warmupOf(a)!" />
             <CooldownBadge :account="a" />
             <QuotaCapBadge :account="a" />
+            <PlanExhaustedBadge :account="a" />
             <PlanExpiryBadge :account="a" />
             <span class="inline-flex min-w-0 items-center gap-0.5"><span v-if="a.group_id" class="shrink-0">分组</span><AccountGroupPicker :account="a" :groups="groups" @changed="load" /></span>
             <button v-if="a.models?.length" type="button" :class="emailLink" @click="modelsOf = a">{{ modelCount(a.models) }} 个模型</button>
@@ -785,6 +787,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
                   <WarmupBadge v-if="warmupOf(a)" :state="warmupOf(a)!" />
                   <CooldownBadge :account="a" />
                   <QuotaCapBadge :account="a" />
+                  <PlanExhaustedBadge :account="a" />
                   <PlanExpiryBadge :account="a" />
                 </div>
               </TableCell>

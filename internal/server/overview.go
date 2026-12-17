@@ -8,6 +8,7 @@ import (
 	"github.com/shiceai/codex2api/internal/pool"
 	"github.com/shiceai/codex2api/internal/relay"
 	"github.com/shiceai/codex2api/internal/store"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
 // 概览页的数据（GET /api/admin/overview?since=浏览器本地今天零点）：今日和昨日同一时段的合计、全部用量的总计、
@@ -246,16 +247,18 @@ func (c accountClass) state() string {
 }
 
 // classifyAccount 判断账号此刻的状态：snap 只用到冷却、代理暂停和预热，requireProxy 是"只用绑定代理的账号"。
-// 账号页和概览共用，两处的数字对得上。
+// 套餐额度用完、没在扣点数接着用的账号算冷却（号池到重置为止不派）。账号页和概览共用，两处的数字对得上。
 func classifyAccount(a *store.Account, snap accountSnapshot, requireProxy bool) accountClass {
 	_, proxyPaused := snap.paused[a.ID]
 	_, warming := snap.warmup[a.ID]
+	now := time.Now()
+	exhausted, onCredits := planState(a, upstream.UnmarshalQuota(a.QuotaJSON), now)
 	switch {
 	case !a.Enabled():
 		return classDisabled
 	case proxyPaused, a.ProxyDisabled, requireProxy && a.ProxyID == 0:
 		return classPaused
-	case len(snap.cooldowns[a.ID]) > 0, len(quotaCapped(a, time.Now())) > 0:
+	case len(snap.cooldowns[a.ID]) > 0, len(quotaCapped(a, now)) > 0, exhausted && !onCredits:
 		return classCooling
 	case warming:
 		return classWarming

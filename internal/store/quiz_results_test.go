@@ -109,19 +109,21 @@ func TestQuizUsageKey(t *testing.T) {
 	}
 	ctx := context.Background()
 	old := mustOpen(t, dir, before)
-	acc := &Account{Identity: "id-a", Credential: "cred-a"}
-	if err := old.CreateAccount(ctx, fakeEncryptor{}, acc); err != nil {
+	// 旧库按当时的表结构直接写（现在的 DAO 会写到后来才加的列）。
+	res, err := old.execCtx(ctx, `INSERT INTO accounts (identity,credential_enc,created_at,updated_at) VALUES ('id-a','cred-a',1,1)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acc := &Account{}
+	if acc.ID, err = res.LastInsertId(); err != nil {
 		t.Fatal(err)
 	}
 	if err := old.AddQuizResult(ctx, &QuizResult{AccountID: acc.ID, BatchID: 1, Question: "candy", QuestionName: "糖果题",
 		Expected: "21", Model: "m", Outcome: QuizCorrect, RequestID: "rq"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := old.InsertUsage(ctx,
-		&UsageRecord{RequestID: "rq", AccountID: acc.ID, StatusCode: 200, CreatedAt: 1},
-		&UsageRecord{RequestID: "probe", AccountID: acc.ID, StatusCode: 200, CreatedAt: 2},
-		&UsageRecord{RequestID: "client", APIKeyID: 3, AccountID: acc.ID, StatusCode: 200, CreatedAt: 3},
-	); err != nil {
+	if _, err := old.execCtx(ctx, `INSERT INTO usage_records (request_id,api_key_id,account_id,status_code,created_at)
+		VALUES ('rq',0,?1,200,1),('probe',0,?1,200,2),('client',3,?1,200,3)`, acc.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := old.Close(); err != nil {

@@ -72,6 +72,8 @@ type Relay struct {
 	tokens    *tokenCache // 各账号的访问令牌（见 token.go）
 	// quotaHeaders 是响应头里的额度落库的限频和后台写（见 quotaheader.go）。
 	quotaHeaders *quotaHeaders
+	// creditRechecks 是额度用完后重查点数的限频（见 credits.go）。
+	creditRechecks *creditRechecks
 	// samples 是额度预测用的额度读数（见 quotasample.go）。
 	samples *quotaSamples
 	// catalogTags 是按生成响应里的目录版本标记刷新模型目录（见 catalogtag.go）。
@@ -114,7 +116,7 @@ func (r *Relay) SetPricing(p *pricing.Service) {
 func New(up upstream.Upstream, routes *outbound.Routes, st *store.Store, enc store.Encryptor) *Relay {
 	r := &Relay{up: up, upKinds: adapterKinds(up), plans: upstream.Plans(up), routes: routes, pool: pool.New(st, enc), store: st, enc: enc, usage: newUsageWriter(st),
 		capture: newCapturer(st), affinity: newAffinityStore(affinityLimit), keyLimits: newKeyLimiter(), tokens: newTokenCache(),
-		quotaHeaders: newQuotaHeaders(), samples: newQuotaSamples(), catalogTags: newCatalogTags()}
+		quotaHeaders: newQuotaHeaders(), creditRechecks: newCreditRechecks(), samples: newQuotaSamples(), catalogTags: newCatalogTags()}
 	r.cfg.Store(&runtimeConfig{})
 	r.SetPolicy(DefaultPolicy())
 	r.startCatalogTags()
@@ -160,6 +162,7 @@ func (r *Relay) Close(ctx context.Context) error {
 	r.stopCatalogTags(ctx)
 	r.stopPauseTimer()
 	r.quotaHeaders.close(ctx)
+	r.creditRechecks.close(ctx)
 	r.samples.close(ctx)
 	err := r.usage.Close(ctx)
 	if cerr := r.capture.close(ctx); err == nil {
@@ -363,7 +366,7 @@ func (r *Relay) refreshAccount(ctx context.Context, a *store.Account, what upstr
 		return snap, false, err
 	}
 	rec := SnapshotRecord(snap)
-	if rec.Email == "" && rec.Plan == "" && rec.Tier == "" && rec.PlanExpiresAt == 0 && rec.ModelsJSON == "" && rec.QuotaJSON == "" && rec.ResetCredits == nil && !synced {
+	if rec.Email == "" && rec.Plan == "" && rec.Tier == "" && rec.PlanExpiresAt == 0 && rec.ModelsJSON == "" && rec.QuotaJSON == "" && rec.ResetCredits == nil && rec.CreditsJSON == "" && !synced {
 		return snap, false, nil
 	}
 	if err := r.store.SaveModelNatives(ctx, rec.Natives); err != nil {
@@ -390,7 +393,8 @@ func (r *Relay) refreshAccount(ctx context.Context, a *store.Account, what upstr
 
 // SnapshotRecord 把上游快照换成落库的形态。空的模型目录不写：会让账号变成"放行任何模型"。
 func SnapshotRecord(s upstream.Snapshot) store.AccountSnapshot {
-	rec := store.AccountSnapshot{Email: s.Email, Plan: s.Plan, Tier: s.Tier, ResetCredits: s.ResetCredits}
+	rec := store.AccountSnapshot{Email: s.Email, Plan: s.Plan, Tier: s.Tier, ResetCredits: s.ResetCredits,
+		CreditsJSON: upstream.MarshalCredits(s.Credits)}
 	if !s.PlanExpires.IsZero() {
 		rec.PlanExpiresAt = s.PlanExpires.UnixMilli()
 	}
@@ -939,6 +943,9 @@ func (r *Relay) applyDecision(ctx context.Context, account *pool.Account, model 
 	if d.backoff {
 		cooldown = rateLimitBackoff(r.pool.NoteRateLimit(id), p)
 	}
+	if ue.Kind == upstream.KindQuotaExhausted && !image {
+		r.recheckCredits(ctx, account)
+	}
 	if ue.Kind == upstream.KindQuotaExhausted && ue.ResetAt.IsZero() && !image {
 		// 上游没给恢复时间：冷却到这个模型额度窗口的重置时间（额度快照里有时），刷新额度时发现恢复了会提前解除。
 		if reset := account.QuotaReset(model); reset.After(time.Now()) {
@@ -1069,7 +1076,7 @@ func (r *Relay) callAccount(ctx context.Context, cfg *runtimeConfig, lease *pool
 	}
 	// 生图的响应头里的额度可能是另一组限制（未在真实账号上核对），不拿它更新额度；生图也不报模型目录的版本。
 	if !req.Op.Image() {
-		r.noteQuotaHeader(ctx, account, up.Header)
+		up.Credits = r.noteQuotaHeader(ctx, account, up.Header) && up.Status/100 == 2
 		r.noteModelsTag(account, up.ModelsTag)
 		if up.Status/100 == 2 {
 			r.noteServedModel(ctx, cfg.policy, account, lease.Model, up.ServedModel)
@@ -1106,6 +1113,7 @@ func usageRecord(requestID string, req Request, tr *trace, c *call) *store.Usage
 		CreatedAt:     now.UnixMilli(),
 		ClientIP:      req.ClientIP,
 		UserAgent:     clientUA(req.UserAgent),
+		Credits:       c.up.Credits,
 	}
 }
 

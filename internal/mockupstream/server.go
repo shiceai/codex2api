@@ -98,8 +98,32 @@ type Server struct {
 	// served 是账号的生成响应报的实际模型（见 SetServedModel），removed 是响应里报删掉的推理的原因（见 SetReasoningRemoved）。
 	served  map[string]string
 	removed map[string][]string
+	// paid 是账号的付费点数（见 SetPaidCredits），没设的账号额度接口和生成响应都不报点数。
+	paid map[string]PaidCredits
 	// ControlDelay 是控制面请求（额度、模型目录）回复前先等的时间，测并发刷新用。
 	ControlDelay time.Duration
+}
+
+// PaidCredits 是假上游账号的付费点数（同 upstream.Credits 的 JSON）：额度接口报它，生成请求（任何状态码）的响应头
+// CreditsHeader 里也带它；Spent 为 true 时生成响应还带 CreditsPaidHeader，表示这次是扣点数放行的。
+type PaidCredits struct {
+	Usable    bool   `json:"usable"`
+	Unlimited bool   `json:"unlimited,omitempty"`
+	Balance   string `json:"balance,omitempty"`
+	Spent     bool   `json:"-"`
+}
+
+// 付费点数在生成响应头里的形态（见 PaidCredits）。
+const (
+	CreditsHeader     = "X-Mock-Credits"
+	CreditsPaidHeader = "X-Mock-Credits-Paid"
+)
+
+// SetPaidCredits 设置账号的付费点数（见 PaidCredits）。
+func (s *Server) SetPaidCredits(token string, c PaidCredits) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.paid[token] = c
 }
 
 // ResetCredit 是假上游的一张额度重置卡：Status 是 available、redeeming、redeemed（同 upstream.ResetCredit*），
@@ -116,7 +140,7 @@ func NewServer() *Server {
 		plans:       map[string]Plan{}, gen: map[string]int{}, control: map[string]int{}, bodies: map[string]map[string]any{},
 		headers: map[string]http.Header{}, failCtl: map[string]int{}, revoked: map[string]bool{}, codes: map[string]oauthCode{},
 		clientVersion: DefaultClientVersion, credits: map[string][]ResetCredit{}, redeemed: map[string]string{},
-		served: map[string]string{}, removed: map[string][]string{}}
+		served: map[string]string{}, removed: map[string][]string{}, paid: map[string]PaidCredits{}}
 }
 
 // DefaultClientVersion 是假上游默认给的官方客户端最新版本。带 mock- 前缀，开发库换接真实上游时不会被当成官方版本。
@@ -331,6 +355,7 @@ func (s *Server) quotaInfo(w http.ResponseWriter, r *http.Request) {
 	windows, ok := s.quota[token]
 	plan, hasPlan := s.plans[token]
 	credits, hasCredits := s.availableCredits(token)
+	paid, hasPaid := s.paid[token]
 	s.mu.Unlock()
 	if !ok {
 		windows = DefaultQuota(time.Now())
@@ -346,6 +371,9 @@ func (s *Server) quotaInfo(w http.ResponseWriter, r *http.Request) {
 		"expires_at": expires, "windows": windowList(windows)}
 	if hasCredits {
 		out["reset_credits"] = credits
+	}
+	if hasPaid {
+		out["credits"] = paid
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -488,6 +516,7 @@ func (s *Server) generate(w http.ResponseWriter, r *http.Request) {
 		s.revoked[token] = true
 	}
 	hq, hasHQ := s.headerQuota[token]
+	paid, hasPaid := s.paid[token]
 	served, removed := s.served[token], s.removed[token]
 	tag := ""
 	if s.modelsTag {
@@ -500,6 +529,13 @@ func (s *Server) generate(w http.ResponseWriter, r *http.Request) {
 	if hasHQ {
 		raw, _ := json.Marshal(windowList(hq))
 		w.Header().Set("X-Mock-Quota", string(raw))
+	}
+	if hasPaid {
+		raw, _ := json.Marshal(paid)
+		w.Header().Set(CreditsHeader, string(raw))
+		if paid.Spent {
+			w.Header().Set(CreditsPaidHeader, "1")
+		}
 	}
 	w.Header().Set(SessionStateHeader, "state-"+token)
 	if served != "" {

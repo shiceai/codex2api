@@ -54,6 +54,8 @@ type UsageRecord struct {
 	Detail json.RawMessage `json:"detail,omitempty"`
 	// CostNanos 是按模型价格估算的费用（十亿分之一美元）；nil 表示没有算（没有 token，或还没有这个模型的价格）。
 	CostNanos *int64 `json:"cost_nanos"`
+	// Credits 是这次是套餐额度用完、扣账号的点数放行的（见 upstream.Credits），额度预测不算它。
+	Credits bool `json:"credits"`
 }
 
 // 入站接口（UsageRecord.Protocol）。
@@ -83,8 +85,8 @@ func (s *Store) InsertUsage(ctx context.Context, records ...*UsageRecord) error 
 		  (request_id,api_key_id,account_id,request_model,resolved_model,upstream_model,reasoning,
 		   prompt_tokens,output_tokens,cached_tokens,cache_write_tokens,thoughts_tokens,total_tokens,status_code,stream,
 		   first_token_ms,latency_ms,created_at,client_ip,user_agent,detail_json,cost_nanos,protocol,
-		   service_tier,cache_write_long_tokens,web_search_calls,image_tokens)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+		   service_tier,cache_write_long_tokens,web_search_calls,image_tokens,credits)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return err
 	}
@@ -106,7 +108,7 @@ func (s *Store) InsertUsage(ctx context.Context, records ...*UsageRecord) error 
 		if _, err := stmt.ExecContext(ctx, r.RequestID, r.APIKeyID, r.AccountID, r.RequestModel, r.ResolvedModel,
 			r.UpstreamModel, r.Reasoning, r.PromptTokens, r.OutputTokens, r.CachedTokens, r.CacheWriteTokens, r.ThoughtsTokens,
 			r.TotalTokens, r.StatusCode, stream, r.FirstTokenMs, r.LatencyMs, createdAt, r.ClientIP, r.UserAgent, string(r.Detail), r.CostNanos, protocol,
-			r.ServiceTier, r.CacheWriteLongTokens, r.WebSearchCalls, r.ImageTokens); err != nil {
+			r.ServiceTier, r.CacheWriteLongTokens, r.WebSearchCalls, r.ImageTokens, r.Credits); err != nil {
 			return err
 		}
 	}
@@ -117,7 +119,7 @@ func (s *Store) InsertUsage(ctx context.Context, records ...*UsageRecord) error 
 const usageCols = `u.id,u.request_id,u.api_key_id,u.account_id,u.request_model,u.resolved_model,u.upstream_model,
 	u.reasoning,u.prompt_tokens,u.output_tokens,u.cached_tokens,u.cache_write_tokens,u.thoughts_tokens,u.total_tokens,u.status_code,
 	u.stream,u.first_token_ms,u.latency_ms,u.created_at,u.client_ip,u.user_agent,u.detail_json,u.cost_nanos,u.protocol,
-	u.service_tier,u.cache_write_long_tokens,u.web_search_calls,u.image_tokens`
+	u.service_tier,u.cache_write_long_tokens,u.web_search_calls,u.image_tokens,u.credits`
 
 // scanUsage 按 usageCols 的顺序读一行到 r，extra 是查询里跟在后面的附加列。
 func scanUsage(row interface{ Scan(...any) error }, r *UsageRecord, extra ...any) error {
@@ -127,7 +129,7 @@ func scanUsage(row interface{ Scan(...any) error }, r *UsageRecord, extra ...any
 	dest := []any{&r.ID, &r.RequestID, &r.APIKeyID, &r.AccountID, &r.RequestModel, &r.ResolvedModel, &r.UpstreamModel,
 		&r.Reasoning, &r.PromptTokens, &r.OutputTokens, &cached, &cacheWrite, &thoughts, &r.TotalTokens, &r.StatusCode,
 		&stream, &firstToken, &r.LatencyMs, &r.CreatedAt, &r.ClientIP, &r.UserAgent, &detail, &cost, &r.Protocol,
-		&r.ServiceTier, &cacheWriteLong, &r.WebSearchCalls, &r.ImageTokens}
+		&r.ServiceTier, &cacheWriteLong, &r.WebSearchCalls, &r.ImageTokens, &r.Credits}
 	if err := row.Scan(append(dest, extra...)...); err != nil {
 		return err
 	}

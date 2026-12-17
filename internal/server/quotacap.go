@@ -45,6 +45,16 @@ func quotaCapped(a *store.Account, now time.Time) []upstream.QuotaWindow {
 	return out
 }
 
+// planState 看账号的套餐额度：exhausted 是全账号的额度窗口用完了、还没到重置（见 upstream.PlanExhausted），
+// onCredits 是这时开了点数续用、点数能用，号池接着派新请求（上游扣点数）；和号池的判断一致（见 pool.Account.OnCredits）。
+func planState(a *store.Account, quota []upstream.QuotaWindow, now time.Time) (exhausted, onCredits bool) {
+	if _, exhausted = upstream.PlanExhausted(quota, now); !exhausted {
+		return false, false
+	}
+	c := upstream.UnmarshalCredits(a.CreditsJSON)
+	return true, a.UseCredits && c != nil && c.Usable
+}
+
 // checkQuotaPatch 校验额度窗口设置的修改：窗口名不为空、不太长，调度上限 0～100（0 表示取消），开窗模型不太长、
 // 前后没有空白和控制字符（空串表示取消；模型在不在账号的目录里到开窗时再看，批量设置时各账号的目录可能不同）。
 func checkQuotaPatch(patch map[string]store.QuotaSettingPatch) error {

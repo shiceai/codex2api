@@ -12,9 +12,9 @@ import (
 	"github.com/shiceai/codex2api/internal/upstream"
 )
 
-// 被动额度：上游在生成请求的响应头里带了额度时（适配实现 upstream.QuotaReporter），顺带更新账号的额度。号池里马上
-// 换上（选号、避让按新额度）；库里按账号每分钟最多写一次（管理端显示、重启后沿用），写库同时记下额度刷新时间，
-// 后台的主动刷新随之推迟。
+// 被动额度：上游在生成请求的响应头里带了额度时（适配实现 upstream.QuotaReporter），顺带更新账号的额度，付费点数
+// 也一样（适配实现 upstream.CreditReporter）。号池里马上换上（选号、避让按新额度）；库里按账号每分钟最多写一次（管理端
+// 显示、重启后沿用），写库同时记下额度刷新时间，后台的主动刷新随之推迟。
 
 // quotaHeaderPersistEvery 是同一个账号的被动额度最多多久落一次库。
 const quotaHeaderPersistEvery = time.Minute
@@ -57,33 +57,47 @@ func (q *quotaHeaders) close(ctx context.Context) {
 	}
 }
 
-// noteQuotaHeader 从生成请求的响应头取额度，有的话换进号池，到时间时在后台落库。
-func (r *Relay) noteQuotaHeader(ctx context.Context, a *pool.Account, h http.Header) {
-	rep, ok := r.up.(upstream.QuotaReporter)
-	if !ok || len(h) == 0 {
-		return
+// noteQuotaHeader 从生成请求的响应头取额度和付费点数（适配实现 upstream.CreditReporter 时），有的话换进号池，到时间
+// 时在后台落库。返回这次是不是套餐额度用完、扣点数放行的（见 upstream.CreditReporter）。
+func (r *Relay) noteQuotaHeader(ctx context.Context, a *pool.Account, h http.Header) (paid bool) {
+	if len(h) == 0 {
+		return false
 	}
 	now := time.Now()
-	windows, ok := rep.QuotaFromHeader(h, a.Quota(), now)
-	if !ok {
-		return
+	var snap store.AccountSnapshot
+	var windows []upstream.QuotaWindow
+	if rep, ok := r.up.(upstream.QuotaReporter); ok {
+		if w, ok := rep.QuotaFromHeader(h, a.Quota(), now); ok {
+			windows = w
+			r.pool.SetQuota(a.ID, w)
+			r.noteQuotaSamples(ctx, a.ID, w, now, true)
+			snap.QuotaJSON = upstream.MarshalQuota(w)
+		}
 	}
-	r.pool.SetQuota(a.ID, windows)
-	r.noteQuotaSamples(ctx, a.ID, windows, now, true)
-	if !r.quotaHeaders.due(a.ID, now) {
-		return
+	if rep, ok := r.up.(upstream.CreditReporter); ok {
+		var c *upstream.Credits
+		if c, paid = rep.CreditsFromHeader(h); c != nil {
+			if old := a.Credits(); old == nil || *old != *c {
+				r.pool.SetCredits(a.ID, c)
+			}
+			snap.CreditsJSON = upstream.MarshalCredits(c)
+		}
 	}
-	raw := upstream.MarshalQuota(windows)
+	if (snap.QuotaJSON == "" && snap.CreditsJSON == "") || !r.quotaHeaders.due(a.ID, now) {
+		return paid
+	}
 	r.quotaHeaders.wg.Add(1)
 	go func() {
 		defer r.quotaHeaders.wg.Done()
 		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), quotaHeaderTimeout)
 		defer cancel()
-		if err := r.store.UpdateAccountSnapshot(wctx, a.ID, store.AccountSnapshot{QuotaJSON: raw}, false); err != nil {
+		if err := r.store.UpdateAccountSnapshot(wctx, a.ID, snap, false); err != nil {
 			slog.WarnContext(wctx, "保存响应头里的额度失败", "account_id", a.ID, "err", err)
 			return
 		}
 		rem, _, _ := upstream.QuotaFor(windows, "")
-		slog.DebugContext(wctx, "已按响应头更新额度", "account_id", a.ID, "windows", len(windows), "remaining", rem)
+		slog.DebugContext(wctx, "已按响应头更新额度", "account_id", a.ID, "windows", len(windows), "remaining", rem,
+			"credits", snap.CreditsJSON != "")
 	}()
+	return paid
 }

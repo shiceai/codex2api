@@ -76,6 +76,7 @@ import type {
 } from '@/api/client'
 import { upstreamAccount } from '@/lib/brand'
 import { bandOf, bandOrder, cacheRates, effectiveBand, refOf } from '@/lib/cost'
+import { planExhausted } from '@/lib/quota'
 
 export const DEMO_PASSWORD = 'demo'
 
@@ -150,7 +151,7 @@ let nextProxyId = 4
 
 // --- 账号 ---
 
-interface DemoAccount extends Omit<Account, 'proxy' | 'in_flight' | 'model_count' | 'state' | 'quota_capped'> {
+interface DemoAccount extends Omit<Account, 'proxy' | 'in_flight' | 'model_count' | 'state' | 'quota_capped' | 'on_credits'> {
   proxy_id: number
 }
 // 停用原因，同服务端 relay.ReasonUnauthorized、relay.ReasonSuspended。
@@ -171,12 +172,16 @@ function newAccount(id: number, email: string, name: string, proxyId: number, ex
     id, email, name, hint: `${hex(4)}…${hex(4)}`, plan: 'Plus', tier: 'plus', plan_expires_at: start + between(10, 28) * DAY, status: 'enabled',
     max_concurrency: 0, cooldowns: [], models: catalog.models, models_refreshed_at: start - between(2, 14) * MIN,
     proxy_id: proxyId, proxy_paused_until: 0, ...quota(between(40, 95) / 100, between(30, 90) / 100), synced_at: start - between(1, 5) * DAY,
-    created_at: start - between(5, 9) * DAY, group_id: 0, tags: [], quota_settings: {}, profile: '', reset_credits: 0, auto_reset_credits: '', ...extra,
+    created_at: start - between(5, 9) * DAY, group_id: 0, tags: [], quota_settings: {}, profile: '', reset_credits: 0, auto_reset_credits: '',
+    credits: null, use_credits: false, ...extra,
   }
 }
 let accounts: DemoAccount[] = [
   // 有两张额度重置卡（账号详情里能使用）
-  newAccount(1, 'alice@example.com', 'Alice', 1, { group_id: 1, tags: ['主力', '美国'], plan: 'Pro 100', tier: 'pro100', ...quota(0.82, 0.64), reset_credits: 2 }),
+  // 还有付费点数，余额用完了（额度里显示"没有可用点数"）
+  newAccount(1, 'alice@example.com', 'Alice', 1, {
+    group_id: 1, tags: ['主力', '美国'], plan: 'Pro 100', tier: 'pro100', ...quota(0.82, 0.64), reset_credits: 2, credits: { usable: false, balance: '0' },
+  }),
   newAccount(2, 'bob@example.com', 'Bob', 2, {
     group_id: 1, tags: ['主力'], ...quota(0.55, 0.71),
     max_concurrency: 5,
@@ -199,8 +204,12 @@ let accounts: DemoAccount[] = [
   // 停用：凭据失效、被上游停用（服务端的停用原因原文，概览的号池状态按它分类）
   newAccount(5, 'erin@example.com', 'Erin', 0, { status: 'disabled', disabled_reason: REASON_UNAUTHORIZED }),
   newAccount(6, 'frank@example.com', 'Frank', 0, { status: 'disabled', disabled_reason: REASON_SUSPENDED, tags: ['美国'] }),
+  // 5 小时额度用完了，开了点数续用、点数能用：扣点数接着用（账号页标"扣点数"，用量里的请求标"点数"）；关掉后到重置为止不派
+  newAccount(7, 'grace@example.com', 'Grace', 1, {
+    tags: ['美国'], plan: 'Pro 100', tier: 'pro100', ...quota(0, 0.41), credits: { usable: true, balance: '38.25' }, use_credits: true,
+  }),
 ]
-let nextAccountId = 7
+let nextAccountId = 8
 
 // --- 额度重置卡 ---
 
@@ -521,7 +530,7 @@ function fakeRecord(at: number): UsageRecord {
     prompt_tokens: ok ? tokens.prompt : 0, output_tokens: ok ? tokens.output : 0,
     cached_tokens: ok ? tokens.cached : null, cache_write_tokens: ok ? tokens.write : null, cache_write_long_tokens: ok ? 0 : null,
     thoughts_tokens: null, web_search_calls: searches, image_tokens: 0,
-    total_tokens: ok ? tokens.prompt + tokens.output : 0,
+    total_tokens: ok ? tokens.prompt + tokens.output : 0, credits: !!okAccount && demoOnCredits(okAccount, at),
     status_code: status, stream, first_token_ms: ok ? header : null, latency_ms: ok ? total : between(40, 3000),
     created_at: at, client_ip: ip, user_agent: ua,
     detail: {
@@ -563,7 +572,7 @@ function imageRecord(at: number, keyId: number, account: DemoAccount, ip: string
     id: nextUsageId++, request_id: hex(16), api_key_id: keyId, account_id: account.id, protocol: 'openai_images',
     request_model: model, resolved_model: model, upstream_model: '', reasoning: '', service_tier: '',
     prompt_tokens: prompt, output_tokens: output, cached_tokens: 0, cache_write_tokens: null, cache_write_long_tokens: null,
-    thoughts_tokens: null, web_search_calls: 0, image_tokens: image, total_tokens: prompt + output,
+    thoughts_tokens: null, web_search_calls: 0, image_tokens: image, total_tokens: prompt + output, credits: false,
     status_code: 200, stream: false, first_token_ms: total - 40, latency_ms: total, created_at: at, client_ip: ip, user_agent: ua,
     detail: {
       timings: { acquire_ms: 0, conn_reused: true, conn_ms: 0, sent_ms: 3, header_ms: total - 40 },
@@ -689,7 +698,7 @@ type DemoClass = 'disabled' | 'unsynced' | 'paused' | 'cooling' | 'warming' | 'a
 function demoClass(a: DemoAccount, now: number): DemoClass {
   if (a.status !== 'enabled') return 'disabled'
   if (a.proxy_paused_until > now || proxyById(a.proxy_id)?.status === 'disabled' || (scheduling.require_proxy && !a.proxy_id)) return 'paused'
-  if (a.cooldowns.some((c) => c.until > now) || demoCapped(a, now).length) return 'cooling'
+  if (a.cooldowns.some((c) => c.until > now) || demoCapped(a, now).length || (planExhausted(a.quota, now) && !demoOnCredits(a, now))) return 'cooling'
   return demoWarmup(a, now) ? 'warming' : 'available'
 }
 // demoCapped 同服务端 quotaCapped：已用到调度上限、还没到重置时间的窗口名。
@@ -701,6 +710,10 @@ function demoCapped(a: DemoAccount, now: number): string[] {
     })
     .map((w) => w.name)
 }
+// demoOnCredits 同服务端：套餐额度用完了、开了点数续用、点数能用，扣点数接着用。
+function demoOnCredits(a: DemoAccount, now: number): boolean {
+  return !!planExhausted(a.quota, now) && a.use_credits && !!a.credits?.usable
+}
 const demoStates: Record<DemoClass, AccountState> = { disabled: 'pending', unsynced: 'pending', paused: 'paused', cooling: 'cooling', warming: 'ok', available: 'ok' }
 
 function accountView(a: DemoAccount): Account {
@@ -710,7 +723,7 @@ function accountView(a: DemoAccount): Account {
   const { proxy_id: _, ...rest } = a
   return {
     ...rest, cooldowns, model_count: a.models.length, in_flight: live.in_flight[String(a.id)] ?? 0, warmup: demoWarmup(a, now),
-    state: demoStates[demoClass(a, now)], quota_capped: demoCapped(a, now),
+    state: demoStates[demoClass(a, now)], quota_capped: demoCapped(a, now), on_credits: demoOnCredits(a, now),
     proxy: p
       ? {
           id: p.id,
@@ -1182,6 +1195,7 @@ on('PUT', '/accounts/(\\d+)/settings', (m, _q, b) => {
     if (v !== '' && v !== 'on' && v !== 'off') fail(400, 'auto_reset_credits must be on, off or empty')
     a.auto_reset_credits = v as AutoReset
   }
+  if (b.use_credits !== undefined) a.use_credits = Boolean(b.use_credits)
   return { account: accountView(a) }
 })
 on('PUT', '/accounts/(\\d+)/proxy', (m, _q, b) => {
@@ -1323,7 +1337,7 @@ function quizUsage(r: QuizResult): UsageRecord {
     id: nextUsageId++, request_id: r.request_id ?? hex(16), api_key_id: QUIZ_KEY_ID, account_id: r.account_id, protocol: 'openai_responses',
     request_model: r.model, resolved_model: r.model, upstream_model: '', reasoning: r.effort ?? '', service_tier: '',
     prompt_tokens: r.input_tokens, output_tokens: r.output_tokens, cached_tokens: ok ? 0 : null, cache_write_tokens: null, cache_write_long_tokens: null,
-    thoughts_tokens: null, web_search_calls: 0, image_tokens: 0, total_tokens: r.input_tokens + r.output_tokens,
+    thoughts_tokens: null, web_search_calls: 0, image_tokens: 0, total_tokens: r.input_tokens + r.output_tokens, credits: false,
     status_code: ok ? 200 : (r.status ?? 502), stream: false, first_token_ms: ok ? r.duration_ms - 20 : null, latency_ms: r.duration_ms,
     created_at: r.created_at, client_ip: '', user_agent: '',
     detail: {

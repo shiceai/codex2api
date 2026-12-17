@@ -31,6 +31,7 @@ import { Button } from '@/components/ui/button'
 import HttpStatus from '@/components/HttpStatus.vue'
 import DegradeBadges from './DegradeBadges.vue'
 import AdminBadge from './AdminBadge.vue'
+import CreditsBadge from './CreditsBadge.vue'
 import DetailFields, { type DetailField } from './DetailFields.vue'
 import LatencyBreakdown from './LatencyBreakdown.vue'
 import TokenBar from './TokenBar.vue'
@@ -323,6 +324,7 @@ async function downloadBody() {
           <HttpStatus :code="record.status_code" />
           <span class="text-base font-semibold wrap-anywhere">{{ record.request_model }}</span>
           <AdminBadge :record="record" />
+          <CreditsBadge :record="record" />
           <Badge variant="outline" class="text-muted-foreground">{{ clientWS(record) ? 'WebSocket' : record.stream ? '流式' : '非流式' }}</Badge>
           <Badge v-if="record.reasoning" variant="outline" :class="reasoningClass(record.reasoning)">
             {{ reasoningText(record.reasoning) }}

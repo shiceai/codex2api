@@ -1,5 +1,5 @@
 // 额度：上游的额度统一成额度窗口（名称、适用的模型、剩余比例、重置时间）。账号页的额度条、详情共用。
-import type { Account, QuotaWindow } from '@/api/client'
+import type { Account, PaidCredits, QuotaWindow } from '@/api/client'
 
 export type Severity = 'ok' | 'warning' | 'critical'
 export function severity(remaining: number): Severity {
@@ -28,6 +28,29 @@ export function forecastable(windows: QuotaWindow[] | null | undefined): boolean
 export function tightest(windows: QuotaWindow[] | null | undefined): QuotaWindow | null {
   if (!windows?.length) return null
   return windows.reduce((a, w) => (w.remaining < a.remaining ? w : a))
+}
+
+// planExhausted 返回用完了、还没到重置的账号级窗口（不分模型的，即套餐额度），有几个时取重置最晚的（不知道重置时间的
+// 算最晚），没有时为 null（同服务端，号池到重置为止不派，开了点数续用、点数能用时扣点数接着用）。
+export function planExhausted(windows: QuotaWindow[] | null | undefined, now = Date.now()): QuotaWindow | null {
+  let out: QuotaWindow | null = null
+  for (const w of windows ?? []) {
+    if (w.models?.length || w.remaining > 0 || (w.reset_at && w.reset_at <= now)) continue
+    if (!out || !w.reset_at || (out.reset_at && w.reset_at > out.reset_at)) out = w
+  }
+  return out
+}
+
+// creditsBadge 是付费点数的徽章：能用时绿色写余额（不限量写不限量），用不了时灰色。余额是上游的十进制文本，最多显示
+// 两位小数。
+export function creditsBadge(c: PaidCredits | null | undefined): { text: string; tone: 'success' | 'muted' } {
+  const n = Number(c?.balance)
+  const balance = c?.balance && Number.isFinite(n) ? n.toLocaleString('zh-CN', { maximumFractionDigits: 2 }) : (c?.balance ?? '')
+  if (c?.usable) {
+    if (c.unlimited) return { text: '不限量', tone: 'success' }
+    return { text: balance ? `余额 ${balance}` : '点数可用', tone: 'success' }
+  }
+  return { text: c && (c.unlimited || n > 0) ? '点数暂不能用' : '没有可用点数', tone: 'muted' }
 }
 
 // isLow 判断剩余比例是否低于避让阈值（百分比，0 为不避让）。

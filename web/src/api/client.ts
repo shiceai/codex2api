@@ -240,6 +240,11 @@ export interface Account {
   reset_credits: number | null
   // auto_reset_credits 是账号单独的自动使用重置卡设置：空串跟随全局，on 开，off 关。
   auto_reset_credits: AutoReset
+  // credits 是付费点数（套餐额度用完后上游改扣点数），还没查到或上游没有点数时为 null；use_credits 是点数续用的开关；
+  // on_credits 是此刻套餐额度用完了、在扣点数接着用（开了点数续用、点数能用）。
+  credits: PaidCredits | null
+  use_credits: boolean
+  on_credits: boolean
   // quota_settings 是按额度窗口名的设置（limit 是调度上限，已用百分比）；quota_capped 是此刻用到了调度上限的窗口名，
   // 这些窗口管的模型到重置为止不派新请求。
   quota_settings: Record<string, QuotaSetting>
@@ -251,6 +256,12 @@ export interface Account {
   tags: string[]
   // profile 是账号单独覆盖的客户端画像 ID，空串表示跟随全局默认（见 ClientProfiles）。
   profile: string
+}
+// PaidCredits 是账号的付费点数：usable 是现在能接着用（有点数或不限量，没到消费上限），balance 是上游给的余额文本。
+export interface PaidCredits {
+  usable: boolean
+  unlimited?: boolean
+  balance?: string
 }
 // ResetCredit 是一张额度重置卡（GET /api/admin/accounts/{id}/reset-credits）：上游发的，用一张把账号的额度重置。
 // status 是 available（可用）、redeeming（使用中）、redeemed（已用）；时间是 Unix 毫秒，expires_at 为 0 表示不过期。
@@ -553,6 +564,8 @@ export interface UsageRecord {
   total_tokens: number
   // web_search_calls 是回复里联网搜索的次数。
   web_search_calls: number
+  // credits 是套餐额度用完后扣点数放行的请求，额度预测不算它。
+  credits: boolean
   // image_tokens 是输入里图片的部分（含在 prompt_tokens 里），只有生图、改图有；它们的输出全是图片。
   image_tokens: number
   status_code: number
