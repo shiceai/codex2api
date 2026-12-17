@@ -17,7 +17,17 @@ import (
 // 经 HTTP 代理请求 http 地址时 net/http 直接把请求发给代理，目标服务认带完整地址的请求行，所以原样转发就够了。
 type relayCounter struct {
 	in, out atomic.Int64
-	wg      sync.WaitGroup
+	// 接入时的 wg.Add 实际上先于 wait（连接接进来才有响应回去），但这个先后经网络传递，竞争检测器看不见，
+	// 会把 Add 和 Wait 报成竞争；两边都在 mu 下做，检测器就能看到先后。
+	mu sync.Mutex
+	wg sync.WaitGroup
+}
+
+// wait 等代理那边的连接都关掉、字节数完。
+func (rc *relayCounter) wait() {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	rc.wg.Wait()
 }
 
 func startRelay(t *testing.T, target string) (string, *relayCounter) {
@@ -39,7 +49,9 @@ func startRelay(t *testing.T, target string) (string, *relayCounter) {
 				c.Close()
 				continue
 			}
+			rc.mu.Lock()
 			rc.wg.Add(2)
+			rc.mu.Unlock()
 			go func() {
 				defer rc.wg.Done()
 				n, _ := io.Copy(up, c)
@@ -91,7 +103,7 @@ func TestTraffic(t *testing.T) {
 	rt, _ := routes.Get("")
 	rt.Control.CloseIdleConnections()
 	rt.Data.CloseIdleConnections()
-	rc.wg.Wait() // 连接都关了，代理那边数完
+	rc.wait()
 
 	got := routes.Traffic().Take()
 	if len(got) != 1 {
