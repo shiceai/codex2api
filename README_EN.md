@@ -93,9 +93,9 @@ ships with an admin console. It belongs to the same family as [AGY2API](https://
 
 ### Usage and operations
 
-- **Overview**: today's requests, tokens and cost with day-over-day change; today's availability and average time to first
-  token (also per 15 minutes and per account); hourly request, token and latency trends, pool status, and usage by account and
-  by model (excluding checks started from the Accounts page)
+- **Overview**: today's requests, tokens and cost with day-over-day change; today's availability, average time to first token
+  and average output speed (also per 15 minutes, per account and per model); hourly request, token and latency trends, pool
+  status, and usage by account and by model (excluding checks started from the Accounts page)
 - **Usage and cost**: requests, tokens and cost for a time range (today, yesterday, the last few days) and filters; per-call
   details: cost estimated at OpenAI's official prices (service tier, long context, cache reads and writes, web search), optional
   downstream billing, per-stage timings and the upstream connection; failed requests show whether the error came from the upstream

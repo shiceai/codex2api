@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"database/sql"
+	"math"
+	"strconv"
 )
 
 // 概览页用的用量统计：一段时间的合计、全部用量的总计、请求健康的分桶、成功请求的耗时、按账号的用量。都只算客户端
@@ -11,6 +13,29 @@ import (
 // clientRequests 是客户端请求的条件：真实的 Key 从 1 开始，管理端发起的请求记在不大于 0 的保留 Key ID 下
 // （relay.ProbeKeyID、relay.QuizKeyID）。
 const clientRequests = `api_key_id > 0`
+
+// 平均速率 =（输出 + 推理）合计 ÷ 生成用时合计，按 Token 加权；生成用时 = 总耗时 − 首字（没有首字或首字不小于总耗时时
+// 用总耗时），和管理端用量列表每条的速率同一口径。只算成功、不是生图、（输出 + 推理）不少于 RateMinTokens 的请求：
+// 输出太短时速率主要被固定开销拉低（管理端列表对这样的请求也不评价）。按每条速率求平均会被短回复拉低，所以不用。
+const RateMinTokens = 20
+
+var (
+	rateCounted = `status_code BETWEEN 200 AND 299 AND protocol <> '` + ProtocolOpenAIImages +
+		`' AND output_tokens + COALESCE(thoughts_tokens, 0) >= ` + strconv.Itoa(RateMinTokens)
+	// rateColumns 是按组算平均速率的两列：计入的 Token 合计、生成用时合计（毫秒），交给 RateOf。
+	rateColumns = `SUM(CASE WHEN ` + rateCounted + ` THEN output_tokens + COALESCE(thoughts_tokens, 0) END),
+		SUM(CASE WHEN ` + rateCounted + ` THEN CASE WHEN first_token_ms IS NOT NULL AND latency_ms > first_token_ms
+			THEN latency_ms - first_token_ms ELSE latency_ms END END)`
+)
+
+// RateOf 返回 tokens 个 Token 用 ms 毫秒生成的速率（Token/秒，保留一位小数），没有样本（ms 不大于 0）时为 nil。
+func RateOf(tokens, ms int64) *float64 {
+	if ms <= 0 || tokens <= 0 {
+		return nil
+	}
+	v := math.Round(float64(tokens)*10000/float64(ms)) / 10
+	return &v
+}
 
 // UsageSummary 是一段时间内的用量合计。
 type UsageSummary struct {
@@ -135,17 +160,34 @@ func (s *Store) UsageHealth(ctx context.Context, since, bucketMs int64) ([]Healt
 	return out, rows.Err()
 }
 
-// UsageLatency 是一条成功请求的耗时：FirstTokenMs 是首字时间（见 UsageRecord.FirstTokenMs），LatencyMs 是总耗时。
+// UsageLatency 是一条成功请求的耗时：FirstTokenMs 是首字时间（见 UsageRecord.FirstTokenMs），LatencyMs 是总耗时；
+// GenTokens 是输出加推理的 Token（生图为 0），算速率用。
 type UsageLatency struct {
 	CreatedAt    int64
 	FirstTokenMs *int64
 	LatencyMs    int64
+	GenTokens    int64
+}
+
+// RateSample 返回这条请求计入平均速率的 Token 和生成用时（毫秒），不计入（Token 太少、生图）时 ok 为 false。口径见
+// RateMinTokens。
+func (l UsageLatency) RateSample() (tokens, ms int64, ok bool) {
+	if l.GenTokens < RateMinTokens {
+		return 0, 0, false
+	}
+	ms = l.LatencyMs
+	if l.FirstTokenMs != nil && l.LatencyMs > *l.FirstTokenMs {
+		ms -= *l.FirstTokenMs
+	}
+	return l.GenTokens, ms, ms > 0
 }
 
 // UsageLatencies 返回 since 以来成功（2xx）请求的耗时，按时间升序，供算每小时的分位数。
 func (s *Store) UsageLatencies(ctx context.Context, since int64) ([]UsageLatency, error) {
 	rows, err := s.reader.QueryContext(ctx, `
-		SELECT created_at, first_token_ms, latency_ms FROM usage_records
+		SELECT created_at, first_token_ms, latency_ms,
+		       CASE WHEN protocol = '`+ProtocolOpenAIImages+`' THEN 0 ELSE output_tokens + COALESCE(thoughts_tokens, 0) END
+		FROM usage_records
 		WHERE created_at >= ? AND status_code BETWEEN 200 AND 299 AND `+clientRequests+` ORDER BY created_at`, since)
 	if err != nil {
 		return nil, err
@@ -155,7 +197,7 @@ func (s *Store) UsageLatencies(ctx context.Context, since int64) ([]UsageLatency
 	for rows.Next() {
 		var l UsageLatency
 		var first sql.NullInt64
-		if err := rows.Scan(&l.CreatedAt, &first, &l.LatencyMs); err != nil {
+		if err := rows.Scan(&l.CreatedAt, &first, &l.LatencyMs, &l.GenTokens); err != nil {
 			return nil, err
 		}
 		l.FirstTokenMs = nullInt(first)
@@ -171,8 +213,10 @@ type AccountUsageStat struct {
 	Errors      int64 `json:"errors"` // 非 2xx 的请求数
 	TotalTokens int64 `json:"total_tokens"`
 	LastAt      int64 `json:"last_at"` // 最近一次请求的时间，Unix 毫秒
-	// FirstTokenAvg 是成功请求的平均首字（毫秒，见 UsageRecord.FirstTokenMs），没有样本时没有。
-	FirstTokenAvg *int64 `json:"first_token_avg,omitempty"`
+	// FirstTokenAvg 是成功请求的平均首字（毫秒，见 UsageRecord.FirstTokenMs），RateAvg 是平均速率（Token/秒，口径见
+	// RateMinTokens），没有样本时没有。
+	FirstTokenAvg *int64   `json:"first_token_avg,omitempty"`
+	RateAvg       *float64 `json:"rate_avg,omitempty"`
 }
 
 // UsageByAccount 返回 since 以来各账号的用量（没选到账号就失败的请求不算），按请求数降序。
@@ -180,7 +224,8 @@ func (s *Store) UsageByAccount(ctx context.Context, since int64) ([]*AccountUsag
 	rows, err := s.reader.QueryContext(ctx, `
 		SELECT account_id, COUNT(*), COALESCE(SUM(status_code NOT BETWEEN 200 AND 299), 0),
 		       COALESCE(SUM(total_tokens), 0), MAX(created_at),
-		       CAST(ROUND(AVG(CASE WHEN status_code BETWEEN 200 AND 299 THEN first_token_ms END)) AS INTEGER)
+		       CAST(ROUND(AVG(CASE WHEN status_code BETWEEN 200 AND 299 THEN first_token_ms END)) AS INTEGER),
+		       `+rateColumns+`
 		FROM usage_records WHERE created_at >= ? AND account_id > 0 AND `+clientRequests+`
 		GROUP BY account_id ORDER BY COUNT(*) DESC, account_id`, since)
 	if err != nil {
@@ -190,11 +235,12 @@ func (s *Store) UsageByAccount(ctx context.Context, since int64) ([]*AccountUsag
 	var out []*AccountUsageStat
 	for rows.Next() {
 		var a AccountUsageStat
-		var first sql.NullInt64
-		if err := rows.Scan(&a.AccountID, &a.Requests, &a.Errors, &a.TotalTokens, &a.LastAt, &first); err != nil {
+		var first, rateTokens, rateMs sql.NullInt64
+		if err := rows.Scan(&a.AccountID, &a.Requests, &a.Errors, &a.TotalTokens, &a.LastAt, &first, &rateTokens, &rateMs); err != nil {
 			return nil, err
 		}
 		a.FirstTokenAvg = nullInt(first)
+		a.RateAvg = RateOf(rateTokens.Int64, rateMs.Int64)
 		out = append(out, &a)
 	}
 	return out, rows.Err()

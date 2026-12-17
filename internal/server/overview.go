@@ -23,8 +23,10 @@ type overviewView struct {
 	Yesterday store.UsageSummary `json:"yesterday"`
 	// Totals 是全部用量的总计（含已按保留期清理掉的），Since 是统计起点。
 	Totals store.UsageTotals `json:"totals"`
-	// FirstTokenAvg 是今日成功请求的平均首字（毫秒，见 store.UsageRecord.FirstTokenMs），没有样本时没有。
+	// FirstTokenAvg 是今日成功请求的平均首字（毫秒，见 store.UsageRecord.FirstTokenMs），RateAvg 是平均速率（Token/秒，
+	// 口径见 store.RateMinTokens），没有样本时没有。
 	FirstTokenAvg *int64                  `json:"first_token_avg,omitempty"`
+	RateAvg       *float64                `json:"rate_avg,omitempty"`
 	Hourly        []*store.HourlyUsage    `json:"hourly"`
 	Health        []healthBucketView      `json:"health"`
 	UsageByModel  []*store.ModelUsageStat `json:"usage_by_model"`
@@ -39,8 +41,9 @@ type healthBucketView struct {
 	Upstream int64 `json:"upstream"` // 上游返回的错误
 	Local    int64 `json:"local"`    // 网关、网络的错误：没号可用、号池暂停、流式空闲超时、连不上上游或代理
 	Caller   int64 `json:"caller"`   // 调用方自己造成的（见 relay.CallerFailure）
-	// FirstTokenAvg 是这一格成功请求的平均首字（毫秒），没有样本时没有。
-	FirstTokenAvg *int64 `json:"first_token_avg,omitempty"`
+	// FirstTokenAvg 是这一格成功请求的平均首字（毫秒），RateAvg 是平均速率（Token/秒），没有样本时没有。
+	FirstTokenAvg *int64   `json:"first_token_avg,omitempty"`
+	RateAvg       *float64 `json:"rate_avg,omitempty"`
 }
 
 // accountUsageView 是一个账号今日的用量。Name 是账号名称（没有时是邮箱，再没有是打码的 Key），账号已删除时
@@ -117,6 +120,7 @@ func (s *Service) adminOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	fillLatencies(v.Hourly, since, lat)
 	v.FirstTokenAvg = firstTokenAvg(lat)
+	v.RateAvg = rateAvg(lat)
 	counts, err := s.store.UsageHealth(ctx, since, healthBucket.Milliseconds())
 	if err != nil {
 		fail(err)
@@ -177,7 +181,19 @@ func firstTokenAvg(lat []store.UsageLatency) *int64 {
 	return &avg
 }
 
-// fillHealthLatency 按格算成功请求的平均首字，填进 buckets（从 since 起每 healthBucket 一格）。
+// rateAvg 返回 lat 里计入速率的请求的平均速率（Token/秒，口径见 store.RateMinTokens），没有时为 nil。
+func rateAvg(lat []store.UsageLatency) *float64 {
+	var tokens, ms int64
+	for _, l := range lat {
+		if t, d, ok := l.RateSample(); ok {
+			tokens += t
+			ms += d
+		}
+	}
+	return store.RateOf(tokens, ms)
+}
+
+// fillHealthLatency 按格算成功请求的平均首字和平均速率，填进 buckets（从 since 起每 healthBucket 一格）。
 func fillHealthLatency(buckets []healthBucketView, since int64, lat []store.UsageLatency) {
 	step := healthBucket.Milliseconds()
 	parts := make([][]store.UsageLatency, len(buckets))
@@ -190,6 +206,7 @@ func fillHealthLatency(buckets []healthBucketView, since int64, lat []store.Usag
 	}
 	for i := range buckets {
 		buckets[i].FirstTokenAvg = firstTokenAvg(parts[i])
+		buckets[i].RateAvg = rateAvg(parts[i])
 	}
 }
 

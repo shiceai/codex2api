@@ -957,6 +957,33 @@ function average(vals: number[]): number | undefined {
   return vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : undefined
 }
 
+// rateSample 是一条记录计入平均速率的 Token 和生成用时（毫秒），同服务端（store.RateMinTokens）：成功、不是生图、
+// 输出加推理不少于 20 个 Token；生成用时 = 总耗时 − 首字。不计入时为 null。
+function rateSample(r: UsageRecord): [number, number] | null {
+  if (r.status_code < 200 || r.status_code >= 300 || r.protocol === 'openai_images') return null
+  const tokens = r.output_tokens + (r.thoughts_tokens ?? 0)
+  if (tokens < 20) return null
+  const ms = r.first_token_ms !== null && r.latency_ms > r.first_token_ms ? r.latency_ms - r.first_token_ms : r.latency_ms
+  return ms > 0 ? [tokens, ms] : null
+}
+// rateAvg 是一组记录的平均速率（Token/秒，按 Token 加权，保留一位小数），没有样本时为 undefined。
+function rateAvg(rs: UsageRecord[]): number | undefined {
+  let tokens = 0
+  let ms = 0
+  for (const r of rs) {
+    const v = rateSample(r)
+    if (v) {
+      tokens += v[0]
+      ms += v[1]
+    }
+  }
+  return ms > 0 ? Math.round((tokens * 10000) / ms) / 10 : undefined
+}
+// firstTokenAvg 是一组记录里成功请求的平均首字。
+function firstTokenAvg(rs: UsageRecord[]): number | undefined {
+  return average(rs.filter((r) => r.status_code >= 200 && r.status_code < 300 && r.first_token_ms !== null).map((r) => r.first_token_ms as number))
+}
+
 function overview(since: number): Overview {
   const now = Date.now()
   const first = since || Math.floor(now / HOUR) * HOUR - 23 * HOUR
@@ -970,6 +997,11 @@ function overview(since: number): Overview {
     s.total_tokens += r.total_tokens
     if (r.cost_nanos !== null) s.cost_nanos = (s.cost_nanos ?? 0) + r.cost_nanos
     byModel.set(r.request_model, s)
+  }
+  for (const s of byModel.values()) {
+    const rs = day.filter((r) => r.request_model === s.model)
+    s.first_token_avg = firstTokenAvg(rs)
+    s.rate_avg = rateAvg(rs)
   }
   const hourly: HourlyUsage[] = Array.from({ length: 24 }, (_, i) => ({
     start: first + i * HOUR, requests: 0, errors: 0, prompt_tokens: 0, output_tokens: 0, cached_tokens: 0, thoughts_tokens: 0, total_tokens: 0, cost_nanos: 0,
@@ -1013,7 +1045,10 @@ function overview(since: number): Overview {
     else if (localKinds.has(kind)) b.local++
     else b.upstream++
   }
-  health.forEach((b, i) => (b.first_token_avg = average(healthFirst[i])))
+  health.forEach((b, i) => {
+    b.first_token_avg = average(healthFirst[i])
+    b.rate_avg = rateAvg(day.filter((r) => Math.floor((r.created_at - first) / (15 * MIN)) === i))
+  })
   const lv = tickLive()
   const byAccount = new Map<number, AccountUsage>()
   const accountFirst = new Map<number, number[]>()
@@ -1030,7 +1065,10 @@ function overview(since: number): Overview {
     }
     byAccount.set(r.account_id, s)
   }
-  for (const [id, s] of byAccount) s.first_token_avg = average(accountFirst.get(id) ?? [])
+  for (const [id, s] of byAccount) {
+    s.first_token_avg = average(accountFirst.get(id) ?? [])
+    s.rate_avg = rateAvg(day.filter((r) => r.account_id === id))
+  }
   const pool: PoolStatus = {
     total: accounts.length, available: 0, cooling: 0, warming: 0, paused: 0, disabled: 0, banned: 0, token_invalid: 0, unsynced: 0,
     slots: 0, in_flight: lv.total, limit_min: 0, limit_max: 0,
@@ -1061,6 +1099,7 @@ function overview(since: number): Overview {
     hourly,
     health,
     first_token_avg: average(healthFirst.flat()),
+    rate_avg: rateAvg(day),
     usage_by_model: [...byModel.values()].sort((a, b) => b.requests - a.requests),
     by_account: [...byAccount.values()].sort((a, b) => b.requests - a.requests),
     pool,

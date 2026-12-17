@@ -179,6 +179,10 @@ type ModelUsageStat struct {
 	TotalTokens  int64  `json:"total_tokens"`
 	// CostNanos 是算过费用的记录的费用合计；一条都没算过时为 nil。
 	CostNanos *int64 `json:"cost_nanos"`
+	// FirstTokenAvg 是成功请求的平均首字（毫秒，见 UsageRecord.FirstTokenMs），RateAvg 是平均速率（Token/秒，口径见
+	// RateMinTokens），没有样本时没有。
+	FirstTokenAvg *int64   `json:"first_token_avg,omitempty"`
+	RateAvg       *float64 `json:"rate_avg,omitempty"`
 }
 
 // UsageByModel 返回 since（Unix 毫秒）以来按请求模型聚合的用量；clientOnly 为真时只算客户端的请求（概览，见
@@ -190,7 +194,9 @@ func (s *Store) UsageByModel(ctx context.Context, since int64, clientOnly bool) 
 	}
 	rows, err := s.reader.QueryContext(ctx, `
 		SELECT request_model, COUNT(*), COALESCE(SUM(prompt_tokens),0),
-		       COALESCE(SUM(output_tokens),0), COALESCE(SUM(total_tokens),0), SUM(cost_nanos)
+		       COALESCE(SUM(output_tokens),0), COALESCE(SUM(total_tokens),0), SUM(cost_nanos),
+		       CAST(ROUND(AVG(CASE WHEN status_code BETWEEN 200 AND 299 THEN first_token_ms END)) AS INTEGER),
+		       `+rateColumns+`
 		FROM usage_records WHERE `+where+`
 		GROUP BY request_model ORDER BY COUNT(*) DESC`, since)
 	if err != nil {
@@ -200,11 +206,13 @@ func (s *Store) UsageByModel(ctx context.Context, since int64, clientOnly bool) 
 	var out []*ModelUsageStat
 	for rows.Next() {
 		var m ModelUsageStat
-		var cost sql.NullInt64
-		if err := rows.Scan(&m.Model, &m.Requests, &m.PromptTokens, &m.OutputTokens, &m.TotalTokens, &cost); err != nil {
+		var cost, first, rateTokens, rateMs sql.NullInt64
+		if err := rows.Scan(&m.Model, &m.Requests, &m.PromptTokens, &m.OutputTokens, &m.TotalTokens, &cost, &first, &rateTokens, &rateMs); err != nil {
 			return nil, err
 		}
 		m.CostNanos = nullInt(cost)
+		m.FirstTokenAvg = nullInt(first)
+		m.RateAvg = RateOf(rateTokens.Int64, rateMs.Int64)
 		out = append(out, &m)
 	}
 	return out, rows.Err()

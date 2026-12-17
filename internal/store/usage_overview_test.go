@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"reflect"
+	"strconv"
 	"testing"
 )
 
@@ -126,6 +127,68 @@ func TestUsageOverviewQueries(t *testing.T) {
 	}
 	if len(accts) != 2 || !reflect.DeepEqual(got, want) {
 		t.Fatalf("by account = %+v", got)
+	}
+}
+
+// 平均速率按 Token 加权：（输出 + 推理）合计 ÷ 生成用时合计；没有首字或首字不小于总耗时时用总耗时；失败、太短、
+// 生图不算。按模型、按账号的 SQL 和按条算（UsageLatencies + RateSample）的结果一致。
+func TestUsageRate(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	recs := []*UsageRecord{
+		{RequestModel: "a", StatusCode: 200, OutputTokens: 100, ThoughtsTokens: i64(100), FirstTokenMs: i64(200), LatencyMs: 2200, CreatedAt: 10}, // 200 / 2000
+		{RequestModel: "a", StatusCode: 200, OutputTokens: 300, LatencyMs: 1000, CreatedAt: 11},                                                   // 没有首字：300 / 1000
+		{RequestModel: "a", StatusCode: 200, OutputTokens: 50, FirstTokenMs: i64(1500), LatencyMs: 1000, CreatedAt: 12},                           // 首字不小于总耗时：50 / 1000
+		{RequestModel: "a", StatusCode: 200, OutputTokens: 10, LatencyMs: 10, CreatedAt: 13},                                                      // 太短
+		{RequestModel: "a", StatusCode: 500, OutputTokens: 999, LatencyMs: 10, CreatedAt: 14},                                                     // 失败
+		{RequestModel: "img", Protocol: ProtocolOpenAIImages, StatusCode: 200, OutputTokens: 5000, LatencyMs: 1000, CreatedAt: 15},                // 生图
+	}
+	for i, r := range recs {
+		r.RequestID = strconv.Itoa(i)
+		r.APIKeyID = 1
+		r.AccountID = 1
+	}
+	if err := s.InsertUsage(ctx, recs...); err != nil {
+		t.Fatal(err)
+	}
+	models, err := s.UsageByModel(ctx, 0, true)
+	if err != nil || len(models) != 2 {
+		t.Fatalf("by model = %+v %v", models, err)
+	}
+	a, img := models[0], models[1]
+	if a.Model != "a" || a.RateAvg == nil || *a.RateAvg != 137.5 || a.FirstTokenAvg == nil || *a.FirstTokenAvg != 850 {
+		t.Fatalf("model a = %+v", a)
+	}
+	if img.RateAvg != nil || img.FirstTokenAvg != nil {
+		t.Fatalf("model img = %+v", img)
+	}
+	accts, err := s.UsageByAccount(ctx, 0)
+	if err != nil || len(accts) != 1 || accts[0].RateAvg == nil || *accts[0].RateAvg != 137.5 {
+		t.Fatalf("by account = %+v %v", accts, err)
+	}
+	lat, err := s.UsageLatencies(ctx, 0)
+	if err != nil || len(lat) != 5 || lat[0].GenTokens != 200 || lat[4].GenTokens != 0 {
+		t.Fatalf("latencies = %+v %v", lat, err)
+	}
+	var tokens, ms int64
+	for _, l := range lat {
+		if tk, d, ok := l.RateSample(); ok {
+			tokens += tk
+			ms += d
+		}
+	}
+	if r := RateOf(tokens, ms); r == nil || *r != 137.5 {
+		t.Fatalf("rate from latencies = %v (%d / %d)", r, tokens, ms)
+	}
+	if r := RateOf(1, 3); r == nil || *r != 333.3 {
+		t.Fatalf("RateOf(1, 3) = %v", r)
+	}
+	if RateOf(0, 0) != nil {
+		t.Fatal("RateOf without samples should be nil")
 	}
 }
 

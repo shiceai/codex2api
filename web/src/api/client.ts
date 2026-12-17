@@ -536,6 +536,8 @@ export interface ModelStat {
   output_tokens: number
   total_tokens: number
   cost_nanos: number | null
+  first_token_avg?: number // 成功请求的平均首字（毫秒），没有样本时没有
+  rate_avg?: number // 平均速率（Token/秒，口径见 Overview.rate_avg），没有样本时没有
 }
 // UsageRecord 是一次请求的用量记录；null 表示没有这项数据（老记录，或非流式没有首字延迟）。
 export interface UsageRecord {
@@ -765,6 +767,7 @@ export interface HealthBucket {
   local: number
   caller: number
   first_token_avg?: number // 这一格成功请求的平均首字（毫秒），没有样本时没有
+  rate_avg?: number // 这一格的平均速率（Token/秒，口径见 Overview.rate_avg），没有样本时没有
 }
 // AccountUsage 是一个账号今日的用量；name 是名称（没有时是邮箱或凭据标识），账号已删除时 name、email 为空；plan 是
 // 套餐的显示名（还没查过额度为空），tier 是套餐 ID。
@@ -780,6 +783,7 @@ export interface AccountUsage {
   last_at: number
   in_flight: number
   first_token_avg?: number // 今日成功请求的平均首字（毫秒），没有样本时没有
+  rate_avg?: number // 今日的平均速率（Token/秒，口径见 Overview.rate_avg），没有样本时没有
 }
 // PoolStatus 是号池里各状态的账号数（互斥）：cooling 有模型在冷却（其它模型照常可用），paused 是代理连不上、
 // 代理停用或只用绑定代理的账号时没绑代理；banned、token_invalid 是停用里因条款封禁、令牌失效被自动停用的。
@@ -814,6 +818,9 @@ export interface Overview {
   yesterday: UsageSummary
   totals: UsageTotals
   first_token_avg?: number // 今日成功请求的平均首字（毫秒），没有样本时没有
+  // 今日的平均速率（Token/秒）：成功请求的（输出 + 推理）合计 ÷ 生成用时（总耗时 − 首字）合计，输出加推理不足 20 个
+  // Token 的和生图不算；没有样本时没有。
+  rate_avg?: number
   hourly: HourlyUsage[]
   health: HealthBucket[]
   usage_by_model: ModelStat[]

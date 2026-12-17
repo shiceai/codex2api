@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import type { AccountUsage, PoolStatus } from '@/api/client'
 import { fmtAgo, fmtDuration, fmtNum, fmtTokens } from '@/lib/utils'
+import { fmtRateValue, fmtTokRate } from '@/lib/usage'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -10,8 +11,10 @@ import InfoPopover from '@/components/InfoPopover.vue'
 
 // 概览的"账号"卡，三块：
 //   - 并发：进行中 / 能接请求的账号的并发上限之和，加默认并发、上限合计、空闲三个小格；
-//   - 今日账号用量：一行一个账号（首字母头像、名称、套餐、邮箱，右边请求、Token、最近使用），按请求数，最多 6 个；
+//   - 今日账号用量：一行一个账号（首字母头像、名称、套餐、邮箱，右边请求、Token、平均首字、平均速率、最近使用），
+//     按请求数，最多 6 个；
 //   - 号池状态：可用数（含有模型在冷却的，和指标卡一致）、分布条和四个状态的列表（正常、冷却中、暂停、待处理）。
+// 右边五列按内容的比例分宽（各行对齐，手机上跟着缩），速率只写数字、悬停看单位，省出名称的宽度。
 // 够宽时三块并排；中等宽度时并发和号池状态并排、账号用量占一整行；手机上从上到下排。
 // 进行中的请求数用实时轮询（/live）的值，没取到时用概览接口的快照。
 const props = defineProps<{ pool: PoolStatus; accounts: AccountUsage[]; liveInFlight: Record<string, number> | null; liveTotal: number | null }>()
@@ -133,7 +136,9 @@ const initialOf = (a: AccountUsage) => (a.name || '#').trim().charAt(0).toUpperC
               </div>
               <div v-if="a.email && a.email !== a.name" class="truncate text-xs text-muted-foreground" :title="a.email">{{ a.email }}</div>
             </div>
-            <dl class="col-span-2 grid grid-cols-4 gap-4 text-right @xl/main:col-span-1 @xl/main:w-72">
+            <dl
+              class="col-span-2 grid grid-cols-[2.5fr_3fr_3.25fr_2.75fr_4.5fr] gap-x-3 text-right @xl/main:col-span-1 @xl/main:w-[19rem]"
+            >
               <div>
                 <dt class="text-[11px] text-muted-foreground">请求</dt>
                 <dd class="text-sm font-semibold tabular-nums">{{ fmtNum(a.requests) }}</dd>
@@ -145,6 +150,10 @@ const initialOf = (a: AccountUsage) => (a.name || '#').trim().charAt(0).toUpperC
               <div title="今日成功请求的平均首字">
                 <dt class="text-[11px] text-muted-foreground">首字</dt>
                 <dd class="text-sm font-semibold whitespace-nowrap tabular-nums">{{ a.first_token_avg == null ? '—' : fmtDuration(a.first_token_avg) }}</dd>
+              </div>
+              <div :title="`今日的平均速率${a.rate_avg == null ? '' : `：${fmtTokRate(a.rate_avg)}`}（上游开始响应后每秒输出的 Token，含推理）`">
+                <dt class="text-[11px] text-muted-foreground">速率</dt>
+                <dd class="text-sm font-semibold whitespace-nowrap tabular-nums">{{ a.rate_avg == null ? '—' : fmtRateValue(a.rate_avg) }}</dd>
               </div>
               <div>
                 <dt class="text-[11px] text-muted-foreground">最近</dt>

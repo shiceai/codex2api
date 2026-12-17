@@ -128,6 +128,14 @@ export function firstTokenOf(r: UsageRecord): number | null {
 const rateFast = 30
 const rateSlow = 10
 const rateMinTokens = 20
+// fmtTokRate 是速率的写法：100 以上取整，以下保留一位小数；fmtRateValue 只有数字，给表头已写明单位的地方用。
+export function fmtRateValue(v: number): string {
+  return v >= 100 ? String(Math.round(v)) : v.toFixed(1)
+}
+export function fmtTokRate(v: number): string {
+  return `${fmtRateValue(v)} tok/s`
+}
+
 export interface Rate {
   text: string
   tone: string
@@ -141,7 +149,7 @@ export function rateOf(r: UsageRecord): Rate {
   // 生图的输出是图片，按 token 算的速率没有意义。
   if (!isOK(r.status_code) || tokens <= 0 || ms <= 0 || r.protocol === 'openai_images') return { text: '—', tone: 'text-muted-foreground', note: '', ms }
   const v = (tokens / ms) * 1000
-  const text = `${v >= 100 ? Math.round(v) : v.toFixed(1)} tok/s`
+  const text = fmtTokRate(v)
   if (tokens < rateMinTokens) return { text, tone: 'text-muted-foreground', note: `输出太少（${tokens} 个 token），速率不具参考性`, ms }
   if (v >= rateFast) return { text, tone: toneFast, note: `快（≥ ${rateFast} tok/s）`, ms }
   if (v >= rateSlow) return { text, tone: toneFair, note: `一般（${rateSlow}～${rateFast} tok/s）`, ms }

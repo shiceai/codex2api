@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { useElementSize } from '@vueuse/core'
 import type { HealthBucket } from '@/api/client'
 import { fmtDuration, fmtNum } from '@/lib/utils'
+import { fmtTokRate } from '@/lib/usage'
 import { Badge } from '@/components/ui/badge'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 
@@ -211,6 +212,10 @@ function onKey(e: KeyboardEvent) {
             <div v-if="current.b.first_token_avg != null" class="mt-1.5 flex items-center justify-between rounded-md bg-muted/60 px-2 py-1.5 text-xs">
               <span class="text-muted-foreground">平均首字</span>
               <span class="font-semibold tabular-nums">{{ fmtDuration(current.b.first_token_avg) }}</span>
+            </div>
+            <div v-if="current.b.rate_avg != null" class="mt-1.5 flex items-center justify-between rounded-md bg-muted/60 px-2 py-1.5 text-xs">
+              <span class="text-muted-foreground">平均速率</span>
+              <span class="font-semibold tabular-nums">{{ fmtTokRate(current.b.rate_avg) }}</span>
             </div>
             <p class="mt-2 text-[11px] text-muted-foreground">调用方原因不算进可用率</p>
           </template>

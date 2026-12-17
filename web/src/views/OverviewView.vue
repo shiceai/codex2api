@@ -3,6 +3,7 @@ import { computed, reactive, ref } from 'vue'
 import { Activity, CircleDollarSign, Coins, RefreshCw, Users } from '@lucide/vue'
 import { api, errorMessage, type HourlyUsage, type Overview, type UsageSummary } from '@/api/client'
 import { fmtDuration, fmtNum, fmtShortTime, fmtTokens, todayStart } from '@/lib/utils'
+import { fmtTokRate } from '@/lib/usage'
 import { useLive } from '@/lib/live'
 import { useAutoRefresh } from '@/lib/refresh'
 import { fmtCost } from '@/lib/cost'
@@ -168,6 +169,10 @@ const firstTokenAvg = computed(() => {
   const v = data.value?.first_token_avg
   return v == null ? '—' : fmtDuration(v)
 })
+const rateAvg = computed(() => {
+  const v = data.value?.rate_avg
+  return v == null ? '—' : fmtTokRate(v)
+})
 </script>
 
 <template>
@@ -241,9 +246,13 @@ const firstTokenAvg = computed(() => {
             <p>今天每 15 分钟一格，按这一格的可用率着色：99% 以上正常，90% 以上有失败，更低是失败较多。</p>
             <p>可用率 = 成功 /（成功 + 上游错误 + 本地错误）。调用方自己造成的失败不算：请求本身有错、客户端断开、被 Key 的额度或允许的模型拦下等。</p>
             <p>平均首字：今天成功请求从网关收到到上游开始响应的平均时间，含排队和换号重试，不含模型思考。明显变长说明账号或链路不稳。</p>
+            <p>平均速率：上游开始响应后每秒输出的 Token（含推理），按 Token 加权；输出太短（不足 20 个 Token）和生图不算。各模型速度差别大，按模型看"今日模型用量"。</p>
           </InfoPopover>
         </CardTitle>
-        <CardAction class="flex gap-5 text-right">
+        <!-- 窄的时候三项放不下，折到标题下面一行、靠左 -->
+        <CardAction
+          class="flex gap-5 text-right @max-sm/card-header:col-span-2 @max-sm/card-header:col-start-1 @max-sm/card-header:row-span-1 @max-sm/card-header:row-start-2 @max-sm/card-header:mt-2 @max-sm/card-header:justify-self-start @max-sm/card-header:text-left"
+        >
           <div>
             <div class="text-xs text-muted-foreground">可用率</div>
             <div class="text-lg leading-tight font-semibold tabular-nums">{{ availability }}</div>
@@ -251,6 +260,10 @@ const firstTokenAvg = computed(() => {
           <div>
             <div class="text-xs whitespace-nowrap text-muted-foreground">平均首字</div>
             <div class="text-lg leading-tight font-semibold whitespace-nowrap tabular-nums">{{ firstTokenAvg }}</div>
+          </div>
+          <div>
+            <div class="text-xs whitespace-nowrap text-muted-foreground">平均速率</div>
+            <div class="text-lg leading-tight font-semibold whitespace-nowrap tabular-nums">{{ rateAvg }}</div>
           </div>
         </CardAction>
       </CardHeader>
