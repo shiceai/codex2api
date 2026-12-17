@@ -7,11 +7,11 @@ import { fmtPeriodStart, trafficSum, trafficTz } from '@/lib/proxy'
 import { toastError } from '@/lib/toast'
 import { fmtTraffic } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import BaseDialog from '@/components/BaseDialog.vue'
 import InfoPopover from '@/components/InfoPopover.vue'
 import LoadError from '@/components/LoadError.vue'
 import SettingRow from '@/components/settings/SettingRow.vue'
+import CycleDayPicker from './CycleDayPicker.vue'
 import TrafficChart from './TrafficChart.vue'
 
 // 代理的流量：今日、本期、累计和近 30 天每天的流量；设每月几号开始新的一期（选了就保存），手动重置本期。
@@ -67,12 +67,9 @@ const periodText = computed(() => {
   const manual = t.reset_at > 0 && t.period_start === t.reset_at
   return `本期从 ${fmtPeriodStart(t.period_start)} 起${manual ? '（手动重置）' : ''}`
 })
-const cycleDays = Array.from({ length: 31 }, (_, i) => String(i + 1))
-
-async function setCycleDay(v: unknown) {
+async function setCycleDay(day: number) {
   const p = shown.value
-  const day = Number(v)
-  if (!p || !day || day === traffic.value?.cycle_day) return
+  if (!p || day === traffic.value?.cycle_day) return
   busy.value = true
   try {
     await api.put(`/api/admin/proxies/${p.id}/traffic`, { cycle_day: day })
@@ -137,12 +134,12 @@ async function reset() {
 
       <div class="rounded-lg border px-4 py-3">
         <SettingRow label="重置日" :description="periodText || '本期的起点'" input-id="proxy-traffic-cycle">
-          <Select :model-value="traffic ? String(traffic.cycle_day) : undefined" :disabled="!traffic || busy" @update:model-value="setCycleDay">
-            <SelectTrigger id="proxy-traffic-cycle" class="w-32"><SelectValue placeholder="每月 1 日" /></SelectTrigger>
-            <SelectContent>
-              <SelectItem v-for="d in cycleDays" :key="d" :value="d">每月 {{ d }} 日</SelectItem>
-            </SelectContent>
-          </Select>
+          <CycleDayPicker
+            id="proxy-traffic-cycle"
+            :model-value="traffic?.cycle_day"
+            :disabled="!traffic || busy"
+            @update:model-value="setCycleDay"
+          />
         </SettingRow>
       </div>
 
