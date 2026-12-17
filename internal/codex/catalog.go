@@ -100,9 +100,13 @@ func modelsTag(v string) string {
 //	   "primary_window":{"used_percent":25,"limit_window_seconds":18000,"reset_after_seconds":3600,"reset_at":1800000000},
 //	   "secondary_window":{…}},
 //	 "additional_rate_limits":[{"limit_name":"GPT-5.3-Codex-Spark","rate_limit":{…}}],
-//	 "rate_limit_reset_credits":{"available_count":2}}
+//	 "rate_limit_reset_credits":{"available_count":2},
+//	 "credits":{"has_credits":false,"unlimited":false,"balance":"0","overage_limit_reached":false,…},
+//	 "spend_control":{"reached":false,"individual_limit":null},"rate_limit_reached_type":null}
 //
-// rate_limit_reset_credits 是可用的额度重置卡张数（见 resetcredit.go，照 CLI 0.177.1 源码），没有时当 0 张。
+// rate_limit_reset_credits 是可用的额度重置卡张数（见 resetcredit.go，照 CLI 0.177.1 源码），没有时当 0 张。credits 是
+// 付费点数（套餐额度用完后上游改扣点数，见 credits.go），spend_control、rate_limit_reached_type 决定点数能不能用；
+// 这几项的形态在真实账号的额度里核对过。
 type usageResponse struct {
 	PlanType             string     `json:"plan_type"`
 	RateLimit            *rateLimit `json:"rate_limit"`
@@ -113,7 +117,13 @@ type usageResponse struct {
 	ResetCredits *struct {
 		AvailableCount int `json:"available_count"`
 	} `json:"rate_limit_reset_credits"`
-	now time.Time
+	Credits      *usageCredits `json:"credits"`
+	SpendControl *struct {
+		Reached bool `json:"reached"`
+	} `json:"spend_control"`
+	// RateLimitReachedType 是受限的原因：字符串，或 {"type":…}；没受限时为 null。
+	RateLimitReachedType json.RawMessage `json:"rate_limit_reached_type"`
+	now                  time.Time
 }
 
 // resetCredits 是可用的额度重置卡张数，额度接口没给时为 0。

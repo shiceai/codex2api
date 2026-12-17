@@ -200,12 +200,39 @@ func wsFrame(body map[string]any, client http.Header, now time.Time) map[string]
 }
 
 // rateLimitHeaders 把 codex.rate_limits 事件换成 HTTP 响应头里的额度（x-codex-primary-used-percent 等，见
-// quotaheader.go），写进 h。事件带了单独计额度的模型（additional_rate_limits）时不换：分不清 rate_limits 是不是
-// 这次模型那组的（未实抓核对）。
+// quotaheader.go）和点数（x-codex-credits-*、套餐额度让不让用，见 credits.go），写进 h。点数是账号的，照换；事件带了
+// 单独计额度的模型（additional_rate_limits）时额度不换：分不清 rate_limits 是不是这次模型那组的（未实抓核对）。事件
+// 指明了别的计量项（metered_limit_name、limit_name 不是 codex）时，额度让不让用也不换。
 func rateLimitHeaders(m []byte, h http.Header) {
+	if c := gjson.GetBytes(m, "credits"); c.IsObject() {
+		for field, name := range map[string]string{"has_credits": "X-Codex-Credits-Has-Credits", "unlimited": "X-Codex-Credits-Unlimited"} {
+			if v := c.Get(field); v.IsBool() {
+				h.Set(name, strconv.FormatBool(v.Bool()))
+			}
+		}
+		if v := c.Get("balance"); v.Type == gjson.String || v.Type == gjson.Number {
+			h.Set("X-Codex-Credits-Balance", v.String())
+		}
+	}
+	if v := gjson.GetBytes(m, "rate_limit_reached_type"); v.Type == gjson.String {
+		h.Set("X-Codex-Rate-Limit-Reached-Type", v.String())
+	} else if t := v.Get("type"); v.IsObject() && t.Type == gjson.String {
+		h.Set("X-Codex-Rate-Limit-Reached-Type", t.String())
+	}
 	if extra := gjson.GetBytes(m, "additional_rate_limits"); extra.Exists() && extra.Type != gjson.Null &&
 		!((extra.IsArray() || extra.IsObject()) && len(extra.Raw) <= 2) {
 		return
+	}
+	named := false
+	for _, key := range []string{"metered_limit_name", "limit_name"} {
+		if v := strings.TrimSpace(gjson.GetBytes(m, key).String()); v != "" && !strings.EqualFold(v, "codex") {
+			named = true
+		}
+	}
+	for field, name := range map[string]string{"allowed": "X-Codex-Allowed", "limit_reached": "X-Codex-Limit-Reached"} {
+		if v := gjson.GetBytes(m, "rate_limits."+field); v.IsBool() && !named {
+			h.Set(name, strconv.FormatBool(v.Bool()))
+		}
 	}
 	for _, name := range []string{"primary", "secondary"} {
 		w := gjson.GetBytes(m, "rate_limits."+name)
