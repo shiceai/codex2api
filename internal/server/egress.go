@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
@@ -40,22 +41,23 @@ const (
 	egressStartDelay = 30 * time.Second
 )
 
-// proxyClient 返回经代理出网的一次性客户端（自己的连接池，用完 CloseIdleConnections）。
-func proxyClient(proxyURL string) (*http.Client, error) {
+// proxyClient 返回经代理出网的一次性客户端（自己的连接池，用完 CloseIdleConnections）。流量计到这个代理上（tr）。
+func proxyClient(tr *outbound.Traffic, proxyURL string) (*http.Client, error) {
 	u, err := outbound.ParseProxy(proxyURL)
 	if err != nil {
 		return nil, err
 	}
 	return &http.Client{Timeout: egressTimeout, Transport: &http.Transport{
 		Proxy:                  http.ProxyURL(u),
+		DialContext:            tr.DialContext(proxyURL, net.Dialer{Timeout: egressTimeout, KeepAlive: 30 * time.Second}),
 		OnProxyConnectResponse: outbound.RejectProxyConnect,
 		TLSHandshakeTimeout:    10 * time.Second,
 	}}, nil
 }
 
-// testProxy 测试一个代理：先取出口，再经代理请求 pingURL 测延迟（为空时不测）。连不上代理时只有 Error。
-func testProxy(ctx context.Context, proxyURL, pingURL string) store.ProxyCheck {
-	client, err := proxyClient(proxyURL)
+// testProxy 测试一个代理：先取出口，再经代理请求 pingURL 测延迟（为空时不测）。连不上代理时只有 Error。流量计到 tr 上。
+func testProxy(ctx context.Context, tr *outbound.Traffic, proxyURL, pingURL string) store.ProxyCheck {
+	client, err := proxyClient(tr, proxyURL)
 	if err != nil {
 		return store.ProxyCheck{Error: err.Error()}
 	}
@@ -76,7 +78,7 @@ func testProxy(ctx context.Context, proxyURL, pingURL string) store.ProxyCheck {
 	if pingURL == "" {
 		return c
 	}
-	connect, rtt, err := latency(ctx, proxyURL, pingURL)
+	connect, rtt, err := latency(ctx, tr, proxyURL, pingURL)
 	c.ConnectMs = connect
 	if err != nil {
 		c.Error = "出口正常，但经代理连不上上游：" + err.Error()
@@ -145,8 +147,8 @@ func proxyGet(ctx context.Context, client *http.Client, target string) ([]byte, 
 
 // latency 经代理新建连接请求两次 target。connect 是第一次请求里和代理建立 TCP 连接的耗时（到代理），
 // rtt 是第二次请求复用这条连接的往返（到上游），都是毫秒，测出来时至少 1。连上了代理、但请求失败时 connect 仍有值。
-func latency(ctx context.Context, proxyURL, target string) (connect, rtt int64, err error) {
-	client, err := proxyClient(proxyURL)
+func latency(ctx context.Context, tr *outbound.Traffic, proxyURL, target string) (connect, rtt int64, err error) {
+	client, err := proxyClient(tr, proxyURL)
 	if err != nil {
 		return 0, 0, err
 	}

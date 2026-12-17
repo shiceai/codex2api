@@ -86,6 +86,10 @@ func (s *Service) Router() http.Handler {
 		r.Post("/account-tags/delete", s.adminDeleteTag)
 
 		r.Get("/proxies", s.adminListProxies)
+		r.Get("/proxies/traffic", s.adminProxiesTraffic)
+		r.Get("/proxies/{id}/traffic", s.adminProxyTraffic)
+		r.Put("/proxies/{id}/traffic", s.adminSetProxyTrafficCycle)
+		r.Post("/proxies/{id}/traffic/reset", s.adminResetProxyTraffic)
 		r.Post("/proxies", s.adminAddProxies)
 		r.Post("/proxies/check", s.adminCheckProxies)
 		r.Post("/proxies/rename", s.adminRenameProxies)

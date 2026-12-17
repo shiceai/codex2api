@@ -64,6 +64,19 @@ export function fmtBytes(n: number): string {
   return `${Math.max(1, Math.round(n / 1024))} KB`
 }
 
+// fmtTraffic 把流量的字节数写成 B、KB、MB、GB、TB（1024 进位，不到 100 的留一位小数）。
+export function fmtTraffic(n: number): string {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let v = Math.max(0, n ?? 0)
+  let i = 0
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024
+    i++
+  }
+  if (i === 0) return `${Math.round(v)} B`
+  return `${v < 100 ? v.toFixed(1) : Math.round(v)} ${units[i]}`
+}
+
 // 紧凑的本地时间：今天只显示时分秒，否则带月日。
 export function fmtShortTime(ms: number): string {
   if (!ms) return '—'

@@ -5,6 +5,9 @@
 // 编造的：邮箱用保留域名 example.com，IP 用文档专用网段，运营商用文档专用 ASN。改动只留在内存里，刷新页面恢复。
 import catalogJson from './catalog.json'
 import type {
+  ProxyTraffic,
+  TrafficBytes,
+  TrafficDay,
   Account,
   AccountGroup,
   AccountList,
@@ -148,6 +151,84 @@ let proxies: DemoProxy[] = [
   },
 ]
 let nextProxyId = 4
+
+// --- 代理流量 ---
+
+// 每个能用的代理从添加起每小时有一份流量：白天多、夜里少，上行约为下行的三分之一。查询时补到当前小时。
+// 重置日、手动重置同服务端（见 internal/server/proxy_traffic.go），日期按浏览器的时区。
+interface DemoTraffic {
+  cycle_day: number
+  reset_at: number
+  reset: TrafficBytes // 手动重置那一小时里重置前已记的
+  hours: Map<number, TrafficBytes>
+  next: number // 下一个要补的小时
+}
+const demoTraffic = new Map<number, DemoTraffic>()
+const floorHour = (ms: number) => Math.floor(ms / HOUR) * HOUR
+function trafficOf(p: DemoProxy): DemoTraffic {
+  let t = demoTraffic.get(p.id)
+  if (!t) {
+    t = { cycle_day: 1, reset_at: 0, reset: { up: 0, down: 0 }, hours: new Map(), next: floorHour(p.created_at) }
+    demoTraffic.set(p.id, t)
+  }
+  for (const now = floorHour(Date.now()); t.next <= now; t.next += HOUR) {
+    if (p.status !== 'enabled' || p.check_error) continue
+    const h = new Date(t.next).getHours()
+    const busy = 0.25 + 0.75 * Math.max(0, Math.sin(((h - 6) / 24) * 2 * Math.PI))
+    const down = Math.round(between(8, 40) * 1024 * 1024 * busy)
+    t.hours.set(t.next, { up: Math.round(down * (0.25 + Math.random() * 0.15)), down })
+  }
+  return t
+}
+// demoMonthDay 是某月 day 号零点（本地），那个月没有这一天时用月底；m 可以越界。
+function demoMonthDay(y: number, m: number, day: number): number {
+  const last = new Date(y, m + 1, 0).getDate()
+  return new Date(y, m, Math.min(day, last)).getTime()
+}
+function demoPeriodStart(t: DemoTraffic): number {
+  const now = new Date()
+  let s = demoMonthDay(now.getFullYear(), now.getMonth(), t.cycle_day)
+  if (s > now.getTime()) s = demoMonthDay(now.getFullYear(), now.getMonth() - 1, t.cycle_day)
+  return Math.max(s, t.reset_at)
+}
+function proxyTraffic(p: DemoProxy): ProxyTraffic {
+  const t = trafficOf(p)
+  const today = new Date().setHours(0, 0, 0, 0)
+  const periodStart = demoPeriodStart(t)
+  const manual = t.reset_at > 0 && periodStart === t.reset_at
+  const v: ProxyTraffic = {
+    proxy_id: p.id, today: { up: 0, down: 0 }, period: manual ? { up: -t.reset.up, down: -t.reset.down } : { up: 0, down: 0 },
+    period_start: periodStart, total: { up: 0, down: 0 }, cycle_day: t.cycle_day, reset_at: t.reset_at,
+  }
+  const add = (a: TrafficBytes, b: TrafficBytes) => {
+    a.up += b.up
+    a.down += b.down
+  }
+  for (const [h, b] of t.hours) {
+    add(v.total, b)
+    if (h >= floorHour(today)) add(v.today, b)
+    if (h >= floorHour(periodStart)) add(v.period, b)
+  }
+  return v
+}
+function trafficDays(p: DemoProxy, n: number): TrafficDay[] {
+  const t = trafficOf(p)
+  const first = new Date()
+  first.setHours(0, 0, 0, 0)
+  first.setDate(first.getDate() - n + 1)
+  return Array.from({ length: n }, (_, i) => {
+    const s = new Date(first.getFullYear(), first.getMonth(), first.getDate() + i).getTime()
+    const e = new Date(first.getFullYear(), first.getMonth(), first.getDate() + i + 1).getTime()
+    const day: TrafficDay = { start: s, up: 0, down: 0 }
+    for (const [h, b] of t.hours) {
+      if (h >= s && h < e) {
+        day.up += b.up
+        day.down += b.down
+      }
+    }
+    return day
+  })
+}
 
 // --- 账号 ---
 
@@ -1754,6 +1835,26 @@ on('POST', '/proxies/(enable|disable)', (m, _q, b) => {
   const ids = new Set((b.ids as number[]) ?? [])
   for (const p of proxies) if (ids.has(p.id)) p.status = m[1] === 'enable' ? 'enabled' : 'disabled'
   return proxyList()
+})
+on('GET', '/proxies/traffic', () => ({ proxies: proxies.map(proxyTraffic) }))
+on('GET', '/proxies/(\\d+)/traffic', (m, q) => {
+  const p = findProxy(Number(m[1]))
+  const n = Number(q.get('days') ?? 30)
+  if (!Number.isInteger(n) || n < 1 || n > 90) fail(400, 'days 应为 1～90')
+  return { traffic: proxyTraffic(p), days: trafficDays(p, n) }
+})
+on('PUT', '/proxies/(\\d+)/traffic', (m, _q, b) => {
+  const t = trafficOf(findProxy(Number(m[1])))
+  const day = Number(b.cycle_day)
+  if (!Number.isInteger(day) || day < 1 || day > 31) fail(400, '重置日应为 1～31 号')
+  t.cycle_day = day
+  return null
+})
+on('POST', '/proxies/(\\d+)/traffic/reset', (m) => {
+  const t = trafficOf(findProxy(Number(m[1])))
+  t.reset_at = Date.now()
+  t.reset = { ...(t.hours.get(floorHour(t.reset_at)) ?? { up: 0, down: 0 }) }
+  return null
 })
 on('POST', '/proxies/check', async (_m, _q, b) => {
   await sleep(between(600, 1200))

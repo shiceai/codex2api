@@ -38,8 +38,8 @@ type orderedTransport struct {
 	dial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
-func newOrderedTransport(base *http.Transport, proxy *url.URL, fp *Fingerprint, dialTimeout time.Duration) *orderedTransport {
-	d := &fpDialer{proxy: proxy, fp: fp, net: net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}}
+func newOrderedTransport(base *http.Transport, proxy *url.URL, fp *Fingerprint, dialTimeout time.Duration, count *trafficCounter) *orderedTransport {
+	d := &fpDialer{proxy: proxy, fp: fp, net: tcpDialer{Dialer: net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}, count: count}}
 	return &orderedTransport{base: base, dial: d.dialTLSContext}
 }
 

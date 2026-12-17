@@ -65,10 +65,12 @@ type Service struct {
 	hidden hiddenModels
 	// listAliases 为真时不带 * 的自定义别名也列进对外模型列表（见 modellist.go 的 aliasModels），默认关。
 	listAliases atomic.Bool
-	// bgStop、bg 控制服务自己的后台任务：代理定时测试（egress.go）、用量记录清理（retention.go）。
+	// bgStop、bg 控制服务自己的后台任务：代理定时测试（egress.go）、代理流量落库（proxy_traffic.go）、用量记录清理（retention.go）。
 	bgStop   chan struct{}
 	bg       sync.WaitGroup
 	stopOnce sync.Once
+	// trafficIDs 是代理流量落库时地址到代理 ID 的对照（见 proxy_traffic.go）。
+	trafficIDs trafficIDs
 	// purging 表示正在清理用量记录（后台和手动不同时跑）。
 	purging atomic.Bool
 	// tasks 记各后台任务的运行情况，sampler 定时采样进程和主机指标，usageCount 缓存用量记录条数（运维页，见 ops.go）。
@@ -193,6 +195,7 @@ func NewService(ctx context.Context, cfg config.Config, st *store.Store, enc *cr
 		svc.prices.Start()
 	}
 	svc.startEgressChecks()
+	svc.startTrafficFlush()
 	svc.startPlanAlerts()
 	svc.startUsagePurge()
 	svc.startHubVersionCheck()
@@ -200,8 +203,8 @@ func NewService(ctx context.Context, cfg config.Config, st *store.Store, enc *cr
 	return svc, nil
 }
 
-// Close 释放服务持有的后台资源：停止后台额度刷新、价格同步、代理测试、用量清理、新版本检查、官方版本检查，等密钥最近使用时间写完，
-// 写完排队的用量记录。
+// Close 释放服务持有的后台资源：停止后台额度刷新、价格同步、代理测试、用量清理、新版本检查、官方版本检查，写完代理流量，
+// 等密钥最近使用时间写完，写完排队的用量记录。
 // 应在 HTTP 服务停止后调用。
 func (s *Service) Close(ctx context.Context) error {
 	s.stopOnce.Do(func() { close(s.bgStop) })

@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { Check, Lock, Minus, Pencil, PencilLine, Plus, Power, PowerOff, Trash2, Users, Wifi } from '@lucide/vue'
+import { ChartColumnStacked, Check, Lock, Minus, Pencil, PencilLine, Plus, Power, PowerOff, Trash2, Users, Wifi } from '@lucide/vue'
 import { toast } from 'vue-sonner'
-import { api, isUnauthorized, errorMessage, type Proxy } from '@/api/client'
+import { api, isUnauthorized, errorMessage, type Proxy, type ProxyTraffic } from '@/api/client'
 import { stickyActionCell, stickyActionHead, useColumnPrefs, type ColumnDef } from '@/lib/columns'
 import { useConfirm } from '@/lib/confirm'
-import { latencyTone, proxyAddress, proxyIssue, proxyZone, regionText, sameEgress } from '@/lib/proxy'
+import { fmtPeriodStart, latencyTone, proxyAddress, proxyIssue, proxyZone, regionText, sameEgress, trafficSum, trafficTz } from '@/lib/proxy'
 import { toastError } from '@/lib/toast'
-import { cn, fmtAgo, fmtTime } from '@/lib/utils'
+import { cn, fmtAgo, fmtTime, fmtTraffic } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -25,6 +25,7 @@ import StatusBadge from '@/components/StatusBadge.vue'
 import ProxyAddDialog from '@/components/proxies/ProxyAddDialog.vue'
 import ProxyEditDialog from '@/components/proxies/ProxyEditDialog.vue'
 import ProxyRenameDialog from '@/components/proxies/ProxyRenameDialog.vue'
+import ProxyTrafficDialog from '@/components/proxies/ProxyTrafficDialog.vue'
 
 // 代理：账号绑定代理后，它的所有请求都经代理出网。这里添加、测试（服务器发起：出口、到代理和到上游的延迟）、
 // 改名换地址、启停、删除（还有账号绑定的不能删）。停用的代理不参与自动分配，绑定它的账号暂停调度。
@@ -41,6 +42,7 @@ const columnDefs: ColumnDef[] = [
   { key: 'timezone', label: '时区', defaultVisible: true },
   { key: 'connect', label: '到代理', defaultVisible: true },
   { key: 'latency', label: '到上游', defaultVisible: true },
+  { key: 'traffic', label: '流量', defaultVisible: true },
   { key: 'accounts', label: '账号', defaultVisible: true },
   { key: 'checkedAt', label: '测试时间', defaultVisible: false },
 ]
@@ -54,6 +56,8 @@ const showAdd = ref(false)
 const editing = ref<Proxy | null>(null)
 const showEdit = ref(false)
 const showRename = ref(false)
+// trafficProxy 是打开流量详情的代理。
+const trafficProxy = ref<Proxy | null>(null)
 // 停用的代理：除勾选框、状态和操作外整体变淡，同账号页。
 const dimmed = (p: Proxy) => (p.status === 'enabled' ? undefined : 'opacity-60')
 
@@ -68,7 +72,21 @@ async function load() {
     loadError.value = errorMessage(e)
   }
 }
-onMounted(load)
+// 流量单独查（要先把内存里的计数落库），查不到时流量列显示"—"，不影响列表。
+const traffic = ref(new Map<number, ProxyTraffic>())
+async function loadTraffic() {
+  try {
+    const res = await api.get<{ proxies: ProxyTraffic[] }>(`/api/admin/proxies/traffic?tz=${encodeURIComponent(trafficTz)}`)
+    traffic.value = new Map((res.proxies ?? []).map((t) => [t.proxy_id, t]))
+  } catch {
+    traffic.value = new Map()
+  }
+}
+const trafficOf = (p: Proxy) => traffic.value.get(p.id)
+onMounted(() => {
+  void load()
+  void loadTraffic()
+})
 const showList = computed(() => !loadError.value || proxies.value.length > 0)
 // 分页（浏览器里分，每页条数记在本地）。
 const { page, pageSize, pageItems } = usePaged(proxies, 'codex2api_proxies_page_size')
@@ -96,6 +114,7 @@ async function test(ids: number[]) {
 }
 function onAdded(ids: number[]) {
   load().then(() => test(ids))
+  void loadTraffic()
 }
 function edit(p: Proxy) {
   editing.value = p
@@ -211,15 +230,15 @@ async function batchDelete() {
   <div class="space-y-6">
     <PageActions>
       <!-- 显示列只对表格有用：和表格同一个容器查询，卡片布局时不显示 -->
-      <div class="hidden @min-[84rem]/main:block"><ColumnSettings v-model="columns" :defs="columnDefs" /></div>
+      <div class="hidden @min-[90rem]/main:block"><ColumnSettings v-model="columns" :defs="columnDefs" /></div>
       <Button size="sm" @click="showAdd = true"><Plus />添加代理</Button>
     </PageActions>
 
     <LoadError v-if="loadError" :message="loadError" />
 
     <!-- 内容区放不下默认列时：卡片列表。按内容区宽度（容器查询）切换，侧边栏收起展开都准；
-         默认列实测约需 80rem（测试时间默认隐藏才放得下），阈值 84rem（改默认列时重新量） -->
-    <div v-if="showList" class="divide-y overflow-hidden rounded-lg border @min-[84rem]/main:hidden">
+         默认列实测约需 86.5rem（测试时间默认隐藏才放得下），阈值 90rem（改默认列时重新量） -->
+    <div v-if="showList" class="divide-y overflow-hidden rounded-lg border @min-[90rem]/main:hidden">
       <div v-for="p in pageItems" :key="p.id" :class="['flex items-start gap-3 p-4', selected.has(p.id) && 'bg-muted/50']">
         <Checkbox :model-value="selected.has(p.id)" :aria-label="`选择 ${p.name}`" class="mt-0.5" @update:model-value="(v) => pick(p.id, v)" />
         <div class="min-w-0 flex-1 space-y-1">
@@ -238,6 +257,7 @@ async function batchDelete() {
             <span v-if="proxyZone(p).zone">{{ proxyZone(p).zone }}<span v-if="proxyZone(p).manual" class="text-muted-foreground"> 手动</span></span>
             <span v-if="p.connect_ms"><span class="text-muted-foreground">到代理 </span><span :class="latencyTone(p.connect_ms)">{{ p.connect_ms }} ms</span></span>
             <span v-if="p.latency_ms"><span class="text-muted-foreground">到上游 </span><span :class="latencyTone(p.latency_ms)">{{ p.latency_ms }} ms</span></span>
+            <span v-if="trafficOf(p)"><span class="text-muted-foreground">本期 </span>{{ fmtTraffic(trafficSum(trafficOf(p)!.period)) }}</span>
             <span class="text-muted-foreground">{{ p.checked_at ? `${fmtAgo(p.checked_at)}测试` : '未测试' }}</span>
           </div>
           <div v-if="issueOf(p)?.tip" class="text-xs text-muted-foreground">{{ issueOf(p)!.tip }}</div>
@@ -249,6 +269,7 @@ async function batchDelete() {
           <IconAction label="测试" :disabled="testing.has(p.id)" @click="test([p.id])">
             <Wifi :class="testing.has(p.id) && 'animate-pulse'" />
           </IconAction>
+          <IconAction label="流量" @click="trafficProxy = p"><ChartColumnStacked /></IconAction>
           <IconAction label="编辑" @click="edit(p)"><Pencil /></IconAction>
           <IconAction
             :label="p.status === 'enabled' ? '停用' : '启用'"
@@ -265,7 +286,7 @@ async function batchDelete() {
     </div>
 
     <!-- 内容区放得下默认列时：表格。列可在"显示列"里设置，开得多放不下时横向滚动，操作列固定在最右 -->
-    <div v-if="showList" class="hidden overflow-x-auto rounded-lg border @min-[84rem]/main:block">
+    <div v-if="showList" class="hidden overflow-x-auto rounded-lg border @min-[90rem]/main:block">
       <Table>
         <TableHeader>
           <TableRow>
@@ -293,6 +314,14 @@ async function batchDelete() {
                     <span class="cursor-help border-b border-dashed border-muted-foreground/40">{{ key === 'connect' ? '到代理' : '到上游' }}</span>
                   </TooltipTrigger>
                   <TooltipContent>{{ key === 'connect' ? '服务器和代理建立 TCP 连接的耗时' : '服务器经代理请求上游的往返，不含建连和握手' }}</TooltipContent>
+                </Tooltip>
+              </TableHead>
+              <TableHead v-else-if="key === 'traffic'" class="text-center whitespace-nowrap">
+                <Tooltip>
+                  <TooltipTrigger as-child>
+                    <span class="cursor-help border-b border-dashed border-muted-foreground/40">流量</span>
+                  </TooltipTrigger>
+                  <TooltipContent>本期的上行加下行，重置日在流量详情里设置</TooltipContent>
                 </Tooltip>
               </TableHead>
               <TableHead v-else-if="key === 'accounts'" class="text-center">账号</TableHead>
@@ -359,6 +388,18 @@ async function batchDelete() {
               >
                 {{ msOf(p, key) ? `${msOf(p, key)} ms` : '—' }}
               </TableCell>
+              <TableCell v-else-if="key === 'traffic'" class="text-center whitespace-nowrap tabular-nums" :class="dimmed(p)">
+                <Tooltip v-if="trafficOf(p)">
+                  <TooltipTrigger as-child>
+                    <span class="cursor-default">{{ fmtTraffic(trafficSum(trafficOf(p)!.period)) }}</span>
+                  </TooltipTrigger>
+                  <TooltipContent class="block">
+                    <div>{{ fmtPeriodStart(trafficOf(p)!.period_start) }}起</div>
+                    <div>上行 {{ fmtTraffic(trafficOf(p)!.period.up) }} · 下行 {{ fmtTraffic(trafficOf(p)!.period.down) }}</div>
+                  </TooltipContent>
+                </Tooltip>
+                <span v-else class="text-muted-foreground">—</span>
+              </TableCell>
               <TableCell v-else-if="key === 'accounts'" class="text-center" :class="dimmed(p)">
                 <Tooltip v-if="p.accounts.length">
                   <TooltipTrigger as-child>
@@ -379,6 +420,7 @@ async function batchDelete() {
                 <IconAction label="测试" :disabled="testing.has(p.id)" @click="test([p.id])">
                   <Wifi :class="testing.has(p.id) && 'animate-pulse'" />
                 </IconAction>
+                <IconAction label="流量" @click="trafficProxy = p"><ChartColumnStacked /></IconAction>
                 <IconAction label="编辑" @click="edit(p)"><Pencil /></IconAction>
                 <IconAction
                   :label="p.status === 'enabled' ? '停用' : '启用'"
@@ -402,7 +444,7 @@ async function batchDelete() {
 
     <SelectionBar :count="selected.size" @clear="clearSelection">
       <!-- 卡片列表没有表头勾选框，"全选"只在卡片布局显示（顶栏也是 @container/main，同一个切换点） -->
-      <Button v-if="allChecked !== true" variant="ghost" size="sm" class="@min-[84rem]/main:hidden" :disabled="busy" @click="checkAll(true)">全选</Button>
+      <Button v-if="allChecked !== true" variant="ghost" size="sm" class="@min-[90rem]/main:hidden" :disabled="busy" @click="checkAll(true)">全选</Button>
       <Button variant="ghost" size="sm" class="max-sm:px-2" :disabled="busy" @click="test([...selected])">
         <Wifi :class="[...selected].some((id) => testing.has(id)) && 'animate-pulse'" /><span class="max-sm:sr-only">测试</span>
       </Button>
@@ -429,5 +471,6 @@ async function batchDelete() {
     <ProxyAddDialog v-model:open="showAdd" @added="onAdded" />
     <ProxyEditDialog v-model:open="showEdit" :proxy="editing" @saved="onSaved" />
     <ProxyRenameDialog v-model:open="showRename" :proxies="selectedList" @saved="(list) => (proxies = list)" />
+    <ProxyTrafficDialog v-model:proxy="trafficProxy" @changed="loadTraffic" />
   </div>
 </template>

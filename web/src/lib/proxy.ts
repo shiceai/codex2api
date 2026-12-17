@@ -1,4 +1,4 @@
-import type { Proxy, ProxyChoice } from '@/api/client'
+import type { Proxy, ProxyChoice, TrafficBytes } from '@/api/client'
 import { fmtAgo } from '@/lib/utils'
 
 // egressText 是出口的简写，如 203.0.113.9 · JP；还没测试成功过为空串。选代理的下拉框用。
@@ -91,3 +91,19 @@ export const proxyValue = (id: number) => `p:${id}`
 // freeProxies 是能自动分配的代理数：启用、没有账号绑定、最近一次测试没失败的（和服务端一致）。
 export const freeProxies = (list: Proxy[]) =>
   list.filter((p) => p.status === 'enabled' && !p.accounts.length && !p.check_error).length
+
+// trafficTz 是查代理流量时带的时区（浏览器的）：今日、本期和每天按它的零点算。
+export const trafficTz = Intl.DateTimeFormat().resolvedOptions().timeZone
+
+// trafficSum 是上行加下行。
+export function trafficSum(b: TrafficBytes): number {
+  return b.up + b.down
+}
+
+// fmtPeriodStart 是本期起点的简写，如 12月5日 或 12月5日 14:30（手动重置的不在零点）。
+export function fmtPeriodStart(ms: number): string {
+  const d = new Date(ms)
+  const day = `${d.getMonth() + 1}月${d.getDate()}日`
+  if (d.getHours() === 0 && d.getMinutes() === 0) return day
+  return `${day} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}

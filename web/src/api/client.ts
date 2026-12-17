@@ -1041,6 +1041,26 @@ export interface Proxy {
   accounts: { id: number; email: string }[]
   created_at: number
 }
+// TrafficBytes 是上行（发出）、下行（收到）的字节数。
+export interface TrafficBytes {
+  up: number
+  down: number
+}
+// ProxyTraffic 是一个代理的流量：今日、本期、累计。本期从 period_start 起：每月 cycle_day 号零点（那个月没有这一天时用
+// 月底），之后手动重置过（reset_at，0 为没有）就从重置时起。日期按请求里的时区（浏览器的）算。
+export interface ProxyTraffic {
+  proxy_id: number
+  today: TrafficBytes
+  period: TrafficBytes
+  period_start: number
+  total: TrafficBytes
+  cycle_day: number
+  reset_at: number
+}
+// TrafficDay 是一天的流量，start 是这一天的零点（Unix 毫秒）。
+export interface TrafficDay extends TrafficBytes {
+  start: number
+}
 export interface ProxyAddResult {
   line: string
   status: 'added' | 'duplicate' | 'invalid'

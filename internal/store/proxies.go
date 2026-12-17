@@ -37,16 +37,24 @@ type Proxy struct {
 	CheckError      string
 	CreatedAt       int64
 	UpdatedAt       int64
+	// TrafficCycleDay 是流量每月几号开始新的一期（1～31，那个月没有这一天时用月底）；TrafficResetAt 是手动重置的时间
+	// （0 为没有），TrafficResetUp、TrafficResetDown 是重置那一小时里重置前已记的字节数（见 ResetProxyTraffic）。
+	TrafficCycleDay  int
+	TrafficResetAt   int64
+	TrafficResetUp   int64
+	TrafficResetDown int64
 }
 
 const proxyCols = `id,name,url_enc,status,egress_ip,egress_country,egress_region,egress_city,egress_org,connect_ms,latency_ms,
-	prev_egress_ip,egress_changed_at,checked_at,check_error,created_at,updated_at,timezone,egress_timezone`
+	prev_egress_ip,egress_changed_at,checked_at,check_error,created_at,updated_at,timezone,egress_timezone,
+	traffic_cycle_day,traffic_reset_at,traffic_reset_up,traffic_reset_down`
 
 func scanProxy(enc Encryptor, row interface{ Scan(...any) error }) (*Proxy, error) {
 	var p Proxy
 	var urlEnc string
 	if err := row.Scan(&p.ID, &p.Name, &urlEnc, &p.Status, &p.EgressIP, &p.EgressCountry, &p.EgressRegion, &p.EgressCity,
-		&p.EgressOrg, &p.ConnectMs, &p.LatencyMs, &p.PrevEgressIP, &p.EgressChangedAt, &p.CheckedAt, &p.CheckError, &p.CreatedAt, &p.UpdatedAt, &p.Timezone, &p.EgressTimezone); err != nil {
+		&p.EgressOrg, &p.ConnectMs, &p.LatencyMs, &p.PrevEgressIP, &p.EgressChangedAt, &p.CheckedAt, &p.CheckError, &p.CreatedAt, &p.UpdatedAt, &p.Timezone, &p.EgressTimezone,
+		&p.TrafficCycleDay, &p.TrafficResetAt, &p.TrafficResetUp, &p.TrafficResetDown); err != nil {
 		return nil, err
 	}
 	var err error
@@ -71,7 +79,7 @@ func (s *Store) CreateProxy(ctx context.Context, enc Encryptor, p *Proxy) error 
 	if p.ID, err = res.LastInsertId(); err != nil {
 		return err
 	}
-	p.CreatedAt, p.UpdatedAt, p.Status = now, now, StatusEnabled
+	p.CreatedAt, p.UpdatedAt, p.Status, p.TrafficCycleDay = now, now, StatusEnabled, 1
 	return nil
 }
 

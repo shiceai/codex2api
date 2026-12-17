@@ -153,16 +153,23 @@ type Route struct {
 	// 以下给自己写 HTTP/1.1 的有序请求用（见 PostOrdered）：按同样的出口和指纹直接拨号，绕开 net/http 的头规范化。
 	proxy  *url.URL     // nil 为直连（或走环境代理）
 	httpFP *Fingerprint // HTTP 路径的 TLS 指纹，nil 为 Go 默认 TLS
+	count  *trafficCounter
 }
 
-// Routes 按出口和指纹缓存 Route，同一出口同一指纹的连接才复用。可并发使用。
+// Routes 按出口和指纹缓存 Route，同一出口同一指纹的连接才复用；经代理的连接按代理计流量（见 Traffic）。可并发使用。
 type Routes struct {
-	m sync.Map // 缓存键（出口 + 指纹 ID）→ *Route
+	m       sync.Map // 缓存键（出口 + 指纹 ID）→ *Route
+	traffic Traffic
 }
 
 // NewRoutes 构造出口缓存。
 func NewRoutes() *Routes {
 	return &Routes{}
+}
+
+// Traffic 返回各代理的流量计数。
+func (rs *Routes) Traffic() *Traffic {
+	return &rs.traffic
 }
 
 // Get 返回经 proxy 出网、不带 TLS 指纹（Go 默认 TLS）的客户端，空串为直连。代理地址不合法时返回 ProxyError。
@@ -179,6 +186,7 @@ func (rs *Routes) GetFP(proxy string, httpFP, wsFP *Fingerprint) (*Route, error)
 	}
 	var fixed func(*http.Request) (*url.URL, error)
 	var pu *url.URL
+	var count *trafficCounter // 直连不计流量
 	if proxy == "" {
 		fixed = http.ProxyFromEnvironment
 	} else {
@@ -188,37 +196,40 @@ func (rs *Routes) GetFP(proxy string, httpFP, wsFP *Fingerprint) (*Route, error)
 		}
 		pu = u
 		fixed = http.ProxyURL(u)
+		count = rs.traffic.counter(proxy)
 	}
 	// 各客户端都包一层 orderedTransport：请求带了 WithHeaderOrder 时按同样的出口和指纹自己写请求。
 	r := &Route{
 		Control: &http.Client{Timeout: 30 * time.Second,
-			Transport: newOrderedTransport(controlTransport(fixed, pu, httpFP), pu, httpFP, 30*time.Second)},
-		Data:   &http.Client{Transport: newOrderedTransport(dataTransport(fixed, pu, httpFP), pu, httpFP, 10*time.Second)},
+			Transport: newOrderedTransport(controlTransport(fixed, pu, httpFP, count), pu, httpFP, 30*time.Second, count)},
+		Data:   &http.Client{Transport: newOrderedTransport(dataTransport(fixed, pu, httpFP, count), pu, httpFP, 10*time.Second, count)},
 		proxy:  pu,
 		httpFP: httpFP,
+		count:  count,
 	}
 	if wsFP == nil && httpFP == nil {
 		r.WS = r.Data
 	} else {
-		r.WS = &http.Client{Transport: newOrderedTransport(dataTransport(fixed, pu, wsFP), pu, wsFP, 10*time.Second)}
+		r.WS = &http.Client{Transport: newOrderedTransport(dataTransport(fixed, pu, wsFP, count), pu, wsFP, 10*time.Second, count)}
 	}
 	v, _ := rs.m.LoadOrStore(key, r)
 	return v.(*Route), nil
 }
 
 // controlTransport、dataTransport 按有没有指纹选普通 Transport 还是指纹 Transport。
-func controlTransport(env func(*http.Request) (*url.URL, error), proxy *url.URL, fp *Fingerprint) *http.Transport {
+// count 是这个出口的流量计数，直连为 nil。
+func controlTransport(env func(*http.Request) (*url.URL, error), proxy *url.URL, fp *Fingerprint, count *trafficCounter) *http.Transport {
 	if fp == nil {
-		return newControlTransport(env)
+		return newControlTransport(env, count)
 	}
-	return newFingerprintControlTransport(proxy, fp)
+	return newFingerprintControlTransport(proxy, fp, count)
 }
 
-func dataTransport(env func(*http.Request) (*url.URL, error), proxy *url.URL, fp *Fingerprint) *http.Transport {
+func dataTransport(env func(*http.Request) (*url.URL, error), proxy *url.URL, fp *Fingerprint, count *trafficCounter) *http.Transport {
 	if fp == nil {
-		return newDataTransport(env)
+		return newDataTransport(env, count)
 	}
-	return newFingerprintTransport(proxy, fp)
+	return newFingerprintTransport(proxy, fp, count)
 }
 
 func fpID(fp *Fingerprint) string {
@@ -250,11 +261,11 @@ func (rs *Routes) Forget(proxy string) {
 
 // newControlTransport 构造控制面的 Transport：取值与 http.DefaultTransport 相同（直连时控制面就用它），
 // 只换代理。显式构造，不 Clone 全局的 DefaultTransport（用过之后带着填好的 TLS 配置）。
-func newControlTransport(proxy func(*http.Request) (*url.URL, error)) *http.Transport {
+func newControlTransport(proxy func(*http.Request) (*url.URL, error), count *trafficCounter) *http.Transport {
 	return &http.Transport{
 		Proxy:                  proxy,
 		OnProxyConnectResponse: RejectProxyConnect,
-		DialContext:            (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		DialContext:            (&tcpDialer{Dialer: net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}, count: count}).DialContext,
 		ForceAttemptHTTP2:      true,
 		MaxIdleConns:           100,
 		IdleConnTimeout:        90 * time.Second,
@@ -266,11 +277,11 @@ func newControlTransport(proxy func(*http.Request) (*url.URL, error)) *http.Tran
 // newDataTransport 构造数据面的 Transport：Go 默认 TLS 配置、允许 HTTP/2。
 //
 // 未实抓核对：和官方客户端的 TLS 指纹、HTTP 版本是否一致，由各上游适配对照实抓核对。
-func newDataTransport(proxy func(*http.Request) (*url.URL, error)) *http.Transport {
+func newDataTransport(proxy func(*http.Request) (*url.URL, error), count *trafficCounter) *http.Transport {
 	return &http.Transport{
 		Proxy:                  proxy,
 		OnProxyConnectResponse: RejectProxyConnect,
-		DialContext:            (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 60 * time.Second}).DialContext,
+		DialContext:            (&tcpDialer{Dialer: net.Dialer{Timeout: 10 * time.Second, KeepAlive: 60 * time.Second}, count: count}).DialContext,
 		ForceAttemptHTTP2:      true, // 自定义了 DialContext，要显式打开 HTTP/2
 		TLSHandshakeTimeout:    10 * time.Second,
 		MaxIdleConns:           100,

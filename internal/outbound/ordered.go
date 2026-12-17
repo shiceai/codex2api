@@ -35,7 +35,7 @@ func (r *Route) PostOrdered(ctx context.Context, method, rawURL string, body []b
 		return nil, ConnInfo{}, err
 	}
 	addr := canonicalAddr(u)
-	d := &fpDialer{proxy: r.proxy, fp: r.httpFP, net: net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}}
+	d := &fpDialer{proxy: r.proxy, fp: r.httpFP, net: tcpDialer{Dialer: net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}, count: r.count}}
 	start := time.Now()
 	conn, err := d.dialTLSContext(ctx, "tcp", addr)
 	if err != nil {

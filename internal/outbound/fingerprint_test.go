@@ -105,7 +105,7 @@ func TestFingerprintClientHello(t *testing.T) {
 		got <- ciphersOf(t, readClientHello(t, c))
 	}()
 
-	d := &fpDialer{fp: fp, net: net.Dialer{Timeout: 3 * time.Second}}
+	d := &fpDialer{fp: fp, net: tcpDialer{Dialer: net.Dialer{Timeout: 3 * time.Second}}}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	// 握手会失败（本地 listener 不是真 TLS 服务器），但 ClientHello 已发出，这里只看它的内容。
@@ -145,7 +145,7 @@ func TestFingerprintRoundTrip(t *testing.T) {
 
 	fp := mustHello(t)
 	// httptest 的证书是自签的，用它的根；指纹只决定 ClientHello，不影响校验。
-	tr := newFingerprintTransport(nil, fp)
+	tr := newFingerprintTransport(nil, fp, nil)
 	tr.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, _, _ := net.SplitHostPort(addr)
 		raw, err := (&net.Dialer{}).DialContext(ctx, network, addr)
@@ -244,7 +244,7 @@ func TestFingerprintDialViaEnvProxy(t *testing.T) {
 	clearProxyEnv(t)
 	t.Setenv("HTTPS_PROXY", "http://"+proxy.Addr().String())
 
-	d := &fpDialer{net: net.Dialer{Timeout: 5 * time.Second}}
+	d := &fpDialer{net: tcpDialer{Dialer: net.Dialer{Timeout: 5 * time.Second}}}
 	// 用非回环的目标名，才不会被回环直连规则跳过代理（代理忽略 CONNECT 目标，固定接到测试服务）。
 	conn, err := d.dialRaw(context.Background(), "tcp", "upstream.test:443")
 	if err != nil {

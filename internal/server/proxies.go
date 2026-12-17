@@ -336,6 +336,10 @@ func (s *Service) adminUpdateProxy(w http.ResponseWriter, r *http.Request) {
 		u, _ := url.Parse(addr)
 		name = u.Host
 	}
+	if addr != cur.URL {
+		// 旧地址上已经计下的流量先记到这个代理上（之后旧地址上还连着的连接按上次的对照记，见 trafficIDs）。
+		s.flushBeforeRead(r.Context())
+	}
 	if err := s.store.UpdateProxy(r.Context(), s.enc, id, name, addr, tz); err != nil {
 		adminError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -462,7 +466,7 @@ func (s *Service) checkProxies(ctx context.Context, proxies []*store.Proxy, back
 		go func(p *store.Proxy) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			c := testProxy(ctx, p.URL, s.pingURL)
+			c := testProxy(ctx, s.relay.Routes().Traffic(), p.URL, s.pingURL)
 			if c.Error != "" {
 				failures.Add(1)
 				slog.WarnContext(ctx, "代理测试没通过", "proxy_id", p.ID, "name", proxyLabel(p), "err", c.Error)

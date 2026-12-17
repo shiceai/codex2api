@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/shiceai/codex2api/internal/outbound"
 	"github.com/shiceai/codex2api/internal/store"
 )
 
@@ -445,7 +446,7 @@ func TestLatency(t *testing.T) {
 	proxy.Start()
 	t.Cleanup(proxy.Close)
 
-	connect, rtt, err := latency(context.Background(), proxy.URL, ping)
+	connect, rtt, err := latency(context.Background(), &outbound.Traffic{}, proxy.URL, ping)
 	if err != nil || connect <= 0 || rtt <= 0 || requests.Load() != 2 || conns.Load() != 1 {
 		t.Fatalf("latency: connect=%d rtt=%d err=%v requests=%d conns=%d", connect, rtt, err, requests.Load(), conns.Load())
 	}
@@ -456,7 +457,7 @@ func TestLatency(t *testing.T) {
 	}
 	down := "http://" + l.Addr().String()
 	l.Close()
-	connect, rtt, err = latency(context.Background(), proxy.URL, down)
+	connect, rtt, err = latency(context.Background(), &outbound.Traffic{}, proxy.URL, down)
 	if err == nil || connect <= 0 || rtt != 0 {
 		t.Fatalf("upstream down: connect=%d rtt=%d err=%v", connect, rtt, err)
 	}

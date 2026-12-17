@@ -81,7 +81,7 @@ func dialTLS(ctx context.Context, raw net.Conn, sni string, fp *Fingerprint) (ne
 type fpDialer struct {
 	proxy *url.URL // nil 为直连
 	fp    *Fingerprint
-	net   net.Dialer
+	net   tcpDialer // 到代理（或直连时到上游）的 TCP 拨号，经代理时计流量
 }
 
 // dialTLSContext 连到 addr（host:port）并完成 TLS 握手。代理在这里自己连（见文件头）。
@@ -201,8 +201,8 @@ type prefixConn struct {
 func (c *prefixConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
 // newFingerprintTransport 构造带指纹 TLS 的数据面 Transport：连接按出口和指纹分别复用。
-func newFingerprintTransport(proxy *url.URL, fp *Fingerprint) *http.Transport {
-	d := &fpDialer{proxy: proxy, fp: fp, net: net.Dialer{Timeout: 10 * time.Second, KeepAlive: 60 * time.Second}}
+func newFingerprintTransport(proxy *url.URL, fp *Fingerprint, count *trafficCounter) *http.Transport {
+	d := &fpDialer{proxy: proxy, fp: fp, net: tcpDialer{Dialer: net.Dialer{Timeout: 10 * time.Second, KeepAlive: 60 * time.Second}, count: count}}
 	return &http.Transport{
 		DialTLSContext:        d.dialTLSContext,
 		MaxIdleConns:          100,
@@ -214,8 +214,8 @@ func newFingerprintTransport(proxy *url.URL, fp *Fingerprint) *http.Transport {
 }
 
 // newFingerprintControlTransport 同上，但用控制面的超时（额度、模型目录、令牌刷新）。
-func newFingerprintControlTransport(proxy *url.URL, fp *Fingerprint) *http.Transport {
-	d := &fpDialer{proxy: proxy, fp: fp, net: net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}}
+func newFingerprintControlTransport(proxy *url.URL, fp *Fingerprint, count *trafficCounter) *http.Transport {
+	d := &fpDialer{proxy: proxy, fp: fp, net: tcpDialer{Dialer: net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}, count: count}}
 	return &http.Transport{
 		DialTLSContext:        d.dialTLSContext,
 		MaxIdleConns:          100,
