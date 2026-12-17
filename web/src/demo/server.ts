@@ -871,6 +871,11 @@ function percentile(vals: number[], p: number): number | undefined {
   const sorted = [...vals].sort((a, b) => a - b)
   return sorted[Math.max(Math.ceil((p * sorted.length) / 100), 1) - 1]
 }
+// average 是平均值（四舍五入到整数），没有样本时为 undefined，同服务端的平均首字。
+function average(vals: number[]): number | undefined {
+  return vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : undefined
+}
+
 function overview(since: number): Overview {
   const now = Date.now()
   const first = since || Math.floor(now / HOUR) * HOUR - 23 * HOUR
@@ -914,17 +919,23 @@ function overview(since: number): Overview {
     h.latency_p50 = percentile(latency[i], 50)
   })
   const health: HealthBucket[] = Array.from({ length: 96 }, (_, i) => ({ start: first + i * 15 * MIN, success: 0, upstream: 0, local: 0, caller: 0 }))
+  const healthFirst: number[][] = health.map(() => [])
   for (const r of day) {
-    const b = health[Math.floor((r.created_at - first) / (15 * MIN))]
+    const i = Math.floor((r.created_at - first) / (15 * MIN))
+    const b = health[i]
     if (!b) continue
     const kind = r.detail?.error?.kind ?? ''
-    if (r.status_code >= 200 && r.status_code < 300) b.success++
-    else if (callerKinds.has(kind)) b.caller++
+    if (r.status_code >= 200 && r.status_code < 300) {
+      b.success++
+      if (r.first_token_ms !== null) healthFirst[i].push(r.first_token_ms)
+    } else if (callerKinds.has(kind)) b.caller++
     else if (localKinds.has(kind)) b.local++
     else b.upstream++
   }
+  health.forEach((b, i) => (b.first_token_avg = average(healthFirst[i])))
   const lv = tickLive()
   const byAccount = new Map<number, AccountUsage>()
+  const accountFirst = new Map<number, number[]>()
   for (const r of day) {
     if (!r.account_id) continue
     const a = accounts.find((x) => x.id === r.account_id)
@@ -933,8 +944,12 @@ function overview(since: number): Overview {
     if (r.status_code < 200 || r.status_code >= 300) s.errors++
     s.total_tokens += r.total_tokens
     s.last_at = Math.max(s.last_at, r.created_at)
+    if (r.status_code >= 200 && r.status_code < 300 && r.first_token_ms !== null) {
+      accountFirst.set(r.account_id, [...(accountFirst.get(r.account_id) ?? []), r.first_token_ms])
+    }
     byAccount.set(r.account_id, s)
   }
+  for (const [id, s] of byAccount) s.first_token_avg = average(accountFirst.get(id) ?? [])
   const pool: PoolStatus = {
     total: accounts.length, available: 0, cooling: 0, warming: 0, paused: 0, disabled: 0, banned: 0, token_invalid: 0, unsynced: 0,
     slots: 0, in_flight: lv.total, limit_min: 0, limit_max: 0,
@@ -964,6 +979,7 @@ function overview(since: number): Overview {
     totals: demoTotals(),
     hourly,
     health,
+    first_token_avg: average(healthFirst.flat()),
     usage_by_model: [...byModel.values()].sort((a, b) => b.requests - a.requests),
     by_account: [...byAccount.values()].sort((a, b) => b.requests - a.requests),
     pool,

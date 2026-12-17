@@ -76,7 +76,9 @@ func TestOverviewDetails(t *testing.T) {
 	if err := st.InsertUsage(ctx,
 		&store.UsageRecord{AccountID: acct.ID, APIKeyID: 1, StatusCode: 200, PromptTokens: 100, CachedTokens: ms(40), TotalTokens: 120,
 			CostNanos: ms(1000), FirstTokenMs: ms(800), LatencyMs: 2000, CreatedAt: since + 10},
-		&store.UsageRecord{AccountID: acct.ID, APIKeyID: 1, StatusCode: 429, CreatedAt: since + 20},
+		&store.UsageRecord{AccountID: acct.ID, APIKeyID: 1, StatusCode: 429, FirstTokenMs: ms(5000), CreatedAt: since + 20}, // 失败的不算首字
+		&store.UsageRecord{AccountID: acct.ID, APIKeyID: 1, StatusCode: 200, FirstTokenMs: ms(401), LatencyMs: 900,
+			CreatedAt: since + healthBucket.Milliseconds()},
 		&store.UsageRecord{APIKeyID: 1, StatusCode: 200, TotalTokens: 3, CreatedAt: since - day + 5},                // 昨天同时段
 		&store.UsageRecord{APIKeyID: 1, StatusCode: 200, TotalTokens: 3, CreatedAt: now.UnixMilli() - day + 60_000}, // 昨天，晚于同时段
 		// 管理端发起的不算：账号检测失败、降智检测。
@@ -88,27 +90,36 @@ func TestOverviewDetails(t *testing.T) {
 	}
 	var ov overviewView
 	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/overview?since="+strconv.FormatInt(since, 10), nil, ""), &ov)
-	if ov.Today.Requests != 2 || ov.Today.Successes != 1 || ov.Today.CachedTokens != 40 || ov.Today.CostNanos != 1000 {
+	if ov.Today.Requests != 3 || ov.Today.Successes != 2 || ov.Today.CachedTokens != 40 || ov.Today.CostNanos != 1000 {
 		t.Fatalf("today = %+v", ov.Today)
 	}
 	if ov.Yesterday.Requests != 1 {
 		t.Fatalf("yesterday (same window) = %+v", ov.Yesterday)
 	}
-	if ov.Totals.Requests != 4 || ov.Totals.Since != since-day+5 {
+	if ov.Totals.Requests != 5 || ov.Totals.Since != since-day+5 {
 		t.Fatalf("totals = %+v", ov.Totals)
 	}
 	if len(ov.ByAccount) != 1 || ov.ByAccount[0].AccountID != acct.ID || ov.ByAccount[0].Name == "" || ov.ByAccount[0].Email != acct.Email ||
-		ov.ByAccount[0].Requests != 2 || ov.ByAccount[0].Errors != 1 {
+		ov.ByAccount[0].Requests != 3 || ov.ByAccount[0].Errors != 1 || ov.ByAccount[0].FirstTokenAvg == nil || *ov.ByAccount[0].FirstTokenAvg != 601 {
 		t.Fatalf("by account = %+v", ov.ByAccount)
 	}
 	if p := ov.Pool; p.Total != 1 || p.Available != 1 || p.Slots <= 0 || p.LimitMin != p.Slots || p.LimitMax != p.Slots {
 		t.Fatalf("pool = %+v", p)
 	}
-	if h := ov.Hourly[0]; h.FirstTokenP50 == nil || *h.FirstTokenP50 != 800 || h.LatencyP50 == nil || *h.LatencyP50 != 2000 || h.CachedTokens != 40 {
+	// 这一小时有两次成功：首字 800、401，总耗时 2000、900（最近秩法的 P50 取较小的）。
+	if h := ov.Hourly[0]; h.FirstTokenP50 == nil || *h.FirstTokenP50 != 401 || h.FirstTokenP95 == nil || *h.FirstTokenP95 != 800 ||
+		h.LatencyP50 == nil || *h.LatencyP50 != 900 || h.CachedTokens != 40 {
 		t.Fatalf("hour 0 = %+v", h)
 	}
-	if b := ov.Health[0]; b.Success != 1 || b.Upstream != 1 {
+	if b := ov.Health[0]; b.Success != 1 || b.Upstream != 1 || b.FirstTokenAvg == nil || *b.FirstTokenAvg != 800 {
 		t.Fatalf("health 0 = %+v", b)
+	}
+	if b := ov.Health[1]; b.FirstTokenAvg == nil || *b.FirstTokenAvg != 401 || ov.Health[2].FirstTokenAvg != nil {
+		t.Fatalf("health 1, 2 = %+v %+v", b, ov.Health[2])
+	}
+	// 今日平均首字：800 和 401 的平均四舍五入，失败和管理端发起的不算。
+	if ov.FirstTokenAvg == nil || *ov.FirstTokenAvg != 601 {
+		t.Fatalf("first token avg = %v", ov.FirstTokenAvg)
 	}
 
 	// 账号列表带状态，和概览一致。

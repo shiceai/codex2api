@@ -121,7 +121,7 @@ func TestUsageOverviewQueries(t *testing.T) {
 	}
 	got := []AccountUsageStat{*accts[0], *accts[1]}
 	want := []AccountUsageStat{
-		{AccountID: 1, Requests: 2, Errors: 1, TotalTokens: 10, LastAt: 200},
+		{AccountID: 1, Requests: 2, Errors: 1, TotalTokens: 10, LastAt: 200, FirstTokenAvg: i64(300)},
 		{AccountID: 2, Requests: 2, TotalTokens: 6, LastAt: 3 * q},
 	}
 	if len(accts) != 2 || !reflect.DeepEqual(got, want) {

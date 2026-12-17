@@ -22,12 +22,14 @@ type overviewView struct {
 	Today     store.UsageSummary `json:"today"`
 	Yesterday store.UsageSummary `json:"yesterday"`
 	// Totals 是全部用量的总计（含已按保留期清理掉的），Since 是统计起点。
-	Totals       store.UsageTotals       `json:"totals"`
-	Hourly       []*store.HourlyUsage    `json:"hourly"`
-	Health       []healthBucketView      `json:"health"`
-	UsageByModel []*store.ModelUsageStat `json:"usage_by_model"`
-	ByAccount    []accountUsageView      `json:"by_account"`
-	Pool         poolView                `json:"pool"`
+	Totals store.UsageTotals `json:"totals"`
+	// FirstTokenAvg 是今日成功请求的平均首字（毫秒，见 store.UsageRecord.FirstTokenMs），没有样本时没有。
+	FirstTokenAvg *int64                  `json:"first_token_avg,omitempty"`
+	Hourly        []*store.HourlyUsage    `json:"hourly"`
+	Health        []healthBucketView      `json:"health"`
+	UsageByModel  []*store.ModelUsageStat `json:"usage_by_model"`
+	ByAccount     []accountUsageView      `json:"by_account"`
+	Pool          poolView                `json:"pool"`
 }
 
 // healthBucketView 是请求健康的一格：各类结果的请求数。可用率 = 成功 /（成功 + 上游 + 本地），调用方造成的不算。
@@ -37,6 +39,8 @@ type healthBucketView struct {
 	Upstream int64 `json:"upstream"` // 上游返回的错误
 	Local    int64 `json:"local"`    // 网关、网络的错误：没号可用、号池暂停、流式空闲超时、连不上上游或代理
 	Caller   int64 `json:"caller"`   // 调用方自己造成的（见 relay.CallerFailure）
+	// FirstTokenAvg 是这一格成功请求的平均首字（毫秒），没有样本时没有。
+	FirstTokenAvg *int64 `json:"first_token_avg,omitempty"`
 }
 
 // accountUsageView 是一个账号今日的用量。Name 是账号名称（没有时是邮箱，再没有是打码的 Key），账号已删除时
@@ -112,12 +116,14 @@ func (s *Service) adminOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fillLatencies(v.Hourly, since, lat)
+	v.FirstTokenAvg = firstTokenAvg(lat)
 	counts, err := s.store.UsageHealth(ctx, since, healthBucket.Milliseconds())
 	if err != nil {
 		fail(err)
 		return
 	}
 	v.Health = healthBuckets(since, counts, s.relay.FailureSource)
+	fillHealthLatency(v.Health, since, lat)
 	accounts, err := s.store.ListAccounts(ctx, s.enc)
 	if err != nil {
 		fail(err)
@@ -152,6 +158,38 @@ func fillLatencies(hours []*store.HourlyUsage, since int64, lat []store.UsageLat
 		h.FirstTokenP50 = percentile(first[i], 50)
 		h.FirstTokenP95 = percentile(first[i], 95)
 		h.LatencyP50 = percentile(total[i], 50)
+	}
+}
+
+// firstTokenAvg 返回 lat 里有首字的请求的平均首字（四舍五入到毫秒），没有时为 nil。
+func firstTokenAvg(lat []store.UsageLatency) *int64 {
+	var sum, n int64
+	for _, l := range lat {
+		if l.FirstTokenMs != nil {
+			sum += *l.FirstTokenMs
+			n++
+		}
+	}
+	if n == 0 {
+		return nil
+	}
+	avg := (sum + n/2) / n
+	return &avg
+}
+
+// fillHealthLatency 按格算成功请求的平均首字，填进 buckets（从 since 起每 healthBucket 一格）。
+func fillHealthLatency(buckets []healthBucketView, since int64, lat []store.UsageLatency) {
+	step := healthBucket.Milliseconds()
+	parts := make([][]store.UsageLatency, len(buckets))
+	for _, l := range lat {
+		i := (l.CreatedAt - since) / step
+		if i < 0 || i >= int64(len(buckets)) {
+			continue
+		}
+		parts[i] = append(parts[i], l)
+	}
+	for i := range buckets {
+		buckets[i].FirstTokenAvg = firstTokenAvg(parts[i])
 	}
 }
 

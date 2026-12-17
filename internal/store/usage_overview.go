@@ -171,13 +171,16 @@ type AccountUsageStat struct {
 	Errors      int64 `json:"errors"` // 非 2xx 的请求数
 	TotalTokens int64 `json:"total_tokens"`
 	LastAt      int64 `json:"last_at"` // 最近一次请求的时间，Unix 毫秒
+	// FirstTokenAvg 是成功请求的平均首字（毫秒，见 UsageRecord.FirstTokenMs），没有样本时没有。
+	FirstTokenAvg *int64 `json:"first_token_avg,omitempty"`
 }
 
 // UsageByAccount 返回 since 以来各账号的用量（没选到账号就失败的请求不算），按请求数降序。
 func (s *Store) UsageByAccount(ctx context.Context, since int64) ([]*AccountUsageStat, error) {
 	rows, err := s.reader.QueryContext(ctx, `
 		SELECT account_id, COUNT(*), COALESCE(SUM(status_code NOT BETWEEN 200 AND 299), 0),
-		       COALESCE(SUM(total_tokens), 0), MAX(created_at)
+		       COALESCE(SUM(total_tokens), 0), MAX(created_at),
+		       CAST(ROUND(AVG(CASE WHEN status_code BETWEEN 200 AND 299 THEN first_token_ms END)) AS INTEGER)
 		FROM usage_records WHERE created_at >= ? AND account_id > 0 AND `+clientRequests+`
 		GROUP BY account_id ORDER BY COUNT(*) DESC, account_id`, since)
 	if err != nil {
@@ -187,9 +190,11 @@ func (s *Store) UsageByAccount(ctx context.Context, since int64) ([]*AccountUsag
 	var out []*AccountUsageStat
 	for rows.Next() {
 		var a AccountUsageStat
-		if err := rows.Scan(&a.AccountID, &a.Requests, &a.Errors, &a.TotalTokens, &a.LastAt); err != nil {
+		var first sql.NullInt64
+		if err := rows.Scan(&a.AccountID, &a.Requests, &a.Errors, &a.TotalTokens, &a.LastAt, &first); err != nil {
 			return nil, err
 		}
+		a.FirstTokenAvg = nullInt(first)
 		out = append(out, &a)
 	}
 	return out, rows.Err()

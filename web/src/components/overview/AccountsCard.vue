@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import type { AccountUsage, PoolStatus } from '@/api/client'
-import { fmtAgo, fmtNum, fmtTokens } from '@/lib/utils'
+import { fmtAgo, fmtDuration, fmtNum, fmtTokens } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -133,7 +133,7 @@ const initialOf = (a: AccountUsage) => (a.name || '#').trim().charAt(0).toUpperC
               </div>
               <div v-if="a.email && a.email !== a.name" class="truncate text-xs text-muted-foreground" :title="a.email">{{ a.email }}</div>
             </div>
-            <dl class="col-span-2 grid grid-cols-3 gap-4 text-right @xl/main:col-span-1 @xl/main:w-56">
+            <dl class="col-span-2 grid grid-cols-4 gap-4 text-right @xl/main:col-span-1 @xl/main:w-72">
               <div>
                 <dt class="text-[11px] text-muted-foreground">请求</dt>
                 <dd class="text-sm font-semibold tabular-nums">{{ fmtNum(a.requests) }}</dd>
@@ -141,6 +141,10 @@ const initialOf = (a: AccountUsage) => (a.name || '#').trim().charAt(0).toUpperC
               <div>
                 <dt class="text-[11px] text-muted-foreground">Token</dt>
                 <dd class="text-sm font-semibold tabular-nums">{{ fmtTokens(a.total_tokens) }}</dd>
+              </div>
+              <div title="今日成功请求的平均首字">
+                <dt class="text-[11px] text-muted-foreground">首字</dt>
+                <dd class="text-sm font-semibold whitespace-nowrap tabular-nums">{{ a.first_token_avg == null ? '—' : fmtDuration(a.first_token_avg) }}</dd>
               </div>
               <div>
                 <dt class="text-[11px] text-muted-foreground">最近</dt>

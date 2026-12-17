@@ -729,7 +729,7 @@ export interface UsageLog extends UsageRecord {
 export type FailureSource = 'upstream' | 'gateway' | 'network' | 'client'
 // HourlyUsage 是一个小时的用量；start 是这一小时的起点（Unix 毫秒），errors 是非 2xx 请求数。
 // cached_tokens 含在 prompt_tokens 里，thoughts_tokens 不含在 output_tokens 里；first_token_*、latency_p50 是
-// 这一小时成功请求的耗时分位数（毫秒，首字只有流式有），没有样本时没有。
+// 这一小时成功请求的耗时分位数（毫秒），没有样本时没有。
 export interface HourlyUsage {
   start: number
   requests: number
@@ -764,6 +764,7 @@ export interface HealthBucket {
   upstream: number
   local: number
   caller: number
+  first_token_avg?: number // 这一格成功请求的平均首字（毫秒），没有样本时没有
 }
 // AccountUsage 是一个账号今日的用量；name 是名称（没有时是邮箱或凭据标识），账号已删除时 name、email 为空；plan 是
 // 套餐的显示名（还没查过额度为空），tier 是套餐 ID。
@@ -778,6 +779,7 @@ export interface AccountUsage {
   total_tokens: number
   last_at: number
   in_flight: number
+  first_token_avg?: number // 今日成功请求的平均首字（毫秒），没有样本时没有
 }
 // PoolStatus 是号池里各状态的账号数（互斥）：cooling 有模型在冷却（其它模型照常可用），paused 是代理连不上、
 // 代理停用或只用绑定代理的账号时没绑代理；banned、token_invalid 是停用里因条款封禁、令牌失效被自动停用的。
@@ -811,6 +813,7 @@ export interface Overview {
   today: UsageSummary
   yesterday: UsageSummary
   totals: UsageTotals
+  first_token_avg?: number // 今日成功请求的平均首字（毫秒），没有样本时没有
   hourly: HourlyUsage[]
   health: HealthBucket[]
   usage_by_model: ModelStat[]
