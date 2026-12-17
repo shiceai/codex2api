@@ -1,18 +1,21 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { KeyRound, RefreshCw, Stethoscope } from '@lucide/vue'
+import { Check, Copy, KeyRound, RefreshCw, Stethoscope } from '@lucide/vue'
+import { toast } from 'vue-sonner'
 import { api, type Account, type AccountGroup, type AccountStats, type ClientProfiles, type Proxy, type WarmupState } from '@/api/client'
 import AccountGroupPicker from './AccountGroupPicker.vue'
 import AccountTagsPicker from './AccountTagsPicker.vue'
 import { cn, fmtAgo, fmtDuration, fmtNum, fmtShortTime, fmtSpan, fmtTime } from '@/lib/utils'
 import { quotaStale } from '@/lib/quota'
 import { accountLabel, planExpiry } from '@/lib/plan'
+import { copyText } from '@/lib/clipboard'
 import { fmtCost } from '@/lib/cost'
 import { resultLabel } from '@/lib/usage'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import DotBadge from '@/components/DotBadge.vue'
+import IconAction from '@/components/IconAction.vue'
 import HttpStatus from '@/components/HttpStatus.vue'
 import PlanBadge from '@/components/PlanBadge.vue'
 import QuotaWindowList from '@/components/QuotaWindowList.vue'
@@ -107,6 +110,20 @@ function fmtRate(success: number, attempts: number): string {
   const v = (success / attempts) * 100
   return `${v === 100 || v === 0 ? v : v.toFixed(1)}%`
 }
+// 复制顶部的称呼（一般是邮箱），复制后按钮短暂变成对勾，同代码块的复制按钮。
+const copied = ref(false)
+let copiedTimer: ReturnType<typeof setTimeout> | undefined
+async function copyLabel() {
+  if (!shown.value) return
+  if (!(await copyText(accountLabel(shown.value)))) {
+    toast.error('复制失败', { description: '浏览器不允许访问剪贴板，请手动选中复制。' })
+    return
+  }
+  copied.value = true
+  clearTimeout(copiedTimer)
+  copiedTimer = setTimeout(() => (copied.value = false), 1500)
+}
+
 const concurrencyText = computed(() =>
   shown.value?.max_concurrency
     ? String(shown.value.max_concurrency)
@@ -119,7 +136,14 @@ const concurrencyText = computed(() =>
     <SheetContent class="gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
       <template v-if="shown">
         <SheetHeader class="gap-2 border-b px-6 py-4">
-          <SheetTitle class="truncate pr-8">{{ accountLabel(shown) }}</SheetTitle>
+          <!-- 称呼太长时截断，复制按钮始终可见；右边留出关闭按钮的位置 -->
+          <div class="flex min-w-0 items-center gap-1 pr-8">
+            <SheetTitle class="truncate">{{ accountLabel(shown) }}</SheetTitle>
+            <IconAction :label="copied ? '已复制' : '复制'" size="xs" class="shrink-0" @click="copyLabel">
+              <Check v-if="copied" class="text-emerald-600 dark:text-emerald-400" />
+              <Copy v-else />
+            </IconAction>
+          </div>
           <SheetDescription as="div" class="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span v-if="shown.name && shown.name !== accountLabel(shown)">{{ shown.name }}</span>
             <PlanBadge :plan="shown.plan" :checked-at="shown.quota_refreshed_at" :expires-at="shown.plan_expires_at" class="text-foreground" />
