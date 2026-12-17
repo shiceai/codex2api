@@ -26,10 +26,11 @@ var droppedFields = []string{
 //   - prompt_cache_key 和 client_metadata 里的会话类标识按账号映射，client_metadata 写上账号的安装身份（见 session.go）；
 //   - 正式请求（不是预热）没带 access_programs、账号目录里这个模型（native）声明了 cyber 的 standard 时补上
 //     {"cyber":"standard"}，同官方 CLI（实抓：目录的 available_access_programs.cyber 是 ["standard"]，正式请求带这一项）；
-//   - tz 不为空时，user 消息里环境信息的时区换成 tz（见 rewriteTimezone）。
+//   - tz 不为空时，user 消息里环境信息的时区换成 tz（见 rewriteTimezone）；
+//   - stripGit 时去掉 client_metadata 的 turn metadata 里的工作区 Git 信息（见 scopeTurnMetadata）。
 //
 // 返回改好的对象，由调用方按传输方式编码：走 WebSocket 时直接拿它拼帧（见 wsFrame），大请求体不用再编码、解析一遍。
-func prepareBody(raw []byte, model, installationID string, native json.RawMessage, tz string) (map[string]any, error) {
+func prepareBody(raw []byte, model, installationID string, native json.RawMessage, tz string, stripGit bool) (map[string]any, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var body map[string]any
@@ -98,7 +99,7 @@ func prepareBody(raw []byte, model, installationID string, native json.RawMessag
 	if meta == nil {
 		meta = map[string]any{}
 	}
-	scopeClientMetadata(meta, installationID)
+	scopeClientMetadata(meta, installationID, stripGit)
 	body["client_metadata"] = meta
 	if key, _ := body["prompt_cache_key"].(string); key != "" {
 		body["prompt_cache_key"] = scopedCacheKey(installationID, key)

@@ -657,7 +657,7 @@ func TestWSFrameFromPrepared(t *testing.T) {
 	frames := func(decoded bool) (out [][]byte, next continuation, continued bool) {
 		var s continuation
 		for i, raw := range [][]byte{body(history), body(history + "," + echo1 + "," + user2)} {
-			prepared, err := prepareBody(raw, "m", "inst", nil, "")
+			prepared, err := prepareBody(raw, "m", "inst", nil, "", false)
 			if err != nil {
 				t.Fatal(err)
 			}

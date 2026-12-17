@@ -37,6 +37,9 @@ const (
 	headerTurnMetadata   = "X-Codex-Turn-Metadata"
 )
 
+// turnMetadataWorkspaces 是 turn metadata 里工作区 Git 信息的字段（见 scopeTurnMetadata）。
+const turnMetadataWorkspaces = "workspaces"
+
 // 会话类标识所在的字段（请求头、client_metadata、turn metadata 里同名）。轮次 ID（turn_id、root_turn_id、
 // parent_turn_id）不在里面：它们只标识一次提问，保留客户端的原值。
 var (
@@ -51,9 +54,9 @@ var (
 )
 
 // forwardHeaders 把客户端请求头 src 里 Codex 协议的部分写进发给上游的 dst：forwardNames 里的和 x-codex- 开头的
-// （适配自己生成的安装身份、路由提示除外）。会话类标识按账号映射（inst 是账号的安装身份），turn metadata 里的同样处理；
-// 客户端带回来的轮次状态是别的账号签发的就不转（见 turnStates）。
-func (a *Adapter) forwardHeaders(dst, src http.Header, inst string, accountID int64) {
+// （适配自己生成的安装身份、路由提示除外）。会话类标识按账号映射（inst 是账号的安装身份），turn metadata 里的同样处理
+// （stripGit 时去掉工作区 Git 信息，见 scopeTurnMetadata）；客户端带回来的轮次状态是别的账号签发的就不转（见 turnStates）。
+func (a *Adapter) forwardHeaders(dst, src http.Header, inst string, accountID int64, stripGit bool) {
 	for k, vs := range src {
 		if len(vs) == 0 || !(forwardNames[k] || strings.HasPrefix(k, "X-Codex-")) {
 			continue
@@ -67,7 +70,7 @@ func (a *Adapter) forwardHeaders(dst, src http.Header, inst string, accountID in
 				continue
 			}
 		case k == headerTurnMetadata:
-			v = scopeTurnMetadata(inst, v)
+			v = scopeTurnMetadata(inst, v, stripGit)
 		default:
 			if m, ok := scopeValue(inst, k, v); ok {
 				v = m
@@ -99,15 +102,16 @@ func scopeValue(inst, field, v string) (string, bool) {
 	return "", false
 }
 
-// scopeClientMetadata 映射请求体 client_metadata 里的会话类标识和 turn metadata，写上账号的安装身份。
-func scopeClientMetadata(meta map[string]any, inst string) {
+// scopeClientMetadata 映射请求体 client_metadata 里的会话类标识和 turn metadata（stripGit 见 scopeTurnMetadata），
+// 写上账号的安装身份。
+func scopeClientMetadata(meta map[string]any, inst string, stripGit bool) {
 	for k, v := range meta {
 		s, ok := v.(string)
 		if !ok {
 			continue
 		}
 		if k == "x-codex-turn-metadata" {
-			meta[k] = scopeTurnMetadata(inst, s)
+			meta[k] = scopeTurnMetadata(inst, s, stripGit)
 		} else if m, ok := scopeValue(inst, k, s); ok {
 			meta[k] = m
 		}
@@ -116,8 +120,9 @@ func scopeClientMetadata(meta map[string]any, inst string) {
 }
 
 // scopeTurnMetadata 映射 turn metadata（JSON 对象的字符串）里的会话类标识、换上账号的安装身份，其余字段、顺序和写法
-// 不变；不是 JSON 对象时原样返回。
-func scopeTurnMetadata(inst, raw string) string {
+// 不变；不是 JSON 对象时原样返回。stripGit 时去掉工作区（workspaces：Git 仓库根目录 → 远端地址、最新提交、有没有改动）：
+// 官方 CLI 只给 Git 仓库记工作区，不在仓库里时没有这个字段（源码 non_empty_workspaces），去掉后和那时一样。
+func scopeTurnMetadata(inst, raw string, stripGit bool) string {
 	if !gjson.Valid(raw) {
 		return raw
 	}
@@ -128,6 +133,9 @@ func scopeTurnMetadata(inst, raw string) string {
 	var b strings.Builder
 	b.WriteByte('{')
 	obj.ForEach(func(k, v gjson.Result) bool {
+		if stripGit && k.String() == turnMetadataWorkspaces {
+			return true
+		}
 		if b.Len() > 1 {
 			b.WriteByte(',')
 		}

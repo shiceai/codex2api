@@ -62,7 +62,7 @@ func (a *Adapter) SendImage(ctx context.Context, hc *http.Client, acc upstream.A
 	if !req.WebSocket {
 		h.Del("Version")
 	}
-	a.forwardHeaders(h, req.Header, c.InstallationID, acc.ID)
+	a.forwardHeaders(h, req.Header, c.InstallationID, acc.ID, req.StripWorkspaceGit)
 	h.Set("Content-Type", "application/json")
 	h.Set("Accept", "*/*")
 	if ck := a.cookies.header(acc.ID, a.clock()); ck != "" {

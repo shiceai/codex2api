@@ -278,7 +278,7 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Accoun
 		return nil, err
 	}
 	c.AccessToken = token
-	prepared, err := prepareBody(req.Body, req.Model, c.InstallationID, req.Native, req.Timezone)
+	prepared, err := prepareBody(req.Body, req.Model, c.InstallationID, req.Native, req.Timezone, req.StripWorkspaceGit)
 	if err != nil {
 		return nil, err
 	}
@@ -353,7 +353,7 @@ func (a *Adapter) generationHeaders(h http.Header, c *credential, p *clientProfi
 	a.modelHeaders(h, c, p)
 	// 生成请求和 WebSocket 握手的 UA 带应用后缀（实抓），models 不带，所以这里覆盖 modelHeaders 设的 UA。
 	h.Set("User-Agent", p.userAgent(a.ClientVersion(), true))
-	a.forwardHeaders(h, req.Header, c.InstallationID, accountID)
+	a.forwardHeaders(h, req.Header, c.InstallationID, accountID, req.StripWorkspaceGit)
 	// 官方 CLI 的请求 ID 就是会话 ID（实抓）；客户端没给时依次用线程 ID、会话 ID（都已映射），再没有就随机生成。
 	if h.Get("X-Client-Request-Id") == "" {
 		id := h.Get("Thread-Id")

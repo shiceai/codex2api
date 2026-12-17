@@ -2,6 +2,7 @@ package codex
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strconv"
@@ -67,12 +68,59 @@ func TestScopeTurnMetadata(t *testing.T) {
 	want := `{"installation_id":"i","session_id":"` + s + `","thread_id":"` + s + `","agent_name":"/root",` +
 		`"turn_id":"` + testTurn + `","window_id":"` + s + `:0","window_number":0,"context_window_id":"` + scopedID("i", "ctx-1") + `",` +
 		`"root_turn_id":"` + testTurn + `","sandbox":"none","auto_review_enabled":false,"nested":{"session_id":"keep"}}`
-	if got := scopeTurnMetadata("i", raw); got != want {
+	if got := scopeTurnMetadata("i", raw, false); got != want {
 		t.Errorf("turn metadata =\n%s\n应为\n%s", got, want)
 	}
 	for _, bad := range []string{"", "not json", `["a"]`, `{"session_id":`} {
-		if got := scopeTurnMetadata("i", bad); got != bad {
+		if got := scopeTurnMetadata("i", bad, false); got != bad {
 			t.Errorf("%q 应原样返回，得到 %q", bad, got)
+		}
+	}
+}
+
+// 去掉工作区 Git 信息：workspaces 字段整个去掉（在开头、中间、结尾都行），其余字段、顺序和写法不变；关着时原样保留。
+func TestScopeTurnMetadataStripGit(t *testing.T) {
+	ws := `"workspaces":{"/home/alice/proj":{"associated_remote_urls":{"origin":"https://github.com/alice/proj.git"},"latest_git_commit_hash":"abc","has_changes":true}}`
+	for _, c := range []struct{ raw, want string }{
+		{`{"turn_id":"t",` + ws + `,"sandbox":"none"}`, `{"turn_id":"t","sandbox":"none"}`},
+		{`{` + ws + `,"turn_id":"t"}`, `{"turn_id":"t"}`},
+		{`{"turn_id":"t",` + ws + `}`, `{"turn_id":"t"}`},
+		{`{` + ws + `}`, `{}`},
+		{`{"turn_id":"t","workspace_kind":"local"}`, `{"turn_id":"t","workspace_kind":"local"}`},
+	} {
+		if got := scopeTurnMetadata("i", c.raw, true); got != c.want {
+			t.Errorf("%s →\n%s\n应为\n%s", c.raw, got, c.want)
+		}
+		if got := scopeTurnMetadata("i", c.raw, false); got != c.raw {
+			t.Errorf("关着时应原样：%s → %s", c.raw, got)
+		}
+	}
+}
+
+// 去掉工作区 Git 信息时，请求头和请求体 client_metadata 里的 turn metadata 都去掉 workspaces。
+func TestSendStripWorkspaceGit(t *testing.T) {
+	f := &fakeBackend{}
+	a, hc := newTestAdapter(t, f, time.Unix(1_800_000_000, 0))
+	meta := `{"turn_id":"` + testTurn + `","workspaces":{"/home/alice/proj":{"latest_git_commit_hash":"abc"}},"sandbox":"none"}`
+	in := http.Header{}
+	in.Set("X-Codex-Turn-Metadata", meta)
+	raw, _ := json.Marshal(map[string]any{"input": "hi", "client_metadata": map[string]any{"x-codex-turn-metadata": meta}})
+	c := &credential{AccessToken: "at-1", AccountID: "acct-1", InstallationID: "inst-1"}
+	for _, strip := range []bool{true, false} {
+		call, err := a.Send(context.Background(), hc, upstream.Account{ID: 1, Credential: c.encode()}, "at-live",
+			&upstream.Request{Model: "gpt-5.5", Body: raw, Header: in, StripWorkspaceGit: strip})
+		if err != nil || call.Status != http.StatusOK {
+			t.Fatalf("send: %+v %v", call, err)
+		}
+		_, _ = io.ReadAll(call.Body)
+		got := []string{f.lastHeader.Get("X-Codex-Turn-Metadata")}
+		m, _ := f.lastBody["client_metadata"].(map[string]any)
+		s, _ := m["x-codex-turn-metadata"].(string)
+		got = append(got, s)
+		for _, g := range got {
+			if strings.Contains(g, "workspaces") == strip || !strings.Contains(g, `"sandbox":"none"`) {
+				t.Errorf("strip=%v：%s", strip, g)
+			}
 		}
 	}
 }

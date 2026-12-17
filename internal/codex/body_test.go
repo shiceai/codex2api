@@ -74,7 +74,7 @@ func TestPrepareBodyTimezone(t *testing.T) {
 
 // preparedJSON 是 prepareBody 改写（模型 m、安装身份 inst）后编码成的请求体，同走 HTTP 时发出的。
 func preparedJSON(raw []byte, native json.RawMessage, tz string) ([]byte, error) {
-	body, err := prepareBody(raw, "m", "inst", native, tz)
+	body, err := prepareBody(raw, "m", "inst", native, tz, false)
 	if err != nil {
 		return nil, err
 	}
