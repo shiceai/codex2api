@@ -125,7 +125,7 @@ const initialOf = (a: AccountUsage) => (a.name || '#').trim().charAt(0).toUpperC
               {{ initialOf(a) }}
             </span>
             <div class="min-w-0">
-              <div class="flex min-w-0 items-center gap-1.5">
+              <div class="flex min-w-0 items-baseline gap-1.5">
                 <span :class="['truncate text-sm font-semibold', !a.name && 'text-muted-foreground']" :title="nameOf(a)">{{ nameOf(a) }}</span>
                 <Badge v-if="a.plan" variant="secondary" class="shrink-0 px-1.5 text-[11px]">{{ a.plan }}</Badge>
                 <span v-if="a.live" class="shrink-0 text-xs text-muted-foreground tabular-nums">进行中 {{ a.live }}</span>
