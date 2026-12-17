@@ -347,3 +347,37 @@ func TestUpstreamConversation(t *testing.T) {
 		t.Fatalf("websocket off: %v", e)
 	}
 }
+
+// 去掉工作区 Git 信息：调度设置默认关，打开后交给适配。
+func TestStripWorkspaceGitSetting(t *testing.T) {
+	up := mockupstream.NewServer()
+	svc, _ := newTestServiceWith(t, up)
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	h := importAndKey(t, srv)
+
+	send := func() http.Header {
+		t.Helper()
+		resp := doReq(t, srv, http.MethodPost, "/v1/responses", h, `{"model":"mock-standard","input":"hi"}`)
+		_ = readBody(resp)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status %d", resp.StatusCode)
+		}
+		return up.LastHeader(testToken)
+	}
+	var sched struct {
+		Settings schedulingView `json:"settings"`
+	}
+	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/settings/scheduling", nil, ""), &sched)
+	if sched.Settings.StripWorkspaceGit || send().Get(mockupstream.StripWorkspaceGitHeader) != "" {
+		t.Fatal("默认应关")
+	}
+	resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil, `{"strip_workspace_git":true}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("保存失败：%d %s", resp.StatusCode, readBody(resp))
+	}
+	resp.Body.Close()
+	if send().Get(mockupstream.StripWorkspaceGitHeader) != "1" {
+		t.Fatal("打开后应交给适配")
+	}
+}

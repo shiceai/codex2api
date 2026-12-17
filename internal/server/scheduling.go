@@ -89,6 +89,8 @@ type schedulingView struct {
 	// 旧库里没有时按默认（开、不设默认时区）。
 	TimezoneRewrite bool   `json:"timezone_rewrite"`
 	TimezoneDefault string `json:"timezone_default"`
+	// StripWorkspaceGit 是去掉客户端上报的工作区 Git 信息（见 relay.Policy.StripWorkspaceGit），旧库里没有时按默认（关）。
+	StripWorkspaceGit bool `json:"strip_workspace_git"`
 	// ResetCreditAuto、ResetCreditMaxRemaining、ResetCreditLeadMinutes 是自动使用额度重置卡（见 relay.ResetCreditAuto）：
 	// 开关、长周期额度剩余不超过多少（百分比）时用、到期前多少分钟用（0 表示不按到期用），旧库里没有时按默认（关、0、60）。
 	ResetCreditAuto         bool `json:"reset_credit_auto"`
@@ -170,6 +172,7 @@ func schedulingFromPolicy(p relay.Policy) schedulingView {
 		WindowOpenTimezone:      p.WindowOpen.Timezone,
 		TimezoneRewrite:         p.TimezoneRewrite,
 		TimezoneDefault:         p.TimezoneDefault,
+		StripWorkspaceGit:       p.StripWorkspaceGit,
 		ResetCreditAuto:         p.ResetCreditAuto.Enabled,
 		ResetCreditMaxRemaining: int(math.Round(p.ResetCreditAuto.MaxRemaining * 100)),
 		ResetCreditLeadMinutes:  int(p.ResetCreditAuto.Lead / time.Minute),
@@ -222,8 +225,9 @@ func (v schedulingView) policy() relay.Policy {
 		KeyQueueWait:          dur(v.KeyQueueWait),
 		WindowOpen: relay.WindowOpenSchedule{Enabled: v.WindowOpenEnabled, Cron: v.WindowOpenCron,
 			Model: v.WindowOpenModel, Timezone: v.WindowOpenTimezone},
-		TimezoneRewrite: v.TimezoneRewrite,
-		TimezoneDefault: v.TimezoneDefault,
+		TimezoneRewrite:   v.TimezoneRewrite,
+		TimezoneDefault:   v.TimezoneDefault,
+		StripWorkspaceGit: v.StripWorkspaceGit,
 		ResetCreditAuto: relay.ResetCreditAuto{Enabled: v.ResetCreditAuto, MaxRemaining: float64(v.ResetCreditMaxRemaining) / 100,
 			Lead: time.Duration(v.ResetCreditLeadMinutes) * time.Minute},
 		RerouteCooldown: time.Duration(v.RerouteCooldownHours) * time.Hour,

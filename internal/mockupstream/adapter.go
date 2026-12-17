@@ -377,7 +377,8 @@ const SessionStateHeader = "X-Mock-Session-State"
 
 // ConversationHeader、WebSocketHeader、WebSocketWaitHeader、WebSocketIdleHeader、ClientWebSocketHeader 是转给假上游的
 // 对话标识、WebSocket 开关、建连等待的毫秒数、每个账号的空闲连接上限和客户端是不是 WebSocket（upstream.Request 的同名字段）；NativeHeader 是通用层给的
-// 模型原样对象里的 id（upstream.Request.Native，没有时不带）。
+// 模型原样对象里的 id（upstream.Request.Native，没有时不带）；StripWorkspaceGitHeader 是要去掉工作区 Git 信息
+// （upstream.Request.StripWorkspaceGit，关时不带）。
 const (
 	NativeHeader          = "X-Mock-Native"
 	ConversationHeader    = "X-Mock-Conversation"
@@ -385,6 +386,8 @@ const (
 	WebSocketWaitHeader   = "X-Mock-Websocket-Wait"
 	WebSocketIdleHeader   = "X-Mock-Websocket-Idle"
 	ClientWebSocketHeader = "X-Mock-Client-Websocket"
+	// StripWorkspaceGitHeader 见上。
+	StripWorkspaceGitHeader = "X-Mock-Strip-Workspace-Git"
 )
 
 // Send 把请求体里的模型换成 req.Model、要求流式，发给假上游；客户端带了会话状态时一起转过去。
@@ -417,6 +420,9 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, _ upstream.Account,
 		}
 		if req.ClientWebSocket {
 			h.Set(ClientWebSocketHeader, "1")
+		}
+		if req.StripWorkspaceGit {
+			h.Set(StripWorkspaceGitHeader, "1")
 		}
 		var native struct {
 			ID string `json:"id"`

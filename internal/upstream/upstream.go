@@ -187,6 +187,9 @@ type Request struct {
 	// Timezone 是这次出口所在的时区（IANA 名，如 America/Los_Angeles）：客户端在请求内容里上报的本机时区由适配换成它
 	// （各上游的客户端写法不同，适配自己认）；空时不改。
 	Timezone string
+	// StripWorkspaceGit 为 true 时，客户端在请求元数据里上报的工作区 Git 信息（仓库路径、远端地址、最新提交、有没有改动）
+	// 由适配去掉，像客户端不在 Git 仓库里时一样（各上游的客户端写法不同，适配自己认）。生图、改图也用它。
+	StripWorkspaceGit bool
 	// Route 是这次出网的出口（含代理和 TLS 指纹）。适配用它走 WebSocket（Route.WS，指纹和 HTTP 不同）、或自己写
 	// HTTP/1.1 请求（Route.PostOrdered，复刻官方的请求头顺序）。通用层没设时为 nil，适配回落到 hc 和 net/http。
 	Route *outbound.Route

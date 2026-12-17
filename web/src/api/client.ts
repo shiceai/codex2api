@@ -894,6 +894,8 @@ export interface Scheduling {
   // 代理没有时用 timezone_default（IANA 名，空表示不设，此时不改）。
   timezone_rewrite: boolean
   timezone_default: string
+  // strip_workspace_git 为 true 时去掉客户端在请求元数据里上报的工作区 Git 信息（仓库路径、远端地址、最新提交、有没有改动）。
+  strip_workspace_git: boolean
   // reset_credit_* 是自动使用额度重置卡：开关（账号可单独开关）、长周期额度剩余不超过多少（百分比）时用、
   // 到期前多少分钟用（0 表示不按到期用）。
   reset_credit_auto: boolean

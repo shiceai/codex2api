@@ -70,6 +70,9 @@ type Policy struct {
 	// 默认开：出口在别处时，上游看到的 IP 和时区对得上。
 	TimezoneRewrite bool
 	TimezoneDefault string
+	// StripWorkspaceGit 为 true 时去掉客户端上报的工作区 Git 信息（见 upstream.Request.StripWorkspaceGit）：一个账号给
+	// 多人用时，上游从这里能看出背后是不同的人和仓库。默认关。
+	StripWorkspaceGit bool
 	// RerouteCooldown 是上游把请求改派到别的模型（见 upstream.Call.ServedModel）后，这个账号的这个模型冷却多久；
 	// 0 表示不冷却，只记录和告警。默认 24 小时：改派一般是账号被上游标记（如高风险网络活动），短时间内不会解除。
 	RerouteCooldown time.Duration

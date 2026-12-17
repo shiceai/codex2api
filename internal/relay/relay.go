@@ -1054,7 +1054,7 @@ func (r *Relay) callAccount(ctx context.Context, cfg *runtimeConfig, lease *pool
 		}
 		up, err = im.SendImage(callCtx, rt.Data, acc, tok, &upstream.Request{Op: req.Op, Model: lease.Model, Body: req.Body,
 			Header: req.Header, Conversation: req.conversation(), WebSocket: cfg.policy.UpstreamWebSocket,
-			Route: rt})
+			StripWorkspaceGit: cfg.policy.StripWorkspaceGit, Route: rt})
 	} else {
 		var native json.RawMessage
 		if m, ok := account.Model(lease.Model); ok {
@@ -1064,7 +1064,7 @@ func (r *Relay) callAccount(ctx context.Context, cfg *runtimeConfig, lease *pool
 			Conversation: req.conversation(), WebSocket: cfg.policy.UpstreamWebSocket,
 			WebSocketWait: cfg.policy.UpstreamWebSocketWait, WebSocketIdle: cfg.policy.UpstreamWebSocketIdle,
 			ClientWebSocket: req.ClientWebSocket, Route: rt,
-			Timezone: requestTimezone(cfg.policy, account.Account)})
+			Timezone: requestTimezone(cfg.policy, account.Account), StripWorkspaceGit: cfg.policy.StripWorkspaceGit})
 	}
 	headerArrived()
 	if err != nil {

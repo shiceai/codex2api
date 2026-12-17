@@ -64,6 +64,7 @@ interface Form {
   openTz: string
   tzRewrite: boolean
   tzDefault: string
+  stripGit: boolean
   // 自动使用重置卡：开关、长周期额度剩余阈值（%）、到期前多少分钟用（0 为不按到期用）。
   resetAuto: boolean
   resetMaxRemaining: number
@@ -155,6 +156,7 @@ function toForm(s: Scheduling): Form {
     openTz: s.window_open_timezone,
     tzRewrite: s.timezone_rewrite,
     tzDefault: s.timezone_default,
+    stripGit: s.strip_workspace_git,
     resetAuto: s.reset_credit_auto,
     resetMaxRemaining: s.reset_credit_max_remaining,
     resetLead: s.reset_credit_lead_minutes,
@@ -201,6 +203,7 @@ function toApi(f: Form): Scheduling {
     window_open_timezone: f.openTz,
     timezone_rewrite: f.tzRewrite,
     timezone_default: f.tzDefault,
+    strip_workspace_git: f.stripGit,
     reset_credit_auto: f.resetAuto,
     reset_credit_max_remaining: r(f.resetMaxRemaining),
     reset_credit_lead_minutes: r(f.resetLead),
@@ -501,17 +504,22 @@ function restoreDefaults() {
         </SettingRow>
       </SettingCard>
 
-      <SettingCard title="客户端时区">
+      <SettingCard title="客户端信息">
         <template #info>
-          <p>Codex 客户端每轮会把本机时区写进请求（环境信息里的 timezone）。客户端和账号的出口不在一地时，上游看到的 IP 和时区对不上，打开后换成出口的时区。</p>
+          <p>Codex 客户端每轮会把本机时区写进请求（环境信息里的 timezone）。客户端和账号的出口不在一地时，上游看到的 IP 和时区对不上，打开改写后换成出口的时区。</p>
           <p>出口的时区：账号绑定的代理手动指定的优先，没有时用测试代理时测出的；直连或代理没测出时用默认时区，都没有就不改。</p>
-          <p>只改时区，日期和工具的输出（如 date 命令）不改；Claude Code、Chat 客户端不上报时区，不受影响。代理的时区在"代理"页编辑。</p>
+          <p>只改时区，日期和工具的输出（如 date 命令）不改；代理的时区在"代理"页编辑。</p>
+          <p>Codex 客户端每轮还会在请求元数据里上报工作区的 Git 信息：仓库路径、远端地址、最新提交、有没有未提交的改动。去掉后和客户端不在 Git 仓库里时一样；模型看不到这部分，不影响回答和缓存，对话里出现的路径不改。</p>
+          <p>Claude Code、Chat 客户端不上报这些信息，不受影响。</p>
         </template>
         <SettingRow label="按出口改写时区" description="模型会按出口的时区理解时间" input-id="sched-tz-rewrite">
           <Switch id="sched-tz-rewrite" v-model="form.tzRewrite" />
         </SettingRow>
         <SettingRow label="默认时区" description="直连或代理没测出时区时用" input-id="sched-tz-default">
           <TimezoneCombobox id="sched-tz-default" v-model="form.tzDefault" :disabled="!form.tzRewrite" empty-label="不设置" aria-label="默认时区" />
+        </SettingRow>
+        <SettingRow label="去掉工作区 Git 信息" description="上游看不到仓库路径、远端地址和提交" input-id="sched-strip-git">
+          <Switch id="sched-strip-git" v-model="form.stripGit" />
         </SettingRow>
       </SettingCard>
 

@@ -201,6 +201,11 @@ Responses 是上游的格式，请求体基本原样发出，只按 Codex 的要
   都没有就不改。只换整段由 `<environment_context>` 包住、恰好一个 `<timezone>` 的文本，历史里的每一段一起换，同一账号
   前后一致、缓存照常命中；日期（`<current_date>`）和工具输出不改，没带时区的不补。Chat、Anthropic 接口的客户端不上报
   时区，不受影响。模型会按改写后的时区理解时间。
+- **去掉工作区 Git 信息**：Codex 每轮在 turn metadata（请求头 `x-codex-turn-metadata` 和 `client_metadata` 里的同名字段）
+  的 `workspaces` 里上报工作区的 Git 信息：仓库根目录的路径、远端地址、最新提交、有没有未提交的改动。调度设置里
+  "去掉工作区 Git 信息"打开时（默认关），发给上游前去掉整个 `workspaces`，和客户端不在 Git 仓库里时的写法一样，其他字段
+  不变；生图、改图一样。模型看不到这部分元数据，回答和缓存不受影响；对话里出现的路径（环境信息里的工作目录、工具输出）
+  不改。Chat、Anthropic 接口的客户端不上报，不受影响。
 - **轮次状态**：上游在响应头 `x-codex-turn-state` 里给的轮次状态回给客户端，Codex 在同一轮的下一个请求里带回来时转给
   上游；这一轮中途换了账号时不转给新账号。经 WebSocket 连接的客户端收到的是 `codex.response.metadata` 事件。
 

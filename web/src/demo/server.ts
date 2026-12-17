@@ -657,7 +657,7 @@ const schedulingDefaults: Scheduling = {
   tos_pause: false, tos_pause_hours: 6, upstream_websocket: true, upstream_websocket_wait_ms: 2000, upstream_websocket_idle: 16,
   key_queue: 10, key_queue_wait: 30,
   window_open_enabled: false, window_open_cron: [], window_open_model: '', window_open_timezone: '',
-  timezone_rewrite: true, timezone_default: '',
+  timezone_rewrite: true, timezone_default: '', strip_workspace_git: false,
   reset_credit_auto: false, reset_credit_max_remaining: 0, reset_credit_lead_minutes: 60,
   reroute_cooldown_hours: 24,
 }
