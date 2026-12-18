@@ -21,7 +21,7 @@ import (
 
 // OpenAI Responses 入站：POST /v1/responses（Codex 等）。Responses 是中间格式，请求体原样交给执行层（只把模型不支持的
 // 推理强度换成支持的一档），这里只取出模型、是否流式、推理强度和会话标识（prompt_cache_key）；响应（非流式的响应
-// 对象、流式的事件）原样转发。
+// 对象、流式的事件）原样转发。带客户端读取的视频（video_read）时请求和结果另外转换，见 videoread.go。
 // 怎么改写成上游要的请求由上游适配决定。
 
 // readInboundBody 读取入站请求体，失败时已写回 413 或 400；超过上限时另记一条用量。
@@ -64,7 +64,7 @@ func withServiceTier(req *relay.Request) {
 }
 
 // responsesFields 是入站要用的 Responses 请求体顶层字段。
-var responsesFields = []string{"model", "stream", "reasoning", "service_tier", "prompt_cache_key", "client_metadata"}
+var responsesFields = []string{"model", "stream", "reasoning", "service_tier", "prompt_cache_key", "client_metadata", "tools"}
 
 // topLevel 一次读出对象 obj 顶层的 keys 字段，没有的为零值；同名的取第一个（同 gjson 的 Get）。请求体可能有几 MB
 // （对话历史在 input 里），逐个 Get 每次都要从头跳过对话历史。
@@ -138,6 +138,11 @@ func (s *Service) handleResponses(w http.ResponseWriter, r *http.Request) {
 	req := inboundRequest(r, requested, stream)
 	req.Model = model
 	req.Body, req.Reasoning = s.supportedEffort(r.Context(), body, f["reasoning"], model)
+	video, err := s.convertVideoRead(r.Context(), &req, f["tools"])
+	if err != nil {
+		inboundError(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
 	req.ServiceTier = relay.NormalizeServiceTier(f["service_tier"].String())
 	withPromptCacheKey(&req, f["prompt_cache_key"].String())
 	withCodexThread(&req, r.Header, f["client_metadata"])
@@ -151,6 +156,11 @@ func (s *Service) handleResponses(w http.ResponseWriter, r *http.Request) {
 	if s.quotaExceeded(w, r, req, start) {
 		return
 	}
+	var end convert.Digest
+	remember := false
+	if video != nil {
+		end, remember = s.replay.apply(&req)
+	}
 	resp, err := s.relay.Generate(r.Context(), req)
 	if err != nil {
 		writeRelayError(w, r, err, model, stream)
@@ -161,13 +171,34 @@ func (s *Service) handleResponses(w http.ResponseWriter, r *http.Request) {
 	for k, vs := range resp.Header {
 		w.Header()[k] = vs
 	}
-	if !stream {
+	switch {
+	case video != nil && !stream:
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil {
+			inboundError(w, r, http.StatusBadGateway, "read upstream response: "+err.Error())
+			return
+		}
+		if items, ok := convert.OutputOf(string(raw)); ok && remember {
+			s.replay.remember(req.APIKeyID, end, items)
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(video.Response(raw))
+	case video != nil:
+		out := newSSEWriter(w, commentPing)
+		defer out.Close()
+		var output convert.Output
+		convertStream(resp.Body, outputTap{&videoStreamer{out: out, p: video}, &output})
+		if items, ok := output.Items(); ok && remember {
+			s.replay.remember(req.APIKeyID, end, items)
+		}
+	case !stream:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.Copy(w, resp.Body)
-		return
+	default:
+		streamResponses(w, resp.Body)
 	}
-	streamResponses(w, resp.Body)
 }
 
 // streamResponses 把执行层的 Responses 事件逐块转发给客户端，每块立即 flush，上游太久没数据时补 ping 注释（见

@@ -18,6 +18,8 @@ import (
 	"github.com/coder/websocket"
 	"github.com/tidwall/gjson"
 
+	"github.com/shiceai/codex2api/internal/convert"
+	"github.com/shiceai/codex2api/internal/convert/videoread"
 	"github.com/shiceai/codex2api/internal/logx"
 	"github.com/shiceai/codex2api/internal/openai"
 	"github.com/shiceai/codex2api/internal/relay"
@@ -381,6 +383,12 @@ func (s *Service) serveWSRequest(ctx context.Context, r *http.Request, c *wsClie
 	req := inboundRequest(r, requested, true)
 	req.Model, req.ClientWebSocket = model, true
 	req.Body, req.Reasoning = s.supportedEffort(ctx, raw, f["reasoning"], model)
+	// 视频读取在拼回完整对话之后转（记着的对话是客户端看到的样子），见 videoread.go。
+	video, err := s.convertVideoRead(ctx, &req, f["tools"])
+	if err != nil {
+		c.sendError(ctx, http.StatusBadRequest, err.Error(), 0)
+		return false
+	}
 	req.ServiceTier = relay.NormalizeServiceTier(f["service_tier"].String())
 	for _, k := range []string{"Upgrade", "Connection", "Sec-Websocket-Key", "Sec-Websocket-Version", "Sec-Websocket-Extensions"} {
 		req.Header.Del(k)
@@ -402,6 +410,11 @@ func (s *Service) serveWSRequest(ctx context.Context, r *http.Request, c *wsClie
 		c.sendError(ctx, status, msg, wait)
 		return false
 	}
+	var end convert.Digest
+	remember := false
+	if video != nil {
+		end, remember = s.replay.apply(&req)
+	}
 	resp, err := s.relay.Generate(ctx, req)
 	if err != nil {
 		re, msg := relayFailure(ctx, err, model, true)
@@ -409,9 +422,13 @@ func (s *Service) serveWSRequest(ctx context.Context, r *http.Request, c *wsClie
 		return false
 	}
 	defer resp.Close()
-	out, ok := c.stream(ctx, resp.Body)
+	var output convert.Output
+	out, ok := c.stream(ctx, resp.Body, video, &output)
 	if ok && known {
 		kept = c.remember(out, input)
+	}
+	if items, done := output.Items(); done && remember {
+		s.replay.remember(req.APIKeyID, end, items)
 	}
 	return false
 }
@@ -486,8 +503,9 @@ type wsOutput struct {
 }
 
 // stream 把执行层的事件逐个发给客户端，同时记下响应 ID 和输出条目。ok 为 true 表示响应正常完成
-// （response.completed）；上游中途出错时补一个 response.failed 事件。
-func (c *wsClient) stream(ctx context.Context, body io.Reader) (out wsOutput, ok bool) {
+// （response.completed）；上游中途出错时补一个 response.failed 事件。video 不为空时事件先转回规范的视频读取再发、
+// 再记（记下的是客户端看到的样子），转之前的原始事件交给 output（补回推理用）。
+func (c *wsClient) stream(ctx context.Context, body io.Reader, video *videoread.Projector, output *convert.Output) (out wsOutput, ok bool) {
 	br := bufio.NewReaderSize(body, 64<<10)
 	var items []json.RawMessage
 	var final []json.RawMessage
@@ -496,27 +514,33 @@ func (c *wsClient) stream(ctx context.Context, body io.Reader) (out wsOutput, ok
 		line, err := br.ReadBytes('\n')
 		if data, isData := bytes.CutPrefix(bytes.TrimRight(line, "\r\n"), []byte("data:")); isData {
 			data = bytes.TrimLeft(data, " ")
-			switch gjson.GetBytes(data, "type").String() {
-			case "response.created":
-				out.id = gjson.GetBytes(data, "response.id").String()
-			case "response.output_item.done":
-				if i := int(gjson.GetBytes(data, "output_index").Int()); i >= 0 && i < 1<<16 {
-					for len(items) <= i {
-						items = append(items, nil)
-					}
-					items[i] = json.RawMessage(gjson.GetBytes(data, "item").Raw)
-				}
-			case "response.completed":
-				completed = true
-				if out.id == "" {
-					out.id = gjson.GetBytes(data, "response.id").String()
-				}
-				for _, it := range gjson.GetBytes(data, "response.output").Array() {
-					final = append(final, json.RawMessage(it.Raw))
-				}
+			if video != nil {
+				output.Event(data)
+				data = video.Event(data) // 为 nil 时这个事件不发
 			}
-			if werr := c.conn.Write(ctx, websocket.MessageText, data); werr != nil {
-				return out, false
+			if data != nil {
+				switch gjson.GetBytes(data, "type").String() {
+				case "response.created":
+					out.id = gjson.GetBytes(data, "response.id").String()
+				case "response.output_item.done":
+					if i := int(gjson.GetBytes(data, "output_index").Int()); i >= 0 && i < 1<<16 {
+						for len(items) <= i {
+							items = append(items, nil)
+						}
+						items[i] = json.RawMessage(gjson.GetBytes(data, "item").Raw)
+					}
+				case "response.completed":
+					completed = true
+					if out.id == "" {
+						out.id = gjson.GetBytes(data, "response.id").String()
+					}
+					for _, it := range gjson.GetBytes(data, "response.output").Array() {
+						final = append(final, json.RawMessage(it.Raw))
+					}
+				}
+				if werr := c.conn.Write(ctx, websocket.MessageText, data); werr != nil {
+					return out, false
+				}
 			}
 		}
 		if err == nil {
