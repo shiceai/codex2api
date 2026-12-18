@@ -26,9 +26,9 @@
 - `GET /v1/models`、`GET /v1/models/{id}`：模型列表和单个模型，各接口共用。带 `anthropic-version` 或 `x-api-key` 头
   （Anthropic SDK、Claude Code 都带）时返回 Anthropic 格式，否则返回 OpenAI 格式；带 `client_version` 参数时返回官方
   Codex CLI 用的模型目录（见[模型](#模型)）。
-- API Key 放在 `x-api-key` 或 `Authorization: Bearer` 里。请求体最大 32 MiB（和官方一样），超过时返回 413，用量里记一条
+- API Key 放在 `x-api-key` 或 `Authorization: Bearer` 里。请求体最大 64 MiB，超过时返回 413，用量里记一条
   "请求体太大"（模型取请求体前面读到的部分，取不到时为空）。
-- 请求体可以按 `Content-Encoding` 压缩（`gzip`、`deflate`、`zstd`，Codex 会压缩请求体），32 MiB 的上限按解压后算；
+- 请求体可以按 `Content-Encoding` 压缩（`gzip`、`deflate`、`zstd`，Codex 会压缩请求体），64 MiB 的上限按解压后算；
   不支持的编码返回 400。
 - 错误按各自接口的格式返回：Anthropic 是 `{"type":"error","error":{...}}`，OpenAI（Chat Completions、Responses）是
   `{"error":{"message":...,"type":...}}`。流式响应开始后上游再出错时，流里补一个错误事件（Anthropic 是 `error` 事件，
@@ -222,7 +222,7 @@ OpenAI 的视频理解（`video_read` 工具）支持客户端读取（`executio
 - 所有模型都能看画面（官方只开放 GPT-6.3 Astra）；模型目录声明能收音频的模型（现在是 `gpt-6.3-astra`）才能要音频，
   别的模型收到的音频换成一句说明。
 - 函数名 `video_metadata`、`video_read` 留给视频读取，客户端自己的函数用这两个名字时回 400。
-- 历史里的读取调用由网关换回上游的原始输出，上游能增量续接，每轮只发新增的画面。交回的画面和音频计入 32 MiB 的请求体
+- 历史里的读取调用由网关换回上游的原始输出，上游能增量续接，每轮只发新增的画面。交回的画面和音频计入 64 MiB 的请求体
   上限：每轮发完整对话的客户端每轮都要重发之前的画面，读长视频时建议用 WebSocket，并让模型降低帧率和尺寸。
 - 不支持服务端读取（`execution: "server"`，视频经 Files API 上传），这样的请求原样发给上游，上游回 400。
 
@@ -238,7 +238,7 @@ OpenAI 的视频理解（`video_read` 工具）支持客户端读取（`executio
 - **改图**：JSON 请求体的图片写在 `images: [{"image_url":"data:…"}]` 里（Codex CLI 就是这样发）。multipart 表单（OpenAI
   SDK 的写法）转成同样的 JSON：`image` 或 `image[]`（可以多张）按顺序转成 `images`，`mask` 转成
   `{"image_url":"data:…"}`，`n`、`output_compression`、`partial_images` 转成数字，`stream` 转成布尔，其余字段原样。
-  图片只收 PNG、JPEG、WebP。请求体最大 32 MiB，和其他接口一样。
+  图片只收 PNG、JPEG、WebP。请求体最大 64 MiB，和其他接口一样。
 - **账号**：只派给能生图的账号，Codex 的 Free 账号不能生图（官方 CLI 对 Free 账号也不提供生图）；号池（或 Key 限定的分组）
   里没有能生图的账号时返回 403。生图消耗账号的额度。
 - **会话**：Codex CLI 生图时在 `x-codex-turn-metadata` 请求头里带会话 ID（就是对话请求的 `prompt_cache_key`），生图跟着
@@ -522,7 +522,7 @@ model_catalog_url = "https://api.example.com/v1/models"
   （上游的 HTTP 接口不收预热），不消耗额度。
 - **断开**：连接空闲 5 分钟后断开；所有连接记着的对话合计超过 256 MB 时，先断开空闲最久的。关服务、在线升级重启时，
   空闲的连接马上断开，正在生成的响应发完再断开（最多等 10 秒）。客户端重连后在新连接上发完整对话。
-- 单条消息最大 32 MiB，握手响应头 `x-codex-websocket-max-message-bytes` 告诉客户端。消息不压缩。
+- 单条消息最大 64 MiB，握手响应头 `x-codex-websocket-max-message-bytes` 告诉客户端。消息不压缩。
 - 网关每 30 秒 ping 一次客户端，反代不会按空闲断开；反代要转发 WebSocket 的升级，见[部署说明](deploy.md#反向代理)。
 - 用量列表里这样的请求在模型后面标"ws"（代替"流"），详情的"连接"一行显示客户端和上游各用的 HTTP 还是 WebSocket。
 

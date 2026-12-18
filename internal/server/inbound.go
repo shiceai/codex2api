@@ -23,9 +23,10 @@ import (
 // （见 anthropic_messages.go），后两种的请求经转换包转成 Responses（见 converted.go）；另有生图的 OpenAI Images
 // （见 openai_images.go）。
 
-// inboundBodyLimit 是入站请求体的上限，和官方 Messages 接口一样是 32 MB（这里按 MiB，不比官方严）。超过的回 413，
-// 生成请求另记一条用量（见 recordTooLarge）。
-const inboundBodyLimit = 32 << 20
+// inboundBodyLimit 是入站请求体（解压后）的上限，64 MiB：经 HTTP 的 Codex 客户端每轮发完整对话，带截图的长对话会超过
+// 官方 Messages 接口的 32 MB（线上见过 33 MiB 的 Codex Desktop 请求）；发往上游时续接只发新增的部分。超过的回 413
+// （Anthropic 格式的错误类型是官方的 request_too_large），生成请求另记一条用量（见 recordTooLarge）。
+const inboundBodyLimit = 64 << 20
 
 // inboundProtocol 判断请求走的入站接口（store.ProtocolOpenAI 等）：
 //   - /v1/chat/ 下的路径是 OpenAI Chat Completions，/v1/responses 是 OpenAI Responses，/v1/images/ 下的是 OpenAI

@@ -105,7 +105,7 @@ journalctl -u codex2api -f
 
 ## 反向代理
 
-网关有流式响应（SSE），反代要关掉缓冲；非流式请求最长 10 分钟，读超时要比它长；入站请求体上限 32 MiB，反代的上限不要比它小。
+网关有流式响应（SSE），反代要关掉缓冲；非流式请求最长 10 分钟，读超时要比它长；入站请求体上限 64 MiB，反代的上限不要比它小。
 Codex CLI 等客户端会用 WebSocket 连 `/v1/responses`（见[接口说明](api.md#客户端经-websocket-连接)），反代要转发升级请求；
 网关每 30 秒 ping 一次，读超时不用为它调长。
 
@@ -131,7 +131,7 @@ server {
     server_name api.example.com;
     # ssl_certificate、ssl_certificate_key 省略
 
-    client_max_body_size 32m;
+    client_max_body_size 64m;
 
     location / {
         proxy_pass http://127.0.0.1:8251;

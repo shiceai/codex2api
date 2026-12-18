@@ -79,7 +79,7 @@ func TestRequestBodyLimits(t *testing.T) {
 		body    string
 		want    int
 	}{
-		{"生成请求超过 32 MiB", "/v1/responses", auth, huge, http.StatusRequestEntityTooLarge},
+		{"生成请求超过上限", "/v1/responses", auth, huge, http.StatusRequestEntityTooLarge},
 		{"导入账号超过 68 KiB", "/api/admin/accounts/import", nil, `{"credential":"` + strings.Repeat("a", 1<<17) + `"}`, http.StatusRequestEntityTooLarge},
 		{"创建 Key 非法 JSON", "/api/admin/keys", nil, `{"name":`, http.StatusBadRequest},
 		{"导入账号非法 JSON", "/api/admin/accounts/import", nil, `not json`, http.StatusBadRequest},
@@ -101,7 +101,7 @@ func TestRequestBodyLimits(t *testing.T) {
 			}
 			r := recs[0]
 			if r.StatusCode != http.StatusRequestEntityTooLarge || r.RequestModel != "mock-standard" || r.APIKeyID == 0 ||
-				!strings.Contains(string(r.Detail), `"kind":"request_too_large"`) || !strings.Contains(string(r.Detail), "exceeds 32 MiB (32.0 MiB)") {
+				!strings.Contains(string(r.Detail), `"kind":"request_too_large"`) || !strings.Contains(string(r.Detail), "exceeds 64 MiB (64.0 MiB)") {
 				t.Fatalf("请求体太大的用量记录不对：%+v %s", r, r.Detail)
 			}
 			break
