@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"net"
@@ -24,9 +25,23 @@ import (
 // （见 openai_images.go）。
 
 // inboundBodyLimit 是入站请求体（解压后）的上限，64 MiB：经 HTTP 的 Codex 客户端每轮发完整对话，带截图的长对话会超过
-// 官方 Messages 接口的 32 MB（线上见过 33 MiB 的 Codex Desktop 请求）；发往上游时续接只发新增的部分。超过的回 413
-// （Anthropic 格式的错误类型是官方的 request_too_large），生成请求另记一条用量（见 recordTooLarge）。
+// 官方 Messages 接口的 32 MB（线上见过 33 MiB 的 Codex Desktop 请求）；发往上游时续接只发新增的部分。超过时的错误见
+// writeTooLarge，生成请求另记一条用量（见 recordTooLarge）。
 const inboundBodyLimit = 64 << 20
+
+// writeTooLarge 写请求体超过上限（inboundBodyLimit）的错误，返回状态码和消息（记用量用）：
+//   - Anthropic 照官方回 413，错误类型 request_too_large；
+//   - OpenAI 官方没定义这种错误，回 400 加错误代码 request_too_large：官方 Codex 客户端把 413 当意外状态退避重试、每次
+//     重传整个请求体，400 不重试；new-api 默认也不对 400 换渠道重试。
+func writeTooLarge(w http.ResponseWriter, r *http.Request) (int, string) {
+	msg := fmt.Sprintf("request body exceeds %d MiB", inboundBodyLimit>>20)
+	status := http.StatusBadRequest
+	if inboundProtocol(r) == store.ProtocolAnthropic {
+		status = http.StatusRequestEntityTooLarge
+	}
+	inboundErrorCode(w, r, status, msg, "request_too_large")
+	return status, msg
+}
 
 // inboundProtocol 判断请求走的入站接口（store.ProtocolOpenAI 等）：
 //   - /v1/chat/ 下的路径是 OpenAI Chat Completions，/v1/responses 是 OpenAI Responses，/v1/images/ 下的是 OpenAI

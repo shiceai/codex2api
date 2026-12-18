@@ -2,7 +2,6 @@ package server
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -50,7 +49,7 @@ func (s *Service) handleMessagesCountTokens(w http.ResponseWriter, r *http.Reque
 	body, err := readRequestBody(w, r, inboundBodyLimit)
 	switch {
 	case errors.Is(err, errBodyTooLarge):
-		inboundError(w, r, http.StatusRequestEntityTooLarge, fmt.Sprintf("request body exceeds %d MiB", inboundBodyLimit>>20))
+		writeTooLarge(w, r)
 		return
 	case err != nil:
 		inboundError(w, r, http.StatusBadRequest, "read body: "+err.Error())

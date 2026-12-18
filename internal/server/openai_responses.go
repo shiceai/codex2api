@@ -24,14 +24,13 @@ import (
 // 对象、流式的事件）原样转发。带客户端读取的视频（video_read）时请求和结果另外转换，见 videoread.go。
 // 怎么改写成上游要的请求由上游适配决定。
 
-// readInboundBody 读取入站请求体，失败时已写回 413 或 400；超过上限时另记一条用量。
+// readInboundBody 读取入站请求体，失败时已写回错误（超过上限的见 writeTooLarge，另记一条用量）。
 func (s *Service) readInboundBody(w http.ResponseWriter, r *http.Request, start time.Time) ([]byte, bool) {
 	body, err := readRequestBody(w, r, inboundBodyLimit)
 	switch {
 	case errors.Is(err, errBodyTooLarge):
-		msg := fmt.Sprintf("request body exceeds %d MiB", inboundBodyLimit>>20)
-		s.recordTooLarge(r, body, start, msg)
-		inboundError(w, r, http.StatusRequestEntityTooLarge, msg)
+		status, msg := writeTooLarge(w, r)
+		s.recordTooLarge(r, body, start, status, msg)
 		return nil, false
 	case err != nil:
 		inboundError(w, r, http.StatusBadRequest, "read body: "+err.Error())
@@ -41,13 +40,14 @@ func (s *Service) readInboundBody(w http.ResponseWriter, r *http.Request, start 
 }
 
 // recordTooLarge 给超过上限的生成请求记一条用量，用量页能看到，不用翻日志。请求体没读完，模型和是否流式从读到的部分里
-// 尽量取（这两个字段排在大段内容后面时取不到）。大小取 Content-Length（分块上传时没有），写在说明里。
-func (s *Service) recordTooLarge(r *http.Request, partial []byte, start time.Time, msg string) {
+// 尽量取（这两个字段排在大段内容后面时取不到）。大小取 Content-Length（分块上传时没有），写在说明里。status 是回给客户端的
+// 状态码（见 writeTooLarge）。
+func (s *Service) recordTooLarge(r *http.Request, partial []byte, start time.Time, status int, msg string) {
 	req := inboundRequest(r, gjson.GetBytes(partial, "model").String(), gjson.GetBytes(partial, "stream").Bool())
 	if r.ContentLength > 0 {
 		msg += fmt.Sprintf(" (%.1f MiB)", float64(r.ContentLength)/(1<<20))
 	}
-	s.relay.RecordRejected(r.Context(), req, start, http.StatusRequestEntityTooLarge, relay.KindRequestTooLarge, msg)
+	s.relay.RecordRejected(r.Context(), req, start, status, relay.KindRequestTooLarge, msg)
 }
 
 // withPromptCacheKey 没有会话头时用 prompt_cache_key 认对话：OpenAI 官方的缓存路由字段，同一个 key 的请求共享缓存

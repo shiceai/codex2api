@@ -26,8 +26,9 @@
 - `GET /v1/models`、`GET /v1/models/{id}`：模型列表和单个模型，各接口共用。带 `anthropic-version` 或 `x-api-key` 头
   （Anthropic SDK、Claude Code 都带）时返回 Anthropic 格式，否则返回 OpenAI 格式；带 `client_version` 参数时返回官方
   Codex CLI 用的模型目录（见[模型](#模型)）。
-- API Key 放在 `x-api-key` 或 `Authorization: Bearer` 里。请求体最大 64 MiB，超过时返回 413，用量里记一条
-  "请求体太大"（模型取请求体前面读到的部分，取不到时为空）。
+- API Key 放在 `x-api-key` 或 `Authorization: Bearer` 里。请求体最大 64 MiB，超过时 OpenAI 格式的接口返回 400、错误代码
+  `request_too_large`（官方没定义这种错误；Codex 客户端对 413 会反复重试、每次重传整个请求体，对 400 不重试），Anthropic
+  格式照官方返回 413、错误类型 `request_too_large`；用量里记一条"请求体太大"（模型取请求体前面读到的部分，取不到时为空）。
 - 请求体可以按 `Content-Encoding` 压缩（`gzip`、`deflate`、`zstd`，Codex 会压缩请求体），64 MiB 的上限按解压后算；
   不支持的编码返回 400。
 - 错误按各自接口的格式返回：Anthropic 是 `{"type":"error","error":{...}}`，OpenAI（Chat Completions、Responses）是

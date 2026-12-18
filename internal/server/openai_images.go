@@ -88,7 +88,7 @@ func withTurnSession(req *relay.Request, r *http.Request) {
 }
 
 // readImageBody 读 Images 的请求体：改图的 multipart 表单转成 JSON（见 editFormJSON），其余按 JSON 读（见 readInboundBody）。
-// 失败时已写回 413 或 400。
+// 失败时已写回错误。
 func (s *Service) readImageBody(w http.ResponseWriter, r *http.Request, op upstream.Op, start time.Time) ([]byte, bool) {
 	mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if op != upstream.OpImageEdit || mt != "multipart/form-data" {
@@ -104,9 +104,8 @@ func (s *Service) readImageBody(w http.ResponseWriter, r *http.Request, op upstr
 	var tooLarge *http.MaxBytesError
 	switch {
 	case errors.As(err, &tooLarge):
-		msg := fmt.Sprintf("request body exceeds %d MiB", inboundBodyLimit>>20)
-		s.recordTooLarge(r, nil, start, msg)
-		inboundError(w, r, http.StatusRequestEntityTooLarge, msg)
+		status, msg := writeTooLarge(w, r)
+		s.recordTooLarge(r, nil, start, status, msg)
 		return nil, false
 	case err != nil:
 		inboundError(w, r, http.StatusBadRequest, err.Error())

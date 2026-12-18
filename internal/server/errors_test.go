@@ -55,7 +55,8 @@ func TestGenerateFailureHidesInternalError(t *testing.T) {
 	}
 }
 
-// 请求体超限返回 413，不静默截断，生成请求另记一条用量；管理端非法 JSON 返回 400，空请求体按 {} 处理。
+// 请求体超限不静默截断：OpenAI 格式回 400 加错误代码 request_too_large，Anthropic 格式照官方回 413（管理端也是 413），
+// 生成请求另记一条用量；管理端非法 JSON 返回 400，空请求体按 {} 处理。
 func TestRequestBodyLimits(t *testing.T) {
 	svc, st := newTestService(t)
 	srv := httptest.NewServer(svc.Router())
@@ -72,23 +73,28 @@ func TestRequestBodyLimits(t *testing.T) {
 	auth := map[string]string{"Authorization": "Bearer " + key.Secret}
 
 	huge := responsesBody(strings.Repeat("a", inboundBodyLimit))
+	anthropicAuth := map[string]string{"x-api-key": key.Secret, "anthropic-version": "2023-06-01"}
 	cases := []struct {
 		name    string
 		path    string
 		headers map[string]string
 		body    string
 		want    int
+		inBody  string // 响应体里应有的片段，空时不查
 	}{
-		{"生成请求超过上限", "/v1/responses", auth, huge, http.StatusRequestEntityTooLarge},
-		{"导入账号超过 68 KiB", "/api/admin/accounts/import", nil, `{"credential":"` + strings.Repeat("a", 1<<17) + `"}`, http.StatusRequestEntityTooLarge},
-		{"创建 Key 非法 JSON", "/api/admin/keys", nil, `{"name":`, http.StatusBadRequest},
-		{"导入账号非法 JSON", "/api/admin/accounts/import", nil, `not json`, http.StatusBadRequest},
+		{"生成请求超过上限", "/v1/responses", auth, huge, http.StatusBadRequest,
+			`"code":"request_too_large","message":"request body exceeds 64 MiB"`},
+		{"Anthropic 计数超过上限", "/v1/messages/count_tokens", anthropicAuth, huge, http.StatusRequestEntityTooLarge,
+			`"type":"request_too_large"`},
+		{"导入账号超过 68 KiB", "/api/admin/accounts/import", nil, `{"credential":"` + strings.Repeat("a", 1<<17) + `"}`, http.StatusRequestEntityTooLarge, ""},
+		{"创建 Key 非法 JSON", "/api/admin/keys", nil, `{"name":`, http.StatusBadRequest, ""},
+		{"导入账号非法 JSON", "/api/admin/accounts/import", nil, `not json`, http.StatusBadRequest, ""},
 	}
 	for _, tc := range cases {
 		resp := doReq(t, srv, http.MethodPost, tc.path, tc.headers, tc.body)
 		body := readBody(resp)
-		if resp.StatusCode != tc.want {
-			t.Errorf("%s：期望 %d，实际 %d %.200s", tc.name, tc.want, resp.StatusCode, body)
+		if resp.StatusCode != tc.want || !strings.Contains(body, tc.inBody) {
+			t.Errorf("%s：期望 %d 带 %s，实际 %d %.200s", tc.name, tc.want, tc.inBody, resp.StatusCode, body)
 		}
 	}
 
@@ -100,7 +106,7 @@ func TestRequestBodyLimits(t *testing.T) {
 				t.Fatalf("应只记生成请求的一条用量：%d 条", len(recs))
 			}
 			r := recs[0]
-			if r.StatusCode != http.StatusRequestEntityTooLarge || r.RequestModel != "mock-standard" || r.APIKeyID == 0 ||
+			if r.StatusCode != http.StatusBadRequest || r.RequestModel != "mock-standard" || r.APIKeyID == 0 ||
 				!strings.Contains(string(r.Detail), `"kind":"request_too_large"`) || !strings.Contains(string(r.Detail), "exceeds 64 MiB (64.0 MiB)") {
 				t.Fatalf("请求体太大的用量记录不对：%+v %s", r, r.Detail)
 			}
