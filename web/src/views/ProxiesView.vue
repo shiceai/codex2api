@@ -230,15 +230,15 @@ async function batchDelete() {
   <div class="space-y-6">
     <PageActions>
       <!-- 显示列只对表格有用：和表格同一个容器查询，卡片布局时不显示 -->
-      <div class="hidden @min-[90rem]/main:block"><ColumnSettings v-model="columns" :defs="columnDefs" /></div>
+      <div class="hidden @min-[68rem]/main:block"><ColumnSettings v-model="columns" :defs="columnDefs" /></div>
       <Button size="sm" @click="showAdd = true"><Plus />添加代理</Button>
     </PageActions>
 
     <LoadError v-if="loadError" :message="loadError" />
 
-    <!-- 内容区放不下默认列时：卡片列表。按内容区宽度（容器查询）切换，侧边栏收起展开都准；
-         默认列实测约需 86.5rem（测试时间默认隐藏才放得下），阈值 90rem（改默认列时重新量） -->
-    <div v-if="showList" class="divide-y overflow-hidden rounded-lg border @min-[90rem]/main:hidden">
+    <!-- 内容区窄时：卡片列表。按内容区宽度（容器查询）切换，侧边栏收起展开都准；切换点和账号页一致（68rem），
+         默认列实测约需 87rem，内容区比这窄时表格横向滚动、操作列固定在最右 -->
+    <div v-if="showList" class="divide-y overflow-hidden rounded-lg border @min-[68rem]/main:hidden">
       <div v-for="p in pageItems" :key="p.id" :class="['flex items-start gap-3 p-4', selected.has(p.id) && 'bg-muted/50']">
         <Checkbox :model-value="selected.has(p.id)" :aria-label="`选择 ${p.name}`" class="mt-0.5" @update:model-value="(v) => pick(p.id, v)" />
         <div class="min-w-0 flex-1 space-y-1">
@@ -285,8 +285,8 @@ async function batchDelete() {
       <p v-if="!proxies.length" class="px-4 py-10 text-center text-sm text-muted-foreground">还没有代理，点击上方"添加代理"。</p>
     </div>
 
-    <!-- 内容区放得下默认列时：表格。列可在"显示列"里设置，开得多放不下时横向滚动，操作列固定在最右 -->
-    <div v-if="showList" class="hidden overflow-x-auto rounded-lg border @min-[90rem]/main:block">
+    <!-- 内容区够宽时：表格。列可在"显示列"里设置，放不下时横向滚动，操作列固定在最右 -->
+    <div v-if="showList" class="hidden overflow-x-auto rounded-lg border @min-[68rem]/main:block">
       <Table>
         <TableHeader>
           <TableRow>
@@ -444,7 +444,7 @@ async function batchDelete() {
 
     <SelectionBar :count="selected.size" @clear="clearSelection">
       <!-- 卡片列表没有表头勾选框，"全选"只在卡片布局显示（顶栏也是 @container/main，同一个切换点） -->
-      <Button v-if="allChecked !== true" variant="ghost" size="sm" class="@min-[90rem]/main:hidden" :disabled="busy" @click="checkAll(true)">全选</Button>
+      <Button v-if="allChecked !== true" variant="ghost" size="sm" class="@min-[68rem]/main:hidden" :disabled="busy" @click="checkAll(true)">全选</Button>
       <Button variant="ghost" size="sm" class="max-sm:px-2" :disabled="busy" @click="test([...selected])">
         <Wifi :class="[...selected].some((id) => testing.has(id)) && 'animate-pulse'" /><span class="max-sm:sr-only">测试</span>
       </Button>
