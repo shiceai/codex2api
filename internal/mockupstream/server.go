@@ -100,6 +100,8 @@ type Server struct {
 	removed map[string][]string
 	// paid 是账号的付费点数（见 SetPaidCredits），没设的账号额度接口和生成响应都不报点数。
 	paid map[string]PaidCredits
+	// tools 是账号排着的工具调用（见 CallTools），每次正常回复的生成请求取一组。
+	tools map[string][][]ToolCall
 	// ControlDelay 是控制面请求（额度、模型目录）回复前先等的时间，测并发刷新用。
 	ControlDelay time.Duration
 }
@@ -140,7 +142,8 @@ func NewServer() *Server {
 		plans:       map[string]Plan{}, gen: map[string]int{}, control: map[string]int{}, bodies: map[string]map[string]any{},
 		headers: map[string]http.Header{}, failCtl: map[string]int{}, revoked: map[string]bool{}, codes: map[string]oauthCode{},
 		clientVersion: DefaultClientVersion, credits: map[string][]ResetCredit{}, redeemed: map[string]string{},
-		served: map[string]string{}, removed: map[string][]string{}, paid: map[string]PaidCredits{}}
+		served: map[string]string{}, removed: map[string][]string{}, paid: map[string]PaidCredits{},
+		tools: map[string][][]ToolCall{}}
 }
 
 // DefaultClientVersion 是假上游默认给的官方客户端最新版本。带 mock- 前缀，开发库换接真实上游时不会被当成官方版本。
@@ -175,6 +178,20 @@ func (s *Server) NextLogin(token string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.nextLogin = token
+}
+
+// ToolCall 是假上游回复里的一次函数调用。
+type ToolCall struct {
+	Name      string
+	Arguments string // JSON 文本
+}
+
+// CallTools 给账号排一次回复：下一个正常回复的生成请求不回正文，按顺序回这些函数调用（逐个发 output_item.added、
+// 参数的 delta 和 done、output_item.done，response.completed 的输出是这些调用）。调用 ID 是 call_mock_<序号>_<下标>。
+func (s *Server) CallTools(token string, calls ...ToolCall) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tools[token] = append(s.tools[token], calls)
 }
 
 // Script 给账号排一串响应（HTTP 状态码或上面的特殊值），每次生成请求取一个，用完后正常回复。
@@ -493,6 +510,9 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 		if id == "mock-standard" { // 只有它声明推理强度档位（测按档位换强度）
 			m["efforts"] = []string{"low", "medium", "high"}
 		}
+		if id == "mock-max" { // 只有它声明能收音频（测视频读取）
+			m["inputs"] = []string{"text", "image", "audio"}
+		}
 		models = append(models, m)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"models": models})
@@ -518,6 +538,10 @@ func (s *Server) generate(w http.ResponseWriter, r *http.Request) {
 	hq, hasHQ := s.headerQuota[token]
 	paid, hasPaid := s.paid[token]
 	served, removed := s.served[token], s.removed[token]
+	var calls []ToolCall
+	if status == http.StatusOK && len(s.tools[token]) > 0 {
+		calls, s.tools[token] = s.tools[token][0], s.tools[token][1:]
+	}
 	tag := ""
 	if s.modelsTag {
 		tag = catalogTag(s.catalogFor(token))
@@ -553,6 +577,10 @@ func (s *Server) generate(w http.ResponseWriter, r *http.Request) {
 	switch status {
 	case http.StatusOK:
 		ev.start()
+		if len(calls) > 0 {
+			ev.toolCalls(seq, calls)
+			break
+		}
 		if reasoning {
 			ev.send("response.reasoning_summary_text.delta", map[string]any{"item_id": "rs_mock", "output_index": 0,
 				"summary_index": 0, "delta": "Let me think."})
@@ -693,6 +721,31 @@ func (e *events) start() {
 func (e *events) text(delta string) {
 	e.send("response.output_text.delta", map[string]any{"item_id": "msg_mock", "output_index": 0, "content_index": 0,
 		"delta": delta})
+}
+
+// toolCalls 逐个发函数调用，再发 response.completed（输出是这些调用，用量同 completed）。
+func (e *events) toolCalls(seq int, calls []ToolCall) {
+	output := make([]any, 0, len(calls))
+	for i, c := range calls {
+		id := fmt.Sprintf("fc_mock_%d_%d", seq, i)
+		item := map[string]any{"type": "function_call", "id": id, "status": "in_progress", "name": c.Name,
+			"call_id": fmt.Sprintf("call_mock_%d_%d", seq, i), "arguments": ""}
+		e.send("response.output_item.added", map[string]any{"output_index": i, "item": item})
+		e.send("response.function_call_arguments.delta", map[string]any{"output_index": i, "item_id": id, "delta": c.Arguments})
+		e.send("response.function_call_arguments.done", map[string]any{"output_index": i, "item_id": id, "arguments": c.Arguments})
+		done := map[string]any{}
+		for k, v := range item {
+			done[k] = v
+		}
+		done["status"], done["arguments"] = "completed", c.Arguments
+		e.send("response.output_item.done", map[string]any{"output_index": i, "item": done})
+		output = append(output, done)
+	}
+	resp := e.response("completed")
+	resp["output"] = output
+	resp["usage"] = map[string]any{"input_tokens": 30, "input_tokens_details": map[string]any{"cached_tokens": 20},
+		"output_tokens": 7, "output_tokens_details": map[string]any{"reasoning_tokens": 0}, "total_tokens": 37}
+	e.send("response.completed", map[string]any{"response": resp})
 }
 
 // completed 发 response.completed：输出是整段正文，用量固定（输入 30，其中读缓存 20；输出 7，要思考时其中 3 是思考）。
