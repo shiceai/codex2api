@@ -31,6 +31,8 @@ type catalogModel struct {
 	ReasoningLevels []struct {
 		Effort string `json:"effort"`
 	} `json:"supported_reasoning_levels"`
+	// InputModalities 是能收的输入种类，如 ["text","image","audio"]（实抓：只有 gpt-6.3-astra 带 audio）。
+	InputModalities []string `json:"input_modalities"`
 }
 
 // catalog 把目录换成通用的模型列表：按 priority 排（没有的排后面），名字里带 mini 的最便宜，挪到最前面（账号检测
@@ -62,8 +64,14 @@ func (r modelsResponse) catalog() []upstream.Model {
 				efforts = append(efforts, e)
 			}
 		}
+		var inputs []string
+		for _, k := range m.InputModalities {
+			if k = strings.TrimSpace(k); k != "" && !slices.Contains(inputs, k) {
+				inputs = append(inputs, k)
+			}
+		}
 		items = append(items, item{upstream.Model{ID: slug, Name: m.DisplayName, MaxInputTokens: m.ContextWindow, Efforts: efforts,
-			Native: raw}, p})
+			Inputs: inputs, Native: raw}, p})
 	}
 	slices.SortStableFunc(items, func(a, b item) int { return cmp.Compare(a.priority, b.priority) })
 	out := make([]upstream.Model, 0, len(items))

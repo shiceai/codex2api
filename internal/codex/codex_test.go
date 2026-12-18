@@ -132,7 +132,8 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Etag", `W/"m1"`)
 		body := `{"models":[{"slug":"gpt-5.5","display_name":"GPT-5.5","priority":1,"context_window":272000,
-			"supported_reasoning_levels":[{"effort":"low","description":"x"},{"effort":"medium"},{"effort":"high"},{"effort":"xhigh"}]},
+			"supported_reasoning_levels":[{"effort":"low","description":"x"},{"effort":"medium"},{"effort":"high"},{"effort":"xhigh"}],
+			"input_modalities":["text","image","audio"]},
 			{"slug":"gpt-5.5-codex-mini","display_name":"GPT-5.5-Codex-Mini","priority":5},
 			{"slug":"gpt-5.3-codex-spark","display_name":"GPT-5.3-Codex-Spark","priority":3}]}`
 		// 客户端接受 zstd 时按 zstd 压缩回（和上游一样），核对能解开。
@@ -297,7 +298,8 @@ func TestImportWithRefreshToken(t *testing.T) {
 		t.Fatalf("快照不对（额度接口的套餐优先）：%+v", s)
 	}
 	if len(s.Models) != 3 || s.Models[0].ID != "gpt-5.5-codex-mini" || s.Models[1].ID != "gpt-5.5" || s.Models[1].MaxInputTokens != 272000 ||
-		strings.Join(s.Models[1].Efforts, ",") != "low,medium,high,xhigh" || s.Models[0].Efforts != nil {
+		strings.Join(s.Models[1].Efforts, ",") != "low,medium,high,xhigh" || s.Models[0].Efforts != nil ||
+		!s.Models[1].Accepts("audio") || s.Models[0].Inputs != nil {
 		t.Fatalf("目录不对：%+v", s.Models)
 	}
 	if n := gjson.GetBytes(s.Models[0].Native, "display_name").String(); n != "GPT-5.5-Codex-Mini" ||
