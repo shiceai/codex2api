@@ -10,14 +10,20 @@ export function fmtTime(ms: number): string {
 
 // 格式化相对时间。不到 1 分钟是"刚刚"：时间是服务器记的，浏览器时钟可能慢几秒，差值会是负数。
 export function fmtAgo(ms: number): string {
-  if (!ms) return '从未'
+  const { n, unit } = agoParts(ms)
+  return n == null ? unit : `${n} ${unit}`
+}
+
+// 相对时间拆成数字和单位（"12" 和 "分钟前"），给数字和单位分开排版的地方用；"刚刚""从未"没有数字。
+export function agoParts(ms: number): { n: number | null; unit: string } {
+  if (!ms) return { n: null, unit: '从未' }
   const s = Math.floor((Date.now() - ms) / 1000)
-  if (s < 60) return '刚刚'
+  if (s < 60) return { n: null, unit: '刚刚' }
   const m = Math.floor(s / 60)
-  if (m < 60) return `${m} 分钟前`
+  if (m < 60) return { n: m, unit: '分钟前' }
   const h = Math.floor(m / 60)
-  if (h < 24) return `${h} 小时前`
-  return `${Math.floor(h / 24)} 天前`
+  if (h < 24) return { n: h, unit: '小时前' }
+  return { n: Math.floor(h / 24), unit: '天前' }
 }
 
 // 格式化计数：千位分隔。

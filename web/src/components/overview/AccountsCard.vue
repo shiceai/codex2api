@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import type { AccountUsage, PoolStatus } from '@/api/client'
-import { fmtAgo, fmtDuration, fmtNum, fmtTokens } from '@/lib/utils'
+import { agoParts, fmtDuration, fmtNum, fmtTokens } from '@/lib/utils'
 import { fmtRateValue, fmtTokRate } from '@/lib/usage'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -155,9 +155,13 @@ const initialOf = (a: AccountUsage) => (a.name || '#').trim().charAt(0).toUpperC
                 <dt class="text-[11px] text-muted-foreground">速率</dt>
                 <dd class="text-sm font-semibold whitespace-nowrap tabular-nums">{{ a.rate_avg == null ? '—' : fmtRateValue(a.rate_avg) }}</dd>
               </div>
+              <!-- 中文在同字号下比数字显大，只加粗数字，单位按标签的样式写；"刚刚"没有数字，常规字重 -->
               <div>
                 <dt class="text-[11px] text-muted-foreground">最近</dt>
-                <dd class="text-sm font-semibold whitespace-nowrap">{{ fmtAgo(a.last_at) }}</dd>
+                <dd v-if="agoParts(a.last_at).n == null" class="text-[13px] whitespace-nowrap">{{ agoParts(a.last_at).unit }}</dd>
+                <dd v-else class="whitespace-nowrap">
+                  <span class="text-sm font-semibold tabular-nums">{{ agoParts(a.last_at).n }}</span><span class="ml-0.5 text-[11px] text-muted-foreground">{{ agoParts(a.last_at).unit }}</span>
+                </dd>
               </div>
             </dl>
           </li>
