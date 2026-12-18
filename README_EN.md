@@ -55,7 +55,8 @@ ships with an admin console. It belongs to the same family as [AGY2API](https://
 
 - **OpenAI Responses**: `/v1/responses` (streaming and non-streaming), also over WebSocket (the Codex CLI's
   `supports_websockets`) with prewarming and incremental continuation; the Codex CLI can read the gateway's model catalog
-  (`model_catalog_url`) and runs each model with the upstream's own capabilities
+  (`model_catalog_url`) and runs each model with the upstream's own capabilities; OpenAI video understanding works too (the
+  `video_read` tool, with the caller reading the video and returning frames and audio)
 - **Chat Completions and Anthropic Messages**: converted to Responses for the upstream, with tool use, images, files, thinking and
   structured output; Anthropic effort and thinking budgets map to the upstream's reasoning levels, thinking blocks round-trip with
   their signatures, and `count_tokens` is available; in multi-turn conversations the gateway restores the previous turns' reasoning

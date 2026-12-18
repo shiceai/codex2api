@@ -17,7 +17,8 @@
   - `POST /v1/chat/completions`：流式和非流式。
 - **OpenAI Responses**：Codex 和用 Responses 接口的客户端（Base URL 填接口地址加 `/v1`），见
   [OpenAI Responses](#openai-responses)。
-  - `POST /v1/responses`：流式和非流式，只支持无状态的用法（每轮带上完整对话）。
+  - `POST /v1/responses`：流式和非流式，只支持无状态的用法（每轮带上完整对话）；支持视频理解的客户端读取，见
+    [视频理解](#视频理解)。
   - `GET /v1/responses`：升级成 WebSocket，一条连接上逐个发请求，见[客户端经 WebSocket 连接](#客户端经-websocket-连接)。
 - **OpenAI Images**：生图和改图，Codex CLI 的生图工具和 OpenAI SDK 的 `images` 接口，见 [OpenAI Images](#openai-images)。
   - `POST /v1/images/generations`：生图。
@@ -208,6 +209,22 @@ Responses 是上游的格式，请求体基本原样发出，只按 Codex 的要
   不改。Chat、Anthropic 接口的客户端不上报，不受影响。
 - **轮次状态**：上游在响应头 `x-codex-turn-state` 里给的轮次状态回给客户端，Codex 在同一轮的下一个请求里带回来时转给
   上游；这一轮中途换了账号时不转给新账号。经 WebSocket 连接的客户端收到的是 `codex.response.metadata` 事件。
+
+### 视频理解
+
+OpenAI 的视频理解（`video_read` 工具）支持客户端读取（`execution: "client"`），写法同官方指南：请求带
+`{"type":"video_read","execution":"client"}` 工具，用户消息里放 `{"type":"input_video_reference","execution":"client",
+"video_id":"…"}`；模型回 `video_metadata_call`、`video_read_call`，客户端读视频后交回 `video_metadata_call_output`（时长、
+宽高、帧率、有没有音频）和 `video_read_call_output`（画面是 JPEG 或 PNG 数据 URL，音频是 WAV 数据 URL），直到模型作答。
+上游没有这个工具，网关把它转成函数调用，结果转回规范的样子：
+
+- 非流式、流式和 WebSocket 都支持；能和别的工具一起用，一个请求里可以有多个视频。
+- 所有模型都能看画面（官方只开放 GPT-6.3 Astra）；模型目录声明能收音频的模型（现在是 `gpt-6.3-astra`）才能要音频，
+  别的模型收到的音频换成一句说明。
+- 函数名 `video_metadata`、`video_read` 留给视频读取，客户端自己的函数用这两个名字时回 400。
+- 历史里的读取调用由网关换回上游的原始输出，上游能增量续接，每轮只发新增的画面。交回的画面和音频计入 32 MiB 的请求体
+  上限：每轮发完整对话的客户端每轮都要重发之前的画面，读长视频时建议用 WebSocket，并让模型降低帧率和尺寸。
+- 不支持服务端读取（`execution: "server"`，视频经 Files API 上传），这样的请求原样发给上游，上游回 400。
 
 ## OpenAI Images
 

@@ -34,7 +34,8 @@ type UsageDetail struct {
 	Transport *UsageTransport `json:"transport,omitempty"`
 	// ReasoningRemoved 是上游从输入里删掉的推理条目数，按原因（如 model_mismatch），没删时为空。
 	ReasoningRemoved map[string]int64 `json:"reasoning_removed,omitempty"`
-	// Replayed 是 Chat、Anthropic 入站把历史里几条回复换回了上游当时的原始输出（带着推理），没换时为 0。
+	// Replayed 是 Chat、Anthropic 入站（和 Responses 入站的视频读取）把历史里几条回复换回了上游当时的原始输出（带着推理），
+	// 没换时为 0。
 	Replayed int `json:"replayed,omitempty"`
 	// Image 是生图、改图请求的参数和结果，别的请求为空。
 	Image *UsageImage `json:"image,omitempty"`
