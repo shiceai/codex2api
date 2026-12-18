@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/shiceai/codex2api/internal/outbound"
@@ -135,12 +136,20 @@ type Model struct {
 	MaxOutputTokens int    `json:"max_output_tokens,omitempty"`
 	// Efforts 是模型支持的推理强度档位，按从低到高排；上游没给时为空。入站转换把客户端要的强度换成模型支持的档位时用。
 	Efforts []string `json:"efforts,omitempty"`
+	// Inputs 是模型能收的输入种类（如 text、image、audio）；上游没给时为空，当作不知道。入站转换决定能不能把音频交给
+	// 模型时用（见 Accepts）。
+	Inputs []string `json:"inputs,omitempty"`
 	// Native 是这个模型在 Codex 模型目录格式（官方 Codex CLI 取的模型目录 {"models":[…]} 里的一项）里的原样对象：
 	// 上游的目录就是这个格式时由适配给出，官方 Codex CLI 来取模型目录时原样转出（CLI 按它定模型的能力、提示词等）；
 	// 给不出时为空。它不随目录存进 JSON：按内容另存一份（同样的对象只存一份，见 NativeID），号池加载时取回。
 	Native json.RawMessage `json:"-"`
 	// NativeID 是 Native 的内容标识（见 NativeKey），目录存库时由 MarshalModels 填上，号池按它取回 Native。
 	NativeID string `json:"native,omitempty"`
+}
+
+// Accepts 报告模型能不能收 kind 这种输入（见 Inputs）；上游没给时为 false。
+func (m Model) Accepts(kind string) bool {
+	return slices.Contains(m.Inputs, kind)
 }
 
 // Op 是请求的种类。
