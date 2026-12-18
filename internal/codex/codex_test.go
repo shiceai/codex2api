@@ -438,8 +438,9 @@ func TestSend(t *testing.T) {
 	if tools, _ := json.Marshal(b["tools"]); string(tools) != `[{"type":"web_search"}]` {
 		t.Errorf("搜索工具应改名：%s", tools)
 	}
-	if meta, _ := b["client_metadata"].(map[string]any); meta["x-codex-installation-id"] != "inst-1" || meta["k"] != "v" {
-		t.Errorf("client_metadata 应带安装身份：%v", meta)
+	if meta, _ := b["client_metadata"].(map[string]any); meta["x-codex-installation-id"] != "inst-1" || meta["k"] != "v" ||
+		meta["originator"] != clientOriginator {
+		t.Errorf("client_metadata 应带安装身份和 originator：%v", meta)
 	}
 	if !strings.Contains(string(call.Sent), `"input_text"`) || !strings.Contains(string(call.Sent), `你好 <b>`) {
 		t.Errorf("Sent 应是未压缩、不转义 HTML 的请求体：%s", call.Sent)

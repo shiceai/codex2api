@@ -23,7 +23,8 @@ var droppedFields = []string{
 //   - 回放的 reasoning 条目去掉 status，带加密内容时去掉明文 content；
 //   - 去掉不收的字段（droppedFields）、stream_options.include_usage 和不起作用的空配置；
 //   - 联网搜索工具 web_search_preview 改名 web_search；
-//   - prompt_cache_key 和 client_metadata 里的会话类标识按账号映射，client_metadata 写上账号的安装身份（见 session.go）；
+//   - prompt_cache_key 和 client_metadata 里的会话类标识按账号映射，client_metadata 写上账号的安装身份（见 session.go）
+//     和 originator（同 Originator 头，覆盖客户端写的；实抓 0.179.0 起带）；
 //   - 正式请求（不是预热）没带 access_programs、账号目录里这个模型（native）声明了 cyber 的 standard 时补上
 //     {"cyber":"standard"}，同官方 CLI（实抓：目录的 available_access_programs.cyber 是 ["standard"]，正式请求带这一项）；
 //   - tz 不为空时，user 消息里环境信息的时区换成 tz（见 rewriteTimezone）；
@@ -100,6 +101,7 @@ func prepareBody(raw []byte, model, installationID string, native json.RawMessag
 		meta = map[string]any{}
 	}
 	scopeClientMetadata(meta, installationID, stripGit)
+	meta["originator"] = clientOriginator
 	body["client_metadata"] = meta
 	if key, _ := body["prompt_cache_key"].(string); key != "" {
 		body["prompt_cache_key"] = scopedCacheKey(installationID, key)

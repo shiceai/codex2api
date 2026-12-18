@@ -143,7 +143,7 @@ func TestSendForwardsClientHeaders(t *testing.T) {
 	} {
 		in.Set(k, v)
 	}
-	body := `{"input":"hi","prompt_cache_key":"` + testSession + `","client_metadata":{"session_id":"` + testSession +
+	body := `{"input":"hi","prompt_cache_key":"` + testSession + `","client_metadata":{"originator":"Codex Desktop","session_id":"` + testSession +
 		`","turn_id":"` + testTurn + `","x-codex-installation-id":"client-inst","x-codex-window-id":"` + testSession + `:0",` +
 		`"x-codex-turn-metadata":"{\"session_id\":\"` + testSession + `\",\"turn_id\":\"` + testTurn + `\"}"}}`
 	c := &credential{AccessToken: "at-1", AccountID: "acct-1", InstallationID: "inst-1"}
@@ -171,7 +171,8 @@ func TestSendForwardsClientHeaders(t *testing.T) {
 	b := f.lastBody
 	meta, _ := b["client_metadata"].(map[string]any)
 	if b["prompt_cache_key"] != s || meta["session_id"] != s || meta["turn_id"] != testTurn || meta["x-codex-installation-id"] != "inst-1" ||
-		meta["x-codex-window-id"] != s+":0" || meta["x-codex-turn-metadata"] != `{"session_id":"`+s+`","turn_id":"`+testTurn+`"}` {
+		meta["x-codex-window-id"] != s+":0" || meta["x-codex-turn-metadata"] != `{"session_id":"`+s+`","turn_id":"`+testTurn+`"}` ||
+		meta["originator"] != clientOriginator {
 		t.Errorf("请求体映射不对：prompt_cache_key=%v client_metadata=%v", b["prompt_cache_key"], meta)
 	}
 
