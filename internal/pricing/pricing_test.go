@@ -122,6 +122,12 @@ func TestParseOpenAI(t *testing.T) {
 	if p := byModel(entries)["gpt-6.1-sol"].Price; err != nil || p.Ultrafast != nil {
 		t.Fatalf("list: %v %+v", err, p.Ultrafast)
 	}
+	// 新的阈值写法（2026-12-18 起）。
+	entries, _, err = parseOpenAI([]byte(strings.ReplaceAll(full, sentence,
+		"For models and service tiers with **Long** rates, use **Short** for requests with up to 300,000 input tokens, including cached input.")))
+	if p := byModel(entries)["gpt-6-luna"].Price; err != nil || p.Standard == nil || p.Standard.Long == nil || p.Standard.Long.Threshold != 300_000 {
+		t.Fatalf("new threshold: %v %+v", err, p.Standard)
+	}
 	// 早先的阈值写法。
 	entries, _, err = parseOpenAI([]byte(strings.ReplaceAll(full, sentence, "Short context: ≤256K input tokens.")))
 	if p := byModel(entries)["gpt-6-luna"].Price; err != nil || p.Standard == nil || p.Standard.Long == nil || p.Standard.Long.Threshold != 256_000 {
