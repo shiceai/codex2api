@@ -16,7 +16,7 @@ COPY web/ ./
 # 产物输出到 ../internal/server/webdist（见 vite.config.ts），下一阶段嵌进二进制。
 RUN pnpm build
 
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
