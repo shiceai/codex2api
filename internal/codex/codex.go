@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -38,7 +39,12 @@ const (
 // 客户端身份（originator、UA、TLS 指纹）按画像定，见 profile.go。客户端版本只用请求形态核对过的（见 version.go）。
 
 const (
-	// refreshMargin 是 access token 离过期不到这么久时提前刷新（同执行层的令牌缓存）。
+	// refreshLead 是 access token（有效期约 10 天）到期前多久开始续期。官方 CLI 到期前 5 分钟才刷新，这里提前一天：
+	// refresh token 已经作废时，还有一天可以重新授权，账号不会当场断掉。
+	refreshLead = 24 * time.Hour
+	// refreshRetry 是提前续期遇到临时故障（连不上、上游出错）后多久再试。
+	refreshRetry = time.Hour
+	// refreshMargin 是 access token 离过期不到这么久时不再用它：必须刷新，失败就取不到令牌。
 	refreshMargin = 5 * time.Minute
 	// controlBodyLimit 是控制面响应（令牌、模型目录、额度）读取的上限。
 	controlBodyLimit = 4 << 20
@@ -151,8 +157,9 @@ func (a *Adapter) Import(ctx context.Context, hc *http.Client, raw, settings str
 	return &upstream.Imported{Identity: c.identity(), Credential: c.encode(), Hint: c.hint(), Snapshot: snap}, nil
 }
 
-// Token 返回 access token：离过期还早时直接给，快过期、已过期或 force 时用 refresh token 刷新（三个令牌各自轮换，
-// 没给的沿用旧的），返回新凭据。没有 refresh token 的账号令牌过期后不能续期，按凭据失效处理。
+// Token 返回 access token：离过期还早时直接给，到了续期时间（见 credential.renewAt）、已过期或 force 时用 refresh token
+// 刷新（三个令牌各自轮换，没给的沿用旧的），返回新凭据。提前续期失败时原来的令牌照用，附上原因：refresh token 失效的到快过期
+// 时才再试，临时故障隔 refreshRetry 再试；账号被停用的直接报错。没有 refresh token 的账号令牌过期后不能续期，按凭据失效处理。
 func (a *Adapter) Token(ctx context.Context, hc *http.Client, acc upstream.Account, force bool) (upstream.Token, error) {
 	c, err := parseCredential(acc.Credential)
 	if err != nil {
@@ -160,9 +167,10 @@ func (a *Adapter) Token(ctx context.Context, hc *http.Client, acc upstream.Accou
 	}
 	exp := expiry(c.AccessToken)
 	now := a.clock()
-	fresh := c.AccessToken != "" && (exp.IsZero() || exp.Sub(now) > refreshMargin)
-	if !force && fresh {
-		return upstream.Token{Access: c.AccessToken, Expires: exp}, nil
+	usable := c.AccessToken != "" && (exp.IsZero() || exp.Sub(now) > refreshMargin)
+	renew := c.renewAt(exp)
+	if !force && usable && (renew.IsZero() || now.Before(renew)) {
+		return upstream.Token{Access: c.AccessToken, Expires: exp, RenewAt: renew}, nil
 	}
 	if c.RefreshToken == "" {
 		if !force && c.AccessToken != "" && exp.After(now) {
@@ -180,9 +188,19 @@ func (a *Adapter) Token(ctx context.Context, hc *http.Client, acc upstream.Accou
 		reason = refreshUnauthorized
 	}
 	if err := a.refresh(ctx, hc, c, a.profileFor(acc), reason); err != nil {
-		return upstream.Token{}, err
+		var f *upstream.Failure
+		refused := errors.As(err, &f)
+		if force || !usable || refused && f.Kind == upstream.KindTOSViolation {
+			return upstream.Token{}, err
+		}
+		retry := exp.Add(-refreshMargin)
+		if next := now.Add(refreshRetry); next.Before(retry) && !(refused && f.Kind == upstream.KindUnauthorized) {
+			retry = next
+		}
+		return upstream.Token{Access: c.AccessToken, Expires: exp, RenewAt: retry, RenewErr: err}, nil
 	}
-	return upstream.Token{Access: c.AccessToken, Expires: expiry(c.AccessToken), Credential: c.encode()}, nil
+	exp = expiry(c.AccessToken)
+	return upstream.Token{Access: c.AccessToken, Expires: exp, RenewAt: c.renewAt(exp), Credential: c.encode()}, nil
 }
 
 // Refresh 取模型目录和（或）额度。邮箱、套餐取自凭据，额度接口给了套餐时以它为准。

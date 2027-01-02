@@ -68,7 +68,7 @@ ships with an admin console. It belongs to the same family as [AGY2API](https://
 
 - **Accounts**: add an account by signing in with ChatGPT in the admin console (and re-authorize later), or paste `auth.json`,
   tokens or account files exported from other gateways to import in bulk, binding the proxies named in those files; tokens are
-  refreshed before they expire
+  renewed a day before they expire
 - **Client profiles and session identifiers**: the profile is the official CLI on Linux, Windows or macOS (which sets the TLS
   handshake and `User-Agent`), with a default that can be overridden per account; session identifiers are replaced with
   per-account values, so accounts in the pool are not linked through a shared session

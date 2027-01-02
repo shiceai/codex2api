@@ -44,7 +44,8 @@ type fakeBackend struct {
 	t           *testing.T
 	mu          sync.Mutex
 	refreshes   int
-	refreshErr  string // 非空时刷新回 400，error.code 是它
+	refreshErr  string // 非空时刷新回 400，error.code 是它，refreshMsg 非空时是错误说明
+	refreshMsg  string
 	rt          string // 当前有效的 refresh token
 	newAccess   string
 	lastHeader  http.Header
@@ -104,8 +105,12 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if code == "" {
 				code = "refresh_token_reused"
 			}
+			msg := f.refreshMsg
+			if msg == "" {
+				msg = "bad refresh token " + req["refresh_token"]
+			}
 			w.WriteHeader(http.StatusBadRequest)
-			_, _ = io.WriteString(w, `{"error":{"code":"`+code+`","message":"bad refresh token `+req["refresh_token"]+`"}}`)
+			_, _ = io.WriteString(w, `{"error":{"code":"`+code+`","message":"`+msg+`"}}`)
 			return
 		}
 		f.rt = "rt-new"
@@ -336,17 +341,17 @@ func TestImportRejectsExpiredAccessOnly(t *testing.T) {
 	}
 }
 
-// 令牌还早不刷新；快过期时刷新并轮换；refresh token 被重复使用是凭据失效；没有 refresh token 时 force 也是凭据失效。
+// 令牌还早不刷新；force 时刷新并轮换；refresh token 被重复使用是凭据失效；没有 refresh token 时 force 也是凭据失效。
 func TestTokenRefresh(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	f := &fakeBackend{rt: "rt-1"}
 	f.newAccess = accessToken(t, now.Add(10*24*time.Hour), "plus")
 	a, hc := newTestAdapter(t, f, now)
-	fresh := &credential{AccessToken: accessToken(t, now.Add(time.Hour), "plus"), RefreshToken: "rt-1", AccountID: "acct-1", InstallationID: "inst"}
+	fresh := &credential{AccessToken: accessToken(t, now.Add(25*time.Hour), "plus"), RefreshToken: "rt-1", AccountID: "acct-1", InstallationID: "inst"}
 	acc := upstream.Account{ID: 1, Credential: fresh.encode()}
 
 	tok, err := a.Token(context.Background(), hc, acc, false)
-	if err != nil || tok.Access != fresh.AccessToken || tok.Credential != "" || f.refreshes != 0 {
+	if err != nil || tok.Access != fresh.AccessToken || tok.Credential != "" || f.refreshes != 0 || !tok.RenewAt.Equal(now.Add(time.Hour)) {
 		t.Fatalf("令牌还早，不该刷新：%+v %v refreshes=%d", tok, err, f.refreshes)
 	}
 	tok, err = a.Token(context.Background(), hc, acc, true)
@@ -379,6 +384,55 @@ func TestTokenRefresh(t *testing.T) {
 	_, err = a.Token(context.Background(), hc, upstream.Account{Credential: (&credential{RefreshToken: "rt-x", AccountID: "a"}).encode()}, true)
 	if !errors.As(err, &uf) || uf.Kind != upstream.KindServerError {
 		t.Fatalf("其它刷新失败稍后再试，不停用：%v", err)
+	}
+}
+
+// 到期前一天续期：成功时轮换，下次续期按新令牌算；失败时原来的令牌照用并说明原因，refresh token 作废的到快过期才再试，
+// 临时故障过一小时再试；账号被停用、或令牌马上过期时直接报错。令牌有效期不到一天时，刚刷新过的不再提前刷新。
+func TestTokenRenewsEarly(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	token := func(f *fakeBackend, left time.Duration, refreshedAt time.Time) (upstream.Token, string, error) {
+		t.Helper()
+		f.rt = "rt-1"
+		a, hc := newTestAdapter(t, f, now)
+		c := &credential{AccessToken: accessToken(t, now.Add(left), "plus"), RefreshToken: "rt-1", AccountID: "acct-1"}
+		if !refreshedAt.IsZero() {
+			c.RefreshedAt = refreshedAt.UnixMilli()
+		}
+		tok, err := a.Token(context.Background(), hc, upstream.Account{Credential: c.encode()}, false)
+		return tok, c.AccessToken, err
+	}
+
+	f := &fakeBackend{newAccess: accessToken(t, now.Add(10*24*time.Hour), "plus")}
+	tok, _, err := token(f, 23*time.Hour, now.Add(-9*24*time.Hour))
+	if err != nil || f.refreshes != 1 || tok.Access != f.newAccess || tok.Credential == "" || tok.RenewErr != nil || !tok.RenewAt.Equal(now.Add(9*24*time.Hour)) {
+		t.Fatalf("到期前一天应续期：%+v %v refreshes=%d", tok, err, f.refreshes)
+	}
+
+	for code, retry := range map[string]time.Time{
+		"refresh_token_invalidated": now.Add(23*time.Hour - refreshMargin),
+		"server_error":              now.Add(refreshRetry),
+	} {
+		tok, old, err := token(&fakeBackend{refreshErr: code}, 23*time.Hour, time.Time{})
+		if err != nil || tok.Access != old || tok.Credential != "" || tok.RenewErr == nil || !tok.RenewAt.Equal(retry) {
+			t.Fatalf("%s：原来的令牌应照用、%v 再试：%+v %v", code, retry, tok, err)
+		}
+	}
+	if tok, _, err := token(&fakeBackend{refreshErr: "server_error"}, 30*time.Minute, time.Time{}); err != nil || !tok.RenewAt.Equal(now.Add(30*time.Minute-refreshMargin)) {
+		t.Fatalf("再试不应晚于快过期：%+v %v", tok, err)
+	}
+	if _, _, err := token(&fakeBackend{refreshErr: "refresh_token_invalidated"}, time.Minute, time.Time{}); err == nil {
+		t.Fatal("令牌马上过期、又刷新不了时应报错")
+	}
+	var uf *upstream.Failure
+	if _, _, err := token(&fakeBackend{refreshErr: "invalid_grant", refreshMsg: "Your account has been deactivated"}, 23*time.Hour, time.Time{}); !errors.As(err, &uf) || uf.Kind != upstream.KindTOSViolation {
+		t.Fatalf("账号被停用应直接报错：%v", err)
+	}
+
+	f = &fakeBackend{}
+	tok, old, err := token(f, 50*time.Minute, now.Add(-10*time.Minute))
+	if err != nil || f.refreshes != 0 || tok.Access != old || !tok.RenewAt.Equal(now.Add(45*time.Minute)) {
+		t.Fatalf("有效期很短的令牌刚刷新过，不应再提前刷新：%+v %v refreshes=%d", tok, err, f.refreshes)
 	}
 }
 

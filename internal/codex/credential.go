@@ -179,6 +179,24 @@ func expiry(jwt string) time.Time {
 	return time.Time{}
 }
 
+// renewAt 返回该用 refresh token 续期的时间：到期（exp）前 refreshLead。离上次刷新不到 refreshLead 时往后推，最晚到期前
+// refreshMargin：上游给的令牌有效期很短时，不会每次取令牌都去刷新。不知道到期时间、没有 refresh token 时为零值。
+func (c *credential) renewAt(exp time.Time) time.Time {
+	if exp.IsZero() || c.RefreshToken == "" {
+		return time.Time{}
+	}
+	at, last := exp.Add(-refreshLead), exp.Add(-refreshMargin)
+	if c.RefreshedAt > 0 {
+		if t := time.UnixMilli(c.RefreshedAt).Add(refreshLead); t.After(at) {
+			at = t
+		}
+	}
+	if at.After(last) {
+		return last
+	}
+	return at
+}
+
 // importedTokens 是从粘贴的凭据里取出的令牌。installation 是凭据里带的安装身份（登录添加时换令牌的结果里有），
 // 没有时导入生成一个。
 type importedTokens struct {
