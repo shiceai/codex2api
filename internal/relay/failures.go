@@ -128,8 +128,8 @@ func (r *Relay) FailureKinds(sources ...string) []string {
 }
 
 // 请求没发到上游就失败（代理拒绝连接、握手被重置、连接超时，或经代理、直连到上游的 TLS 握手超时）多半是偶发的，上游
-// 也没收到请求、不会计量：同一请求里账号第一次这样失败时不暂停，等 unsentRetryDelay 再选一次，这个账号仍可选中；
-// 再失败时，代理故障暂停这个账号 proxyPause，其余换号。暂停让代理恢复后很快能重新用上，也不至于每个请求都先撞一次。
+// 也没收到请求、不会计量：先不暂停账号，每次等 unsentRetryDelay 在同一账号上重试，最多 Policy.ConnectRetries 次；
+// 还失败时，代理故障暂停这个账号 proxyPause，其余换号。暂停让代理恢复后很快能重新用上，也不至于每个请求都先撞一次。
 const (
 	unsentRetryDelay = time.Second
 	proxyPause       = time.Minute

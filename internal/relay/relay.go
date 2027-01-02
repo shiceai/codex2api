@@ -534,7 +534,7 @@ func (r *Relay) check(ctx context.Context, req Request, start time.Time) *Error 
 //
 // 非 2xx 按 decide 分类：限流、5xx、容量不足冷却后换号重试，最多 Policy.MaxAttempts 次；
 // 403 和请求本身的错误（4xx）不换号，改写后返回；凭据失效、账号被封的账号会被停用。连接失败也换号，
-// 请求没发到上游（连不上代理或上游、TLS 握手失败）时这个账号还能再选中一次（见 unsentRetryDelay）。
+// 请求没发到上游（连不上代理或上游、TLS 握手失败）时先在同一账号上重试（见 Policy.ConnectRetries）。
 // 流式先读到第一个事件才返回、非流式读完整个事件流才返回（见 firstFrame），这之前的错误也按上面的规则换号。
 // 请求的模型按各账号目录找，没有账号的目录里有时先刷新目录，仍不行返回 404。生图、改图只派给能生图的账号（见 need），
 // 读完上游的整个响应才返回，之前的读取失败也换号；没有能生图的账号时返回 403。
@@ -602,12 +602,13 @@ func (r *Relay) generate(ctx context.Context, req Request, cfg *runtimeConfig, t
 	// lastUpstream 是最近一次换号重试前的上游失败，最终失败时据此补记一条用量。
 	var lastUpstream *call
 	var lastErr upstream.Failure
-	// unsent 记这次请求里没把请求发到上游过的账号：第一次不暂停、仍可选中，再失败才暂停或换号（见 unsentRetryDelay）。
-	unsent := map[int64]bool{}
+	// unsent 记各账号在这次请求里因没把请求发到上游重试了几次，满 Policy.ConnectRetries 后才暂停或换号。
+	unsent := map[int64]int{}
 	// reauthed 记这次请求里因上游拒绝访问令牌而强制刷新过的账号：每个账号只刷新重试一次。
 	reauthed := map[int64]bool{}
-	// held 非 nil 时下一轮沿用这个账号（同号退避重试，见 sameAccountWait；等待期间并发名额不归还），backoffs 记各账号
-	// 在这次请求里同号重试了几次。同号重试不算在 MaxAttempts 里（try 不加），n 是尝试的序号（用量详情、日志用）。
+	// held 非 nil 时下一轮沿用这个账号（没发到上游、令牌刷新后、上游暂时忙的同号重试；等待期间并发名额不归还），
+	// backoffs 记各账号在这次请求里因上游暂时忙重试了几次（见 sameAccountWait）。同号重试不算在 MaxAttempts 里
+	// （try 不加），n 是尝试的序号（用量详情、日志用）。
 	var held *pool.Lease
 	backoffs := map[int64]int{}
 	n := 0
@@ -674,6 +675,26 @@ func (r *Relay) generate(ctx context.Context, req Request, cfg *runtimeConfig, t
 
 		up, err := r.callAccount(ctx, cfg, lease, req)
 		if err != nil {
+			id := lease.Account.ID
+			if ctx.Err() == nil && outbound.IsNotSent(err) && unsent[id] < p.ConnectRetries {
+				// 请求没发到上游（代理或上游偶发连不上、TLS 握手超时）：上游没收到，不计量。不暂停账号，稍等在同一账号上再试。
+				unsent[id]++
+				r.pool.NoteFailure(id)
+				last = &failure{err: err}
+				kind := KindTransport
+				if outbound.IsProxyError(err) {
+					kind = KindProxy
+				}
+				log.WarnContext(ctx, "请求没发到上游，稍后同号重试", "kind", kind, "delay", unsentRetryDelay, "retry", unsent[id], "err", err)
+				tr.add(n, lease, attemptStart, 0, kind, err.Error(), 0)
+				if !sleepCtx(ctx, unsentRetryDelay) {
+					lease.Release()
+					return canceled()
+				}
+				held = lease
+				try--
+				continue
+			}
 			lease.Release()
 			if ctx.Err() != nil {
 				// 客户端断开不是账号的问题：不暂停账号（连代理时被取消也报 proxyconnect），不换号。
@@ -681,7 +702,6 @@ func (r *Relay) generate(ctx context.Context, req Request, cfg *runtimeConfig, t
 				tr.add(n, lease, attemptStart, 0, KindCanceled, err.Error(), 0)
 				return canceled()
 			}
-			id := lease.Account.ID
 			var tf *upstream.Failure
 			if errors.As(err, &tf) {
 				// 取令牌时上游拒绝（凭据失效、账号被停用等）：按上游失败处理这个账号，换号。
@@ -695,20 +715,6 @@ func (r *Relay) generate(ctx context.Context, req Request, cfg *runtimeConfig, t
 			}
 			r.pool.NoteFailure(id)
 			last = &failure{err: err}
-			if outbound.IsNotSent(err) && !unsent[id] {
-				// 请求没发到上游（代理或上游偶发连不上、TLS 握手超时）：上游没收到，不计量。不暂停账号，稍等再选一次，
-				// 这个账号仍可选中（号池只有一个账号时也能重试）。
-				unsent[id] = true
-				delete(tried, id)
-				delayNext = unsentRetryDelay
-				kind := KindTransport
-				if outbound.IsProxyError(err) {
-					kind = KindProxy
-				}
-				log.WarnContext(ctx, "请求没发到上游，稍后重试", "kind", kind, "delay", unsentRetryDelay, "err", err)
-				tr.add(n, lease, attemptStart, 0, kind, err.Error(), 0)
-				continue
-			}
 			kind := r.transportFailure(ctx, id, err)
 			log.WarnContext(ctx, "上游调用失败，换号重试", "kind", kind, "err", err)
 			tr.add(n, lease, attemptStart, 0, kind, err.Error(), 0)
@@ -794,10 +800,10 @@ func (r *Relay) generate(ctx context.Context, req Request, cfg *runtimeConfig, t
 			reauthed[lease.Account.ID] = true
 			rerr := r.forceToken(ctx, lease.Account)
 			if rerr == nil {
-				lease.Release()
-				log.WarnContext(ctx, "上游拒绝了访问令牌，已刷新，重试", "status", ue.Status, "reason", ue.Reason)
+				log.WarnContext(ctx, "上游拒绝了访问令牌，已刷新，同号重试", "status", ue.Status, "reason", ue.Reason)
 				tr.add(n, lease, attemptStart, ue.Status, string(ue.Kind), ue.Message, 0)
-				delete(tried, lease.Account.ID)
+				held = lease
+				try--
 				continue
 			}
 			var rf *upstream.Failure
@@ -1019,8 +1025,8 @@ func (r *Relay) noteNoAccount(model string, groups []int64, err error, readyAt t
 }
 
 // transportFailure 处理没拿到上游响应的失败，返回尝试记录里的分类：代理连不上时暂停这个账号一会儿
-// （换号也许能走别的代理），记 KindProxy；其余记 KindTransport。生成请求里账号第一次没把请求发到上游时不走这里
-// （见 unsentRetryDelay）。
+// （换号也许能走别的代理），记 KindProxy；其余记 KindTransport。生成请求没发到上游、还能同号重试时不走这里
+// （见 Policy.ConnectRetries）。
 func (r *Relay) transportFailure(ctx context.Context, accountID int64, err error) string {
 	if !outbound.IsProxyError(err) {
 		return KindTransport

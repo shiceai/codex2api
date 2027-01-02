@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -88,6 +89,72 @@ func TestUnsentRetriedOnSameAccount(t *testing.T) {
 		if a.Result != KindTransport || a.AccountID != e.ids["a"] {
 			t.Fatalf("两次尝试都应是账号 a 连不上上游：%+v", d.Attempts)
 		}
+	}
+}
+
+// 没发到上游的重试次数按设置，都在同一账号上，不算在"最多尝试"里：只许尝试一次（不换号）时照样重试，用完也不换号；
+// 许换号时重试完再换号。
+func TestConnectRetries(t *testing.T) {
+	for _, c := range []struct {
+		name              string
+		retries, attempts int
+		want              []string
+	}{
+		{"不重试", 0, 1, []string{"a"}},
+		{"不换号时照样重试", 1, 1, []string{"a", "a"}},
+		{"重试两次", 2, 1, []string{"a", "a", "a"}},
+		{"重试完再换号", 1, 2, []string{"a", "a", "b", "b"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t, "a", "b")
+			e.useRuntime("https://" + dropConns(t))
+			p := e.relay.Policy()
+			p.ConnectRetries, p.MaxAttempts = c.retries, c.attempts
+			e.relay.SetPolicy(p)
+			ctx := logx.WithRequestID(context.Background(), "r-retries")
+			if _, err := e.relay.Generate(ctx, Request{Body: reqBody(standard), Model: standard}); err == nil {
+				t.Fatal("一直连不上应失败")
+			}
+			_, d := e.usageByRequest("r-retries")
+			names := map[int64]string{e.ids["a"]: "a", e.ids["b"]: "b"}
+			var got []string
+			for _, a := range d.Attempts {
+				got = append(got, names[a.AccountID])
+			}
+			// 先选到哪个账号由轮询定，只看换号的位置。
+			if len(got) > 0 && got[0] == "b" {
+				for i, k := range got {
+					got[i] = map[string]string{"a": "b", "b": "a"}[k]
+				}
+			}
+			if !slices.Equal(got, c.want) {
+				t.Fatalf("尝试的账号应是 %v，实际 %v", c.want, got)
+			}
+			// 名额都还了：还能照并发上限选到账号。
+			for _, id := range e.ids {
+				if n := e.relay.pool.InFlight(id); n != 0 {
+					t.Fatalf("账号 %d 还占着 %d 个并发名额", id, n)
+				}
+			}
+		})
+	}
+}
+
+// 等着重试时客户端断开：不再重试，按取消记，并发名额归还。
+func TestConnectRetryCanceled(t *testing.T) {
+	e := newEnv(t, "a")
+	e.useRuntime("https://" + dropConns(t))
+	ctx, cancel := context.WithTimeout(logx.WithRequestID(context.Background(), "r-cancel"), unsentRetryDelay/2)
+	defer cancel()
+	if _, err := e.relay.Generate(ctx, Request{Body: reqBody(standard), Model: standard}); err == nil {
+		t.Fatal("客户端断开应失败")
+	}
+	rec, d := e.usageByRequest("r-cancel")
+	if rec.StatusCode != StatusClientClosed || len(d.Attempts) != 1 {
+		t.Fatalf("应按取消记、只尝试一次：status %d attempts %+v", rec.StatusCode, d.Attempts)
+	}
+	if n := e.relay.pool.InFlight(e.ids["a"]); n != 0 {
+		t.Fatalf("还占着 %d 个并发名额", n)
 	}
 }
 

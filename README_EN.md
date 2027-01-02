@@ -72,8 +72,8 @@ ships with an admin console. It belongs to the same family as [AGY2API](https://
 - **Client profiles and session identifiers**: the profile is the official CLI on Linux, Windows or macOS (which sets the TLS
   handshake and `User-Agent`), with a default that can be overridden per account; session identifiers are replaced with
   per-account values, so accounts in the pool are not linked through a shared session
-- **Scheduling**: round robin, smart scoring or reset-first selection, automatic failover, and same-account backoff retries when
-  the upstream is overloaded; accounts close to the limit of a quota window (5-hour, weekly) are avoided, and each window can have
+- **Scheduling**: round robin, smart scoring or reset-first selection, automatic failover, and same-account retries when the
+  upstream is overloaded or unreachable; accounts close to the limit of a quota window (5-hour, weekly) are avoided, and each window can have
   a usage cap; a conversation stays on the same account (recognizes session headers and `prompt_cache_key`, otherwise the opening
   of the conversation; Codex subagents follow their main conversation); a per-account concurrency limit (a default for each plan)
 - **Quota and subscriptions**: shows each account's quota windows and reset times, updated from the quota sent with each

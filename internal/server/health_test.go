@@ -132,7 +132,7 @@ func TestSchedulingSettings(t *testing.T) {
 		got.Defaults.Concurrency != 5 ||
 		got.Defaults.QuotaRefresh != 900 || got.Defaults.LowQuota != 10 || got.Defaults.Strategy != pool.StrategyRoundRobin ||
 		got.Defaults.ResetWindow != pool.ResetWindowLong || got.Defaults.ResetToleranceMinutes != 0 ||
-		!got.Defaults.TimezoneRewrite || got.Defaults.TimezoneDefault != "" {
+		!got.Defaults.TimezoneRewrite || got.Defaults.TimezoneDefault != "" || got.Defaults.ConnectRetries != 1 {
 		t.Fatalf("未配置时应为默认值：%+v", got)
 	}
 
@@ -144,6 +144,8 @@ func TestSchedulingSettings(t *testing.T) {
 		`{"concurrency_plans":{"":5}}`,
 		`{"rate_limit_base":120,"rate_limit_max":60}`,
 		`{"max_attempts":11}`,
+		`{"connect_retries":-1}`,
+		`{"connect_retries":4}`,
 		`{"quota_refresh":60}`,
 		`{"quota_refresh":7201}`,
 		`{"low_quota":51}`,
@@ -161,14 +163,14 @@ func TestSchedulingSettings(t *testing.T) {
 
 	resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil,
 		`{"concurrency":4,"server_error_cooldown":0,"quota_refresh":0,"low_quota":20,"strategy":"smart","timezone_default":"Asia/Tokyo",`+
-			`"reset_window":"short","reset_tolerance_minutes":90}`)
+			`"reset_window":"short","reset_tolerance_minutes":90,"connect_retries":0}`)
 	decode(t, resp, &got)
 	if got.Settings.Concurrency != 4 || len(got.Settings.ConcurrencyPlans) != 0 || got.Settings.ServerErrorCooldown != 0 || got.Settings.MaxAttempts != 3 {
 		t.Fatalf("应只改给出的字段：%+v", got.Settings)
 	}
 	p := svc.relay.Policy()
 	if !reflect.DeepEqual(p.Concurrency, pool.Concurrency{Plans: map[string]int{}, Other: 4}) || p.ServerErrorCooldown != 0 || p.QuotaRefresh != 0 || p.LowQuota != 0.2 || p.Strategy != pool.StrategySmart ||
-		!p.TimezoneRewrite || p.TimezoneDefault != "Asia/Tokyo" ||
+		!p.TimezoneRewrite || p.TimezoneDefault != "Asia/Tokyo" || p.ConnectRetries != 0 ||
 		p.ResetFirst != (pool.ResetFirst{Window: pool.ResetWindowShort, Tolerance: 90 * time.Minute}) {
 		t.Fatalf("修改应立即生效：%+v", p)
 	}

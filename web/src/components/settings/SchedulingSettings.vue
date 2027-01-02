@@ -70,6 +70,7 @@ interface Form {
   resetMaxRemaining: number
   resetLead: number
   rerouteHours: number
+  connectRetries: number
 }
 const MIN = 60
 // browserTz 是浏览器的时区，定时开窗保存时用它。
@@ -161,6 +162,7 @@ function toForm(s: Scheduling): Form {
     resetMaxRemaining: s.reset_credit_max_remaining,
     resetLead: s.reset_credit_lead_minutes,
     rerouteHours: s.reroute_cooldown_hours,
+    connectRetries: s.connect_retries,
   }
 }
 function toApi(f: Form): Scheduling {
@@ -208,6 +210,7 @@ function toApi(f: Form): Scheduling {
     reset_credit_max_remaining: r(f.resetMaxRemaining),
     reset_credit_lead_minutes: r(f.resetLead),
     reroute_cooldown_hours: r(f.rerouteHours),
+    connect_retries: r(f.connectRetries),
   }
 }
 
@@ -253,6 +256,7 @@ const problem = computed(() => {
     [inRange(f.stickyMin, 5, 1440), '会话粘性的闲置失效应在 5～1440 分钟'],
     [inRange(f.resetTolerance, 0, 1440), '重置优先的容差应在 0～1440 分钟'],
     [inRange(f.maxAttempts, 1, 10), '尝试账号数应在 1～10'],
+    [inRange(f.connectRetries, 0, 3), '连不上时重试应在 0～3 次'],
     [inRange(f.cooldownWait, 0, 120), '冷却等待时间应在 0～120 秒'],
     [inRange(f.rlBase, 1, 3600), '瞬时限流的起始冷却应在 1～3600 秒'],
     [inRange(f.rlMax, f.rlBase, 86400), '瞬时限流的冷却上限不能小于起始值，最多 86400 秒'],
@@ -633,11 +637,15 @@ function restoreDefaults() {
           <p>上游给了恢复时间的限流按上游时间冷却；额度耗尽冷却到账号额度重置；账号被上游停用、Key 无效直接停用账号。这些规则固定，不在这里调。</p>
           <p>瞬时限流（上游没给恢复时间）从起始值开始冷却，同一账号连续触发就翻倍，到上限为止。</p>
           <p>账号都在冷却、最早的在等待时间内恢复时，先等它恢复再试，不立即返回 429；等完之后的尝试仍算在最多尝试次数里。</p>
-          <p>连不上账号绑定的代理时，同一账号 1 秒后可以再试一次，再连不上才暂停它 1 分钟、换号；这次重试也算在最多尝试次数里。</p>
+          <p>连不上代理或上游时，请求还没发到上游、不耗额度，每隔 1 秒在同一账号上重试，不算在最多尝试次数里。重试完还连不上：代理的问题暂停这个账号 1 分钟，再按最多尝试次数决定换不换号。一次连接超时最长约 30 秒，重试越多客户端等得越久。</p>
+          <p>请求发出后才断开的不在同一账号重试：上游可能已经开始生成、扣了额度。</p>
           <p>上游把请求换成其他模型（如账号被标记为有风险）时，这次照常返回，账号的这个模型冷却一段时间并发告警；设成 0 只记录和告警。</p>
         </template>
         <SettingRow label="单次请求最多尝试" description="限流、5xx、连不上时换号重试，1 表示不换号" input-id="sched-attempts">
           <UnitInput id="sched-attempts" v-model="form.maxAttempts" unit="次" :min="1" :max="10" />
+        </SettingRow>
+        <SettingRow label="连不上时重试" description="请求没发到上游时同账号重试，0 表示不重试" input-id="sched-connect-retries">
+          <UnitInput id="sched-connect-retries" v-model="form.connectRetries" unit="次" :min="0" :max="3" />
         </SettingRow>
         <SettingRow label="冷却时最多等待" description="快恢复时先等再试，0 表示不等" input-id="sched-cooldown-wait">
           <UnitInput id="sched-cooldown-wait" v-model="form.cooldownWait" unit="秒" :min="0" :max="120" />

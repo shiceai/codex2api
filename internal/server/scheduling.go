@@ -99,6 +99,8 @@ type schedulingView struct {
 	// RerouteCooldownHours 是上游把请求换成别的模型后账号这个模型冷却的小时数（见 relay.Policy.RerouteCooldown），
 	// 0 表示不冷却，旧库里没有时按默认（24）。
 	RerouteCooldownHours int `json:"reroute_cooldown_hours"`
+	// ConnectRetries 是请求没发到上游时同一账号最多重试几次（见 relay.Policy.ConnectRetries），旧库里没有时按默认（1）。
+	ConnectRetries int `json:"connect_retries"`
 
 	// legacy 是升级前按档次（free、pro、ultra）改过的并发上限（和当时的默认值不同的才有）。
 	legacy map[string]int
@@ -177,6 +179,7 @@ func schedulingFromPolicy(p relay.Policy) schedulingView {
 		ResetCreditMaxRemaining: int(math.Round(p.ResetCreditAuto.MaxRemaining * 100)),
 		ResetCreditLeadMinutes:  int(p.ResetCreditAuto.Lead / time.Minute),
 		RerouteCooldownHours:    int(p.RerouteCooldown / time.Hour),
+		ConnectRetries:          p.ConnectRetries,
 	}
 }
 
@@ -231,6 +234,7 @@ func (v schedulingView) policy() relay.Policy {
 		ResetCreditAuto: relay.ResetCreditAuto{Enabled: v.ResetCreditAuto, MaxRemaining: float64(v.ResetCreditMaxRemaining) / 100,
 			Lead: time.Duration(v.ResetCreditLeadMinutes) * time.Minute},
 		RerouteCooldown: time.Duration(v.RerouteCooldownHours) * time.Hour,
+		ConnectRetries:  v.ConnectRetries,
 	}
 }
 
@@ -282,6 +286,7 @@ func (v *schedulingView) UnmarshalJSON(b []byte) error {
 // 太短会误断正常的长思考。会话粘性的闲置失效 5 分钟到 24 小时。上游 WebSocket 建连最多等 15 秒，再长不如直接走 HTTP；
 // 每个账号最多留 64 条空闲连接。
 // 自动用卡的长周期额度阈值最多 50%（再高就是额度还多时就用卡），到期前最多提前一天。换模型后的冷却最多 7 天。
+// 连不上时最多重试 3 次：一次连接超时最长约 30 秒，再多客户端会先超时。
 func (v schedulingView) validate() error {
 	checks := []struct {
 		name     string
@@ -306,6 +311,7 @@ func (v schedulingView) validate() error {
 		{"reset_credit_max_remaining", v.ResetCreditMaxRemaining, 0, 50},
 		{"reset_credit_lead_minutes", v.ResetCreditLeadMinutes, 0, 1440},
 		{"reroute_cooldown_hours", v.RerouteCooldownHours, 0, 168},
+		{"connect_retries", v.ConnectRetries, 0, 3},
 	}
 	for _, c := range checks {
 		if c.val < c.min || c.val > c.max {

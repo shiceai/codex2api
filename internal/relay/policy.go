@@ -16,8 +16,12 @@ type Policy struct {
 	Concurrency pool.Concurrency
 	// SlotWait 是支持该模型的账号并发都满时，等名额的最长时间。
 	SlotWait time.Duration
-	// MaxAttempts 是单次请求最多尝试的次数（同一账号的重试也算一次）。
+	// MaxAttempts 是单次请求最多尝试的次数，1 表示不换号。同号的重试不算在里面：请求没发到上游（见 ConnectRetries）、
+	// 令牌被拒刷新后重发、上游暂时忙的退避重试（见 sameAccountWait）。
 	MaxAttempts int
+	// ConnectRetries 是请求没发到上游（连不上代理或上游、TLS 握手失败）时，在同一账号上最多重试几次（每次请求里每个账号
+	// 分别计），0 表示不重试。上游没收到请求，重试不耗额度，只是多等。
+	ConnectRetries int
 	// CooldownWait 是单次请求最多等冷却的时间：选不到账号、而最早恢复的账号在剩余时间内就能用时，先等到那时再选一轮
 	// （试过的账号也重新参与），不立即返回 429；0 表示不等。等待之后的尝试仍算在 MaxAttempts 里。
 	CooldownWait time.Duration
@@ -87,6 +91,7 @@ func DefaultPolicy() Policy {
 		Concurrency:           pool.Concurrency{Other: pool.DefaultOtherConcurrency},
 		SlotWait:              30 * time.Second,
 		MaxAttempts:           3,
+		ConnectRetries:        1,
 		CooldownWait:          30 * time.Second,
 		RateLimitBase:         60 * time.Second,
 		RateLimitMax:          300 * time.Second,

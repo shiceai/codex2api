@@ -70,7 +70,11 @@ func TestTokenCacheAndForcedRefresh(t *testing.T) {
 		t.Fatalf("轮换后的凭据应落库、账号不停用：%+v %v", acc, err)
 	}
 
-	// 号池里的凭据还是旧的（没重新加载），再次刷新时用的是缓存里最新的。
+	// 号池里的凭据还是旧的（没重新加载），再次刷新时用的是缓存里最新的。刷新后的重发不算在"最多尝试"里，只许尝试
+	// 一次时照样重发。
+	p := e.relay.Policy()
+	p.MaxAttempts = 1
+	e.relay.SetPolicy(p)
 	e.up.Script("a", mockupstream.InvalidToken)
 	if status, _, _, err := e.generate("mock-standard", false); err != nil || status != http.StatusOK {
 		t.Fatalf("第二次刷新重试应成功：%d %v", status, err)

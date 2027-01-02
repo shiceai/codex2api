@@ -864,6 +864,8 @@ export interface Scheduling {
   concurrency: number
   slot_wait: number
   max_attempts: number
+  // connect_retries 是请求没发到上游（连不上代理或上游）时同一账号最多重试几次（0～3），不算在 max_attempts 里。
+  connect_retries: number
   cooldown_wait: number
   rate_limit_base: number
   rate_limit_max: number
