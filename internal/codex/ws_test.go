@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/klauspost/compress/zstd"
 
 	"github.com/shiceai/codex2api/internal/outbound"
 	"github.com/shiceai/codex2api/internal/upstream"
@@ -38,6 +39,10 @@ type wsBackend struct {
 	rejectPrev bool
 	rejectCode string
 	setCookie  string
+	// strict 为真时和上游一样拒绝认不出的推理条目（见 reasoningError），HTTP 和 WebSocket 都是；postBodies 是收到的
+	// HTTP 请求体。
+	strict     bool
+	postBodies []map[string]any
 	// postTurnState 非空时 HTTP 的回复带上这个轮次状态。
 	postTurnState string
 	// served 非空时 HTTP 的回复和握手响应带 openai-model；servedEvent 非空时元数据事件的 headers 里带。
@@ -55,8 +60,28 @@ func (f *wsBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		f.mu.Lock()
 		f.posts = append(f.posts, r.Header.Clone())
-		ts, served := f.postTurnState, f.served
+		ts, served, strict := f.postTurnState, f.served, f.strict
 		f.mu.Unlock()
+		if strict {
+			var body map[string]any
+			zr, err := zstd.NewReader(r.Body)
+			if err != nil {
+				f.t.Error(err)
+				return
+			}
+			defer zr.Close()
+			if err := json.NewDecoder(zr).Decode(&body); err != nil {
+				f.t.Errorf("请求体不是 zstd 压缩的 JSON：%v", err)
+			}
+			f.mu.Lock()
+			f.postBodies = append(f.postBodies, body)
+			f.mu.Unlock()
+			if status, e := reasoningError(body); status != 0 {
+				w.WriteHeader(status)
+				_, _ = io.WriteString(w, `{"error":`+e+`}`)
+				return
+			}
+		}
 		if ts != "" {
 			w.Header().Set(headerTurnState, ts)
 		}
@@ -107,6 +132,10 @@ func (f *wsBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.frames = append(f.frames, frame)
 		n := len(f.frames)
 		drop, limit, rejectPrev, rejectCode, servedEvent := f.drop, f.limit, f.rejectPrev, f.rejectCode, f.servedEvent
+		badStatus, badError := 0, ""
+		if f.strict {
+			badStatus, badError = reasoningError(frame)
+		}
 		f.mu.Unlock()
 		if rejectCode == "" {
 			rejectCode = "previous_response_not_found"
@@ -123,6 +152,8 @@ func (f *wsBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case drop:
 			return
+		case badStatus != 0:
+			events = []string{fmt.Sprintf(`{"type":"error","status":%d,"error":%s}`, badStatus, badError)}
 		case limit:
 			events = []string{`{"type":"error","status":400,"error":{"type":"invalid_request_error","code":"websocket_connection_limit_reached","message":"limit"}}`}
 		case rejectPrev && frame["previous_response_id"] != nil:

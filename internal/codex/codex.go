@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -271,7 +272,8 @@ func (a *Adapter) getJSON(ctx context.Context, hc *http.Client, u string, header
 // Send 按 Codex 的要求改写请求体（见 prepareBody）后发出：允许 WebSocket 且认得出对话时先试 WebSocket（见
 // sendWS），没发出去的走 HTTP（zstd 压缩、SSE），预热走不了 WebSocket 时网关自己回（见 prewarmCall）。客户端请求头
 // 里 Codex 协议的部分按账号映射后一起发（见 forwardHeaders），上游签发的轮次状态回给客户端（客户端是 WebSocket 时
-// 写成 codex.response.metadata 事件，和上游在 WebSocket 上给的一样）。
+// 写成 codex.response.metadata 事件，和上游在 WebSocket 上给的一样）。req.RepairReasoning 时去掉历史里上游认不出的
+// 推理条目，加密内容被拒时去掉后走 HTTP 重发一次（见 reasoning.go）。
 func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Account, token string, req *upstream.Request) (*upstream.Call, error) {
 	c, err := parseCredential(acc.Credential)
 	if err != nil {
@@ -282,6 +284,24 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Accoun
 	if err != nil {
 		return nil, err
 	}
+	if req.RepairReasoning {
+		if n := dropBareReasoning(prepared); n > 0 {
+			slog.InfoContext(ctx, "去掉了历史里没有加密内容的推理条目", "account_id", acc.ID, "items", n)
+		}
+	}
+	// repair 在加密内容被拒后去掉推理条目，返回要不要重发：只重发一次，没有可去掉的不重发。
+	repaired := !req.RepairReasoning
+	repair := func() bool {
+		if repaired {
+			return false
+		}
+		repaired = true
+		n := dropRejectedReasoning(prepared)
+		if n > 0 {
+			slog.WarnContext(ctx, "上游验证不过历史里的加密推理，去掉后重发", "account_id", acc.ID, "items", n)
+		}
+		return n > 0
+	}
 	h := http.Header{}
 	a.generationHeaders(h, c, a.profileFor(acc), req, prepared, acc.ID)
 	if req.WebSocket && req.Conversation != "" {
@@ -290,35 +310,42 @@ func (a *Adapter) Send(ctx context.Context, hc *http.Client, acc upstream.Accoun
 		if req.Route != nil {
 			wsClient = req.Route.WS
 		}
-		if call, ok, err := a.sendWS(ctx, wsClient, acc, req, prepared, h); ok {
+		if call, ok, err := a.sendWS(ctx, wsClient, acc, req, prepared, h, repair); ok {
 			return call, err
 		}
-	}
-	// 走 WebSocket 时帧另外编码，到这里才编码完整的请求体。
-	sent, err := marshalJSON(prepared)
-	if err != nil {
-		return nil, err
-	}
-	if prepared["generate"] == false {
-		return a.prewarmCall(sent), nil
 	}
 	// CLI 开着 WebSocket 时改走 HTTP 的生成请求带 version，关了 WebSocket 直接走 HTTP 的不带（实抓）。
 	if !req.WebSocket {
 		h.Del("Version")
 	}
-	sent = httpFrame(sent, h)
-	compressed, err := compress(sent)
-	if err != nil {
-		return nil, err
+	var sent []byte
+	var resp *http.Response
+	var conn outbound.ConnInfo
+	for {
+		// 走 WebSocket 时帧另外编码，到这里才编码完整的请求体。
+		if sent, err = marshalJSON(prepared); err != nil {
+			return nil, err
+		}
+		if prepared["generate"] == false {
+			return a.prewarmCall(sent), nil
+		}
+		sent = httpFrame(sent, h)
+		compressed, err := compress(sent)
+		if err != nil {
+			return nil, err
+		}
+		h.Set("Accept", "text/event-stream")
+		h.Set("Content-Type", "application/json")
+		h.Set("Content-Encoding", "zstd")
+		if resp, conn, err = a.postGeneration(ctx, hc, req, compressed, h); err != nil {
+			return nil, err
+		}
+		a.cookies.note(acc.ID, resp.Header, a.clock())
+		if repaired || !encryptedRejected(resp) || !repair() {
+			break
+		}
+		resp.Body.Close()
 	}
-	h.Set("Accept", "text/event-stream")
-	h.Set("Content-Type", "application/json")
-	h.Set("Content-Encoding", "zstd")
-	resp, conn, err := a.postGeneration(ctx, hc, req, compressed, h)
-	if err != nil {
-		return nil, err
-	}
-	a.cookies.note(acc.ID, resp.Header, a.clock())
 	call := &upstream.Call{Status: resp.StatusCode, Proto: resp.Proto, Header: resp.Header, Conn: conn, HeaderAt: time.Now(),
 		RequestID: requestID(resp.Header), Body: resp.Body, Sent: sent, ModelsTag: modelsTag(resp.Header.Get(headerModelsTag)),
 		ServedModel: strings.TrimSpace(resp.Header.Get(headerServedModel))}

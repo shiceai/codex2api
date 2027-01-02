@@ -36,8 +36,8 @@ const (
 
 // sendWS 试着经 WebSocket 发。body 是改写好的请求体（见 prepareBody），帧在它的浅拷贝上拼（见 wsFrame），body 不改；
 // h 是生成请求的请求头。ok 为 false 时这次没发出去（没有可用的连接、帧太大、帧没写完、上游不让在这条连接上开请求、
-// 续接被拒），调用方按 body 改走 HTTP。
-func (a *Adapter) sendWS(ctx context.Context, hc *http.Client, acc upstream.Account, req *upstream.Request, body map[string]any, h http.Header) (call *upstream.Call, ok bool, err error) {
+// 续接被拒），调用方按 body 改走 HTTP。上游验证不过历史里的加密推理时调用 repair，它改好 body、返回 true 时同样改走 HTTP。
+func (a *Adapter) sendWS(ctx context.Context, hc *http.Client, acc upstream.Account, req *upstream.Request, body map[string]any, h http.Header, repair func() bool) (call *upstream.Call, ok bool, err error) {
 	log := slog.With("account_id", acc.ID)
 	hs := h.Clone()
 	hs.Del(headerLite) // WebSocket 上写进 client_metadata（实抓）
@@ -109,9 +109,14 @@ func (a *Adapter) sendWS(ctx context.Context, hc *http.Client, acc upstream.Acco
 			a.ws.discard(conn)
 			log.DebugContext(ctx, "上游不让在这条 WebSocket 连接上再开请求，这次走 HTTP")
 			return nil, false, nil
-		case continued && (typ == "error" || typ == "response.failed"):
+		case typ == "error" || typ == "response.failed":
+			f := a.classifyEvent(m)
+			if f.Reason == encryptedRejectedCode && repair() {
+				a.ws.discard(conn)
+				return nil, false, nil
+			}
 			// 内容被拦、上下文超长和续接无关，带完整历史重发也一样被拒，照常交给执行层。
-			if f := a.classifyEvent(m); f.Kind == upstream.KindClientError && !requestRejected(f.Reason) {
+			if continued && f.Kind == upstream.KindClientError && !requestRejected(f.Reason) {
 				a.ws.discard(conn)
 				log.DebugContext(ctx, "上游拒绝了增量续接，这次带完整历史走 HTTP", "reason", f.Reason)
 				return nil, false, nil
