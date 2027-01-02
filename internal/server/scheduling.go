@@ -101,6 +101,8 @@ type schedulingView struct {
 	RerouteCooldownHours int `json:"reroute_cooldown_hours"`
 	// ConnectRetries 是请求没发到上游时同一账号最多重试几次（见 relay.Policy.ConnectRetries），旧库里没有时按默认（1）。
 	ConnectRetries int `json:"connect_retries"`
+	// RepairReasoning 是去掉历史里上游认不出的推理条目（见 relay.Policy.RepairReasoning），旧库里没有时按默认（开）。
+	RepairReasoning bool `json:"repair_reasoning"`
 
 	// legacy 是升级前按档次（free、pro、ultra）改过的并发上限（和当时的默认值不同的才有）。
 	legacy map[string]int
@@ -180,6 +182,7 @@ func schedulingFromPolicy(p relay.Policy) schedulingView {
 		ResetCreditLeadMinutes:  int(p.ResetCreditAuto.Lead / time.Minute),
 		RerouteCooldownHours:    int(p.RerouteCooldown / time.Hour),
 		ConnectRetries:          p.ConnectRetries,
+		RepairReasoning:         p.RepairReasoning,
 	}
 }
 
@@ -235,6 +238,7 @@ func (v schedulingView) policy() relay.Policy {
 			Lead: time.Duration(v.ResetCreditLeadMinutes) * time.Minute},
 		RerouteCooldown: time.Duration(v.RerouteCooldownHours) * time.Hour,
 		ConnectRetries:  v.ConnectRetries,
+		RepairReasoning: v.RepairReasoning,
 	}
 }
 

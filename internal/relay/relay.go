@@ -1070,7 +1070,8 @@ func (r *Relay) callAccount(ctx context.Context, cfg *runtimeConfig, lease *pool
 			Conversation: req.conversation(), WebSocket: cfg.policy.UpstreamWebSocket,
 			WebSocketWait: cfg.policy.UpstreamWebSocketWait, WebSocketIdle: cfg.policy.UpstreamWebSocketIdle,
 			ClientWebSocket: req.ClientWebSocket, Route: rt,
-			Timezone: requestTimezone(cfg.policy, account.Account), StripWorkspaceGit: cfg.policy.StripWorkspaceGit})
+			Timezone: requestTimezone(cfg.policy, account.Account), StripWorkspaceGit: cfg.policy.StripWorkspaceGit,
+			RepairReasoning: cfg.policy.RepairReasoning})
 	}
 	headerArrived()
 	if err != nil {

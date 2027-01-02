@@ -199,6 +199,9 @@ type Request struct {
 	// StripWorkspaceGit 为 true 时，客户端在请求元数据里上报的工作区 Git 信息（仓库路径、远端地址、最新提交、有没有改动）
 	// 由适配去掉，像客户端不在 Git 仓库里时一样（各上游的客户端写法不同，适配自己认）。生图、改图也用它。
 	StripWorkspaceGit bool
+	// RepairReasoning 为 true 时，历史里上游认不出的推理条目（对话从别处换过来、客户端没存下加密内容等）由适配去掉，
+	// 被拒的重发一次，对话不会因此卡住（哪些认不出由适配定）。代价是模型看不到去掉的旧推理。
+	RepairReasoning bool
 	// Route 是这次出网的出口（含代理和 TLS 指纹）。适配用它走 WebSocket（Route.WS，指纹和 HTTP 不同）、或自己写
 	// HTTP/1.1 请求（Route.PostOrdered，复刻官方的请求头顺序）。通用层没设时为 nil，适配回落到 hc 和 net/http。
 	Route *outbound.Route

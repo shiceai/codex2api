@@ -71,6 +71,7 @@ interface Form {
   resetLead: number
   rerouteHours: number
   connectRetries: number
+  repairReasoning: boolean
 }
 const MIN = 60
 // browserTz 是浏览器的时区，定时开窗保存时用它。
@@ -163,6 +164,7 @@ function toForm(s: Scheduling): Form {
     resetLead: s.reset_credit_lead_minutes,
     rerouteHours: s.reroute_cooldown_hours,
     connectRetries: s.connect_retries,
+    repairReasoning: s.repair_reasoning,
   }
 }
 function toApi(f: Form): Scheduling {
@@ -211,6 +213,7 @@ function toApi(f: Form): Scheduling {
     reset_credit_lead_minutes: r(f.resetLead),
     reroute_cooldown_hours: r(f.rerouteHours),
     connect_retries: r(f.connectRetries),
+    repair_reasoning: f.repairReasoning,
   }
 }
 
@@ -639,6 +642,7 @@ function restoreDefaults() {
           <p>账号都在冷却、最早的在等待时间内恢复时，先等它恢复再试，不立即返回 429；等完之后的尝试仍算在最多尝试次数里。</p>
           <p>连不上代理或上游时，请求还没发到上游、不耗额度，每隔 1 秒在同一账号上重试，不算在最多尝试次数里。重试完还连不上：代理的问题暂停这个账号 1 分钟，再按最多尝试次数决定换不换号。一次连接超时最长约 30 秒，重试越多客户端等得越久。</p>
           <p>请求发出后才断开的不在同一账号重试：上游可能已经开始生成、扣了额度。</p>
+          <p>对话中途换过来源（如别的渠道），或客户端没存下推理的加密内容时，历史里会留下上游认不出的推理条目，之后每一轮都被拒。打开清理后：没有加密内容的发送前去掉，加密内容验证不过的去掉后重发一次。正文和工具调用不动；正常的对话不受影响。</p>
           <p>上游把请求换成其他模型（如账号被标记为有风险）时，这次照常返回，账号的这个模型冷却一段时间并发告警；设成 0 只记录和告警。</p>
         </template>
         <SettingRow label="单次请求最多尝试" description="限流、5xx、连不上时换号重试，1 表示不换号" input-id="sched-attempts">
@@ -646,6 +650,9 @@ function restoreDefaults() {
         </SettingRow>
         <SettingRow label="连不上时重试" description="请求没发到上游时同账号重试，0 表示不重试" input-id="sched-connect-retries">
           <UnitInput id="sched-connect-retries" v-model="form.connectRetries" unit="次" :min="0" :max="3" />
+        </SettingRow>
+        <SettingRow label="清理失效的推理条目" description="避免旧对话一直被拒，会丢掉旧推理" input-id="sched-repair-reasoning">
+          <Switch id="sched-repair-reasoning" v-model="form.repairReasoning" />
         </SettingRow>
         <SettingRow label="冷却时最多等待" description="快恢复时先等再试，0 表示不等" input-id="sched-cooldown-wait">
           <UnitInput id="sched-cooldown-wait" v-model="form.cooldownWait" unit="秒" :min="0" :max="120" />

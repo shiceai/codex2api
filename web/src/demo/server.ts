@@ -740,7 +740,7 @@ const schedulingDefaults: Scheduling = {
   window_open_enabled: false, window_open_cron: [], window_open_model: '', window_open_timezone: '',
   timezone_rewrite: true, timezone_default: '', strip_workspace_git: false,
   reset_credit_auto: false, reset_credit_max_remaining: 0, reset_credit_lead_minutes: 60,
-  reroute_cooldown_hours: 24, connect_retries: 1,
+  reroute_cooldown_hours: 24, connect_retries: 1, repair_reasoning: true,
 }
 let scheduling: Scheduling = { ...schedulingDefaults }
 // 按套餐的默认并发上限（套餐的默认值叠上改过的），和服务端一样没列到的套餐用其他套餐的。

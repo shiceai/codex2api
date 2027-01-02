@@ -348,8 +348,8 @@ func TestUpstreamConversation(t *testing.T) {
 	}
 }
 
-// 去掉工作区 Git 信息：调度设置默认关，打开后交给适配。
-func TestStripWorkspaceGitSetting(t *testing.T) {
+// 去掉工作区 Git 信息（默认关）、清理失效的推理条目（默认开）：按调度设置交给适配。
+func TestAdapterSwitchSettings(t *testing.T) {
 	up := mockupstream.NewServer()
 	svc, _ := newTestServiceWith(t, up)
 	srv := httptest.NewServer(svc.Router())
@@ -369,15 +369,16 @@ func TestStripWorkspaceGitSetting(t *testing.T) {
 		Settings schedulingView `json:"settings"`
 	}
 	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/settings/scheduling", nil, ""), &sched)
-	if sched.Settings.StripWorkspaceGit || send().Get(mockupstream.StripWorkspaceGitHeader) != "" {
-		t.Fatal("默认应关")
+	if got := send(); sched.Settings.StripWorkspaceGit || got.Get(mockupstream.StripWorkspaceGitHeader) != "" ||
+		!sched.Settings.RepairReasoning || got.Get(mockupstream.RepairReasoningHeader) != "1" {
+		t.Fatalf("去掉 Git 信息默认应关、清理推理条目默认应开：%+v %v", sched.Settings, got)
 	}
-	resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil, `{"strip_workspace_git":true}`)
+	resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil, `{"strip_workspace_git":true,"repair_reasoning":false}`)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("保存失败：%d %s", resp.StatusCode, readBody(resp))
 	}
 	resp.Body.Close()
-	if send().Get(mockupstream.StripWorkspaceGitHeader) != "1" {
-		t.Fatal("打开后应交给适配")
+	if got := send(); got.Get(mockupstream.StripWorkspaceGitHeader) != "1" || got.Get(mockupstream.RepairReasoningHeader) != "" {
+		t.Fatalf("改了设置后应按新的交给适配：%v", got)
 	}
 }

@@ -77,6 +77,9 @@ type Policy struct {
 	// StripWorkspaceGit 为 true 时去掉客户端上报的工作区 Git 信息（见 upstream.Request.StripWorkspaceGit）：一个账号给
 	// 多人用时，上游从这里能看出背后是不同的人和仓库。默认关。
 	StripWorkspaceGit bool
+	// RepairReasoning 为 true 时去掉历史里上游认不出的推理条目（见 upstream.Request.RepairReasoning），对话不会因此卡住。
+	// 默认开：这些条目上游一定拒绝，留着只会让之后每一轮都失败。
+	RepairReasoning bool
 	// RerouteCooldown 是上游把请求改派到别的模型（见 upstream.Call.ServedModel）后，这个账号的这个模型冷却多久；
 	// 0 表示不冷却，只记录和告警。默认 24 小时：改派一般是账号被上游标记（如高风险网络活动），短时间内不会解除。
 	RerouteCooldown time.Duration
@@ -111,6 +114,7 @@ func DefaultPolicy() Policy {
 		KeyQueue:              10,
 		KeyQueueWait:          30 * time.Second,
 		TimezoneRewrite:       true,
+		RepairReasoning:       true,
 		ResetCreditAuto:       ResetCreditAuto{Lead: time.Hour},
 		RerouteCooldown:       24 * time.Hour,
 	}

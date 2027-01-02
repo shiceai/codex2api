@@ -915,6 +915,8 @@ export interface Scheduling {
   reset_credit_lead_minutes: number
   // reroute_cooldown_hours 是上游把请求换成别的模型后，账号这个模型冷却的小时数（0～168，0 表示不冷却、只记录告警）。
   reroute_cooldown_hours: number
+  // repair_reasoning 为 true 时去掉历史里上游认不出的推理条目（没有加密内容的、加密内容验证不过的），对话不会因此卡住。
+  repair_reasoning: boolean
 }
 export type StickyMode = 'off' | 'preferred' | 'strict'
 export type Strategy = 'round_robin' | 'smart' | 'reset_first'
