@@ -10,7 +10,8 @@ import (
 // 历史里上游认不出的推理条目（upstream.Request.RepairReasoning）。对话换过来源（别的账号池、别的服务）、或者客户端没把
 // 加密内容存下来时，历史里会留下上游认不出的推理条目，之后每一轮都带着它被拒，对话就此卡住。线上见过的两种：
 //   - 有 ID、没有加密内容：store 为 false 时上游没存条目，按 ID 找不到（404 "Item with id … not found"），带明文内容的
-//     按内容太长拒绝（400 array_above_max_length）。这种一定被拒，发送前就去掉（见 dropBareReasoning）；
+//     按内容太长拒绝（400 array_above_max_length）。真号实测也有不拒绝的（紧挨着函数调用的），但上游不看它，输入 Token 和
+//     去掉后一样。留着没有用处，发送前就去掉（见 dropBareReasoning）；
 //   - 加密内容验证不过（400 invalid_encrypted_content）：要上游说了才知道，被拒后去掉再重发一次（见
 //     dropRejectedReasoning）。
 //
