@@ -35,10 +35,15 @@ var (
 
 const (
 	egressTimeout = 15 * time.Second
-	// egressRecheck 是自动重新测试的间隔：后台每 egressScan 扫一次，超过它没测试的启用代理重新测试。
+	// egressRecheck 是自动重新测试的间隔：后台每 egressScan 扫一次，超过它没测试的启用代理重新测试；上次没通过的每次都测，
+	// 直到恢复。
 	egressRecheck    = 24 * time.Hour
-	egressScan       = time.Hour
+	egressScan       = 5 * time.Minute
 	egressStartDelay = 30 * time.Second
+	// proxyRetestGap 是请求连不上代理时马上测试的最短间隔（同一个代理）：代理坏了时请求会接连撞上，测一次就够。
+	proxyRetestGap = time.Minute
+	// proxyRetestTimeout 是请求连不上代理时测试一次的上限。
+	proxyRetestTimeout = 2 * time.Minute
 )
 
 // proxyClient 返回经代理出网的一次性客户端（自己的连接池，用完 CloseIdleConnections）。流量计到这个代理上（tr）。
@@ -250,8 +255,48 @@ func unwrapURLErr(err error) string {
 	return err.Error()
 }
 
-// startEgressChecks 启动后台测试：启动后 egressStartDelay 先扫一次（停机较久或升级后标成未测试的代理不必等上
-// 一个小时），之后每 egressScan 扫一次，超过 egressRecheck 没测试的启用代理重新测试。
+// proxyRetests 记各代理上次因请求连不上而测试的时间。
+type proxyRetests struct {
+	mu sync.Mutex
+	at map[int64]time.Time
+}
+
+// due 报告代理 id 现在能不能测（离上次满 proxyRetestGap），能测时记下这次。
+func (p *proxyRetests) due(id int64, now time.Time) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if last, ok := p.at[id]; ok && now.Sub(last) < proxyRetestGap {
+		return false
+	}
+	if p.at == nil {
+		p.at = map[int64]time.Time{}
+	}
+	p.at[id] = now
+	return true
+}
+
+// retestProxy 在请求连不上代理时（relay.EventProxyUnreachable）马上测试它，没通过的记下结果并通知（见 checkProxies），
+// 之后由后台每 egressScan 重测到恢复。停用的、已经知道没通过的不测。
+func (s *Service) retestProxy(id int64) {
+	if !s.retests.due(id, time.Now()) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), proxyRetestTimeout)
+	defer cancel()
+	p, err := s.store.GetProxy(ctx, s.enc, id)
+	if err != nil {
+		slog.WarnContext(ctx, "请求连不上代理，读取代理失败，不测试", "proxy_id", id, "err", err)
+		return
+	}
+	if p.Status != store.StatusEnabled || p.CheckError != "" {
+		return
+	}
+	slog.InfoContext(ctx, "请求连不上代理，马上测试", "proxy_id", id, "name", proxyLabel(p))
+	s.checkProxies(ctx, []*store.Proxy{p}, true)
+}
+
+// startEgressChecks 启动后台测试：启动后 egressStartDelay 先扫一次（停机较久或升级后标成未测试的代理马上测），
+// 之后每 egressScan 扫一次。
 func (s *Service) startEgressChecks() {
 	s.bg.Add(1)
 	go func() {
@@ -279,7 +324,7 @@ func (s *Service) startEgressChecks() {
 	}()
 }
 
-// recheckStaleProxies 重新测试超过 egressRecheck 没测试的启用代理。测试了代理时记进运维页的后台任务：
+// recheckStaleProxies 重新测试上次没通过、或超过 egressRecheck 没测试的启用代理。测试了代理时记进运维页的后台任务：
 // 代理本身没通过只写在结果说明里（代理页、体检会提示），读不了代理才算任务失败。
 func (s *Service) recheckStaleProxies() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -294,12 +339,12 @@ func (s *Service) recheckStaleProxies() {
 	cutoff := time.Now().Add(-egressRecheck).UnixMilli()
 	var stale []*store.Proxy
 	for _, p := range proxies {
-		if p.Status == store.StatusEnabled && p.CheckedAt < cutoff {
+		if p.Status == store.StatusEnabled && (p.CheckedAt < cutoff || p.CheckError != "") {
 			stale = append(stale, p)
 		}
 	}
 	if len(stale) > 0 {
-		slog.Info("后台测试代理", "proxies", len(stale))
+		slog.Debug("后台测试代理", "proxies", len(stale))
 		done := task.Begin()
 		note := fmt.Sprintf("测试 %d 个代理", len(stale))
 		if failed := s.checkProxies(ctx, stale, true); failed > 0 {

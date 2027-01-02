@@ -79,15 +79,15 @@ func TestNotifyAdmin(t *testing.T) {
 		} `json:"settings"`
 	}
 	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/settings/notify", nil, ""), &got)
-	if !got.Settings.Events["account_banned"] || got.Settings.Events["proxy_failed"] || got.Settings.Events["new_version"] {
+	if !got.Settings.Events["account_banned"] || !got.Settings.Events["proxy_failed"] || got.Settings.Events["new_version"] {
 		t.Fatalf("默认事件开关不对：%+v", got.Settings)
 	}
 	if resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/notify", nil, `{"timezone":"Mars/Base"}`); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("不认识的时区应返回 400：%d", resp.StatusCode)
 	}
 	decode(t, doReq(t, srv, http.MethodPut, "/api/admin/settings/notify", nil,
-		`{"events":{"proxy_failed":true},"instance":"生产","timezone":"Asia/Shanghai"}`), &got)
-	if !got.Settings.Events["proxy_failed"] || !got.Settings.Events["account_banned"] || got.Settings.Instance != "生产" {
+		`{"events":{"new_version":true},"instance":"生产","timezone":"Asia/Shanghai"}`), &got)
+	if !got.Settings.Events["new_version"] || !got.Settings.Events["account_banned"] || got.Settings.Instance != "生产" {
 		t.Fatalf("应只改给了的事件，其余保持：%+v", got.Settings)
 	}
 

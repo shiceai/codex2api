@@ -108,7 +108,7 @@ func (r *Relay) probe(ctx context.Context, lease *pool.Lease, req Request, tr *t
 			res.Kind, res.Message, res.Disabled = string(tf.Kind), tf.Message, d.disable
 			return res
 		}
-		res.Kind, res.Message = r.transportFailure(ctx, lease.Account.ID, err), err.Error()
+		res.Kind, res.Message = r.transportFailure(ctx, lease.Account, err), err.Error()
 		return res
 	}
 	c := &call{try: 1, started: started, lease: lease, up: up}
@@ -133,7 +133,7 @@ func (r *Relay) probe(ctx context.Context, lease *pool.Lease, req Request, tr *t
 			ue = se.Failure
 		default:
 			up.Body.Close()
-			res.Kind, res.Message = r.transportFailure(ctx, lease.Account.ID, err), err.Error()
+			res.Kind, res.Message = r.transportFailure(ctx, lease.Account, err), err.Error()
 			return res
 		}
 	} else {

@@ -24,7 +24,7 @@ const (
 	EventTokenInvalid  = "token_invalid"  // 账号的凭据失效
 	EventNoAccount     = "no_account"     // 某模型没有可用账号
 	EventPoolPause     = "pool_pause"     // 号池暂停开始、结束
-	EventProxyFailed   = "proxy_failed"   // 代理后台测试失败
+	EventProxyFailed   = "proxy_failed"   // 原来正常的代理没通过后台测试（定时、请求连不上时）
 	EventNewVersion    = "new_version"    // 有新版本
 	EventDiskLow       = "disk_low"       // 数据目录所在磁盘的剩余空间不足
 	EventQuotaAccount  = "quota_account"  // 单个账号最紧的额度窗口用到额度告警线
@@ -42,7 +42,7 @@ var defaultEvents = map[string]bool{
 	EventTokenInvalid:  true,
 	EventNoAccount:     true,
 	EventPoolPause:     true,
-	EventProxyFailed:   false,
+	EventProxyFailed:   true,
 	EventNewVersion:    false,
 	EventDiskLow:       true,
 	// 账号多时逐个通知会很吵，默认只报号池合计。

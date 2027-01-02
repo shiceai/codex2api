@@ -87,6 +87,7 @@ func (e *env) bindProxy(key, url string) {
 func TestProxyBlipRetried(t *testing.T) {
 	e := newEnv(t, "a")
 	e.bindProxy("a", flakySocks(t, 1))
+	events := e.collectEvents()
 	ctx := logx.WithRequestID(context.Background(), "r-proxy-blip")
 	resp, err := e.relay.Generate(ctx, Request{Body: reqBody(standard), Model: standard})
 	if err != nil {
@@ -101,6 +102,9 @@ func TestProxyBlipRetried(t *testing.T) {
 	if rec.StatusCode != http.StatusOK || len(d.Attempts) != 2 || d.Attempts[0].Result != KindProxy ||
 		d.Attempts[1].Result != "success" || d.Attempts[0].AccountID != e.ids["a"] || d.Attempts[1].AccountID != e.ids["a"] {
 		t.Fatalf("应先记一次代理故障、再在同一账号成功：status %d attempts %+v", rec.StatusCode, d.Attempts)
+	}
+	if ev := events.of(EventProxyUnreachable); len(ev) != 1 || ev[0].ProxyID == 0 || ev[0].ProxyID != e.relay.pool.Accounts()[0].ProxyID {
+		t.Fatalf("同号重试的代理故障也应报告是哪个代理：%+v", ev)
 	}
 }
 
@@ -118,6 +122,7 @@ func TestProxyDownReturnsUnavailable(t *testing.T) {
 	dead := "http://" + l.Addr().String()
 	l.Close()
 	e.bindProxy("a", dead)
+	events := e.collectEvents()
 	ctx := logx.WithRequestID(context.Background(), "r-proxy-down")
 	_, err = e.relay.Generate(ctx, Request{Body: reqBody(standard), Model: standard})
 	var re *Error
@@ -126,6 +131,9 @@ func TestProxyDownReturnsUnavailable(t *testing.T) {
 	}
 	if paused := e.relay.Paused(); paused[e.ids["a"]].IsZero() {
 		t.Fatal("连续两次连不上代理应暂停账号")
+	}
+	if ev := events.of(EventProxyUnreachable); len(ev) != 2 {
+		t.Fatalf("两次连不上代理都应报告：%+v", ev)
 	}
 	rec, d := e.usageByRequest("r-proxy-down")
 	if rec.StatusCode != http.StatusServiceUnavailable || d.Error == nil || d.Error.Kind != KindProxy || len(d.Attempts) != 2 {

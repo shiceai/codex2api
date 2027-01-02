@@ -3,10 +3,13 @@ package server
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/shiceai/codex2api/internal/mockupstream"
 	"github.com/shiceai/codex2api/internal/store"
@@ -58,7 +61,7 @@ func TestAccountAlerts(t *testing.T) {
 	}
 }
 
-// 后台测试发现原来正常的代理坏了：通知"代理测试失败"（这个事件默认关，要先打开）；手动测试和一直就坏的代理不通知。
+// 后台测试发现原来正常的代理坏了：通知"代理测试失败"；手动测试和一直就坏的代理不通知。
 func TestProxyFailedAlert(t *testing.T) {
 	testEndpoints(t, http.StatusOK)
 	svc, st := newTestService(t)
@@ -69,9 +72,6 @@ func TestProxyFailedAlert(t *testing.T) {
 	defer hookSrv.Close()
 	if resp := doReq(t, srv, http.MethodPost, "/api/admin/notify/channels", nil, `{"name":"hook","type":"webhook","url":"`+hookSrv.URL+`"}`); resp.StatusCode != http.StatusOK {
 		t.Fatalf("新增渠道失败：%d", resp.StatusCode)
-	}
-	if resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/notify", nil, `{"events":{"proxy_failed":true}}`); resp.StatusCode != http.StatusOK {
-		t.Fatalf("打开代理测试失败的通知：%d %s", resp.StatusCode, readBody(resp))
 	}
 	ctx := context.Background()
 	fwd, _ := testForwardProxy(t)
@@ -106,5 +106,115 @@ func TestProxyFailedAlert(t *testing.T) {
 	titles := hook.waitTitles(t, 1)
 	if len(titles) != 1 || titles[0] != "代理测试失败" || !strings.Contains(fmt.Sprint(hook.bodies[0]), "fwd2") {
 		t.Fatalf("原来正常的代理坏了应通知：%v %v", titles, hook.bodies)
+	}
+}
+
+// 请求连不上代理：马上测试这个代理，记下没通过并通知，接连失败的请求不重复测；之后后台每次扫描都重测没通过的，直到恢复。
+// 停用的代理不测。
+func TestProxyRetestedOnRequestFailure(t *testing.T) {
+	testEndpoints(t, http.StatusOK)
+	svc, st := newTestService(t)
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	hook := &hookServer{}
+	hookSrv := httptest.NewServer(hook)
+	defer hookSrv.Close()
+	if resp := doReq(t, srv, http.MethodPost, "/api/admin/notify/channels", nil, `{"name":"hook","type":"webhook","url":"`+hookSrv.URL+`"}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("新增渠道失败：%d", resp.StatusCode)
+	}
+	// 号池只有这一个号，代理坏了会接着没号可用：关掉那条通知，只看代理的。
+	if resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/notify", nil, `{"events":{"no_account":false}}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("修改通知设置失败：%d", resp.StatusCode)
+	}
+	id := importTestAccount(t, srv, "tok_proxy")
+	auth := map[string]string{"Authorization": "Bearer " + createTestKey(t, srv, `{"name":"k"}`)}
+
+	ctx := context.Background()
+	var used atomic.Int64
+	fwd := httptest.NewServer(forwardHandler(&used))
+	addr := fwd.Listener.Addr().String()
+	p := &store.Proxy{Name: "fwd", URL: fwd.URL}
+	if err := st.CreateProxy(ctx, svc.enc, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetAccountsProxy(ctx, map[int64]int64{id: p.ID}); err != nil {
+		t.Fatal(err)
+	}
+	svc.reloadAccounts(ctx)
+	check := func() *store.Proxy {
+		t.Helper()
+		got, err := st.GetProxy(ctx, svc.enc, p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	svc.recheckStaleProxies() // 没测过的：后台测一次
+	if got := check(); got.CheckedAt == 0 || got.CheckError != "" {
+		t.Fatalf("代理应测试通过：%+v", got)
+	}
+
+	fwd.Close()
+	if resp := doReq(t, srv, http.MethodPost, "/v1/responses", auth, responsesBody("hi")); resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("连不上代理时应返回 503：%d", resp.StatusCode)
+	}
+	titles := hook.waitTitles(t, 1)
+	if len(titles) != 1 || titles[0] != "代理测试失败" || !strings.Contains(fmt.Sprint(hook.bodies[0]), "fwd") {
+		t.Fatalf("应马上测试并通知：%v", titles)
+	}
+	failed := check()
+	for deadline := time.Now().Add(5 * time.Second); failed.CheckError == "" && time.Now().Before(deadline); failed = check() {
+		time.Sleep(20 * time.Millisecond) // 先通知、再记结果
+	}
+	if failed.CheckError == "" {
+		t.Fatal("应记下代理没通过")
+	}
+	forget := func() {
+		svc.retests.mu.Lock()
+		defer svc.retests.mu.Unlock()
+		clear(svc.retests.at)
+	}
+	forget()
+	svc.retestProxy(p.ID)
+	if got := check(); got.CheckedAt != failed.CheckedAt {
+		t.Fatal("已经知道没通过的留给后台重测，不应马上再测")
+	}
+
+	l, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back := httptest.NewUnstartedServer(forwardHandler(&used))
+	back.Listener.Close()
+	back.Listener = l
+	back.Start()
+	defer back.Close()
+	svc.recheckStaleProxies()
+	recovered := check()
+	if recovered.CheckError != "" {
+		t.Fatalf("没通过的代理应重测到恢复：%s", recovered.CheckError)
+	}
+	n := used.Load()
+	svc.recheckStaleProxies()
+	if used.Load() != n {
+		t.Fatal("恢复后不应每次扫描都测")
+	}
+	svc.retestProxy(p.ID)
+	if used.Load() != n {
+		t.Fatal("间隔内不应重复测")
+	}
+	forget()
+	svc.retestProxy(p.ID)
+	if used.Load() == n {
+		t.Fatal("过了间隔，请求连不上时应再测")
+	}
+	n = used.Load()
+	if _, err := st.SetProxiesStatus(ctx, []int64{p.ID}, store.StatusDisabled); err != nil {
+		t.Fatal(err)
+	}
+	forget()
+	svc.retestProxy(p.ID)
+	if used.Load() != n {
+		t.Fatal("停用的代理不应测")
 	}
 }

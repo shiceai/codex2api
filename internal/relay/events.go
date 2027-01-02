@@ -17,12 +17,15 @@ const (
 	EventResetCreditUsed = "reset_credit_used"
 	// EventModelRerouted 是上游把账号的请求改派到了别的模型（见 upstream.Call.ServedModel）。
 	EventModelRerouted = "model_rerouted"
+	// EventProxyUnreachable 是请求连不上账号绑定的代理（每次都发，含同号重试的），服务层据此马上测试代理，限频也在那边。
+	EventProxyUnreachable = "proxy_unreachable"
 )
 
 // Event 是执行层里管理员应该知道的事，由服务层转成告警通知（见 SetEventHandler）。
 type Event struct {
 	Type      string
 	AccountID int64     // 涉及的账号（没有时为 0）
+	ProxyID   int64     // EventProxyUnreachable：连不上的代理
 	Model     string    // 涉及的模型（客户端请求的名字；EventModelRerouted 是发给上游的模型 ID）
 	Served    string    // EventModelRerouted：上游实际用的模型
 	RetryAt   time.Time // EventNoAccount：最早有账号恢复的时间，不知道时为零值

@@ -20,7 +20,7 @@ import (
 
 // 告警通知（"设置 → 通知"）：渠道存在 notify_channels 表（配置加密），哪些事件要通知、实例名称、时区存在
 // settings 的 notify 键。事件来自 relay（账号被上游停用、Key 失效、没号可用、号池暂停）、额度告警（见 quotaalert.go）、
-// 代理后台测试和新版本检查，在这里转成通知消息交给 notify.Dispatcher 后台发送。
+// 代理后台测试（见 egress.go）和新版本检查，在这里转成通知消息交给 notify.Dispatcher 后台发送。
 
 // notifySetting 存在 settings 的 notify 键。
 var notifySetting = jsonSetting[notify.Settings]{
@@ -280,8 +280,12 @@ func (s *Service) onRelayEvent(e relay.Event) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if e.Type == relay.EventQuotaRefreshed {
+		switch e.Type {
+		case relay.EventQuotaRefreshed:
 			s.checkAccountAlerts(ctx)
+			return
+		case relay.EventProxyUnreachable:
+			s.retestProxy(e.ProxyID) // 测试可能比 ctx 久，用自己的时限
 			return
 		}
 		if m, ok := s.relayEventMessage(ctx, e); ok {
@@ -453,6 +457,7 @@ func (s *Service) notifyProxyFailed(p *store.Proxy, reason string) {
 			{Label: "代理", Value: proxyLabel(p)},
 			{Label: "原因", Value: reason},
 			{Label: "影响", Value: "绑定它的账号请求会失败，并暂停调度"},
+			{Label: "处理", Value: "每 5 分钟自动重测，直到恢复"},
 		},
 		Key: fmt.Sprintf("proxy_failed:%d", p.ID), Throttle: proxyThrottle,
 	})

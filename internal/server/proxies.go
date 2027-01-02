@@ -455,6 +455,7 @@ func (s *Service) adminCheckProxies(w http.ResponseWriter, r *http.Request) {
 }
 
 // checkProxies 并发测试代理（出口和延迟）并记下结果；有代理生效的时区变了时重新加载账号（请求按它改写时区）。
+// background 是后台测试（定时、请求连不上代理时）：原来正常的代理没通过时通知，一直没通过的不重复记警告。
 func (s *Service) checkProxies(ctx context.Context, proxies []*store.Proxy, background bool) (failed int) {
 	sem := make(chan struct{}, proxyCheckParallel)
 	var wg sync.WaitGroup
@@ -469,11 +470,17 @@ func (s *Service) checkProxies(ctx context.Context, proxies []*store.Proxy, back
 			c := testProxy(ctx, s.relay.Routes().Traffic(), p.URL, s.pingURL)
 			if c.Error != "" {
 				failures.Add(1)
-				slog.WarnContext(ctx, "代理测试没通过", "proxy_id", p.ID, "name", proxyLabel(p), "err", c.Error)
+				level := slog.LevelWarn
+				if background && p.CheckError != "" {
+					level = slog.LevelDebug
+				}
+				slog.Log(ctx, level, "代理测试没通过", "proxy_id", p.ID, "name", proxyLabel(p), "err", c.Error)
 				// 后台测试发现原来正常的代理坏了：通知（手动测试的结果管理端当场就能看到）。
 				if background && p.CheckedAt > 0 && p.CheckError == "" {
 					s.notifyProxyFailed(p, c.Error)
 				}
+			} else if p.CheckError != "" {
+				slog.InfoContext(ctx, "代理恢复了", "proxy_id", p.ID, "name", proxyLabel(p))
 			}
 			if c.IP != "" && p.EgressIP != "" && p.EgressIP != c.IP {
 				slog.WarnContext(ctx, "代理出口变了", "proxy_id", p.ID, "name", proxyLabel(p), "from", p.EgressIP, "to", c.IP)

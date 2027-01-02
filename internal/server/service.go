@@ -67,6 +67,7 @@ type Service struct {
 	listAliases atomic.Bool
 	// bgStop、bg 控制服务自己的后台任务：代理定时测试（egress.go）、代理流量落库（proxy_traffic.go）、用量记录清理（retention.go）。
 	bgStop   chan struct{}
+	retests  proxyRetests // 请求连不上代理时的测试限频
 	bg       sync.WaitGroup
 	stopOnce sync.Once
 	// trafficIDs 是代理流量落库时地址到代理 ID 的对照（见 proxy_traffic.go）。

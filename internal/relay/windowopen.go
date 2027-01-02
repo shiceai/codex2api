@@ -558,7 +558,7 @@ func (r *Relay) openCall(ctx context.Context, lease *pool.Lease, req Request, re
 			r.applyDecision(ctx, lease.Account, lease.Model, *tf, d, cfg.policy, false)
 			return fmt.Errorf("%s：%s", tf.Kind, tf.Message)
 		}
-		r.transportFailure(ctx, lease.Account.ID, err)
+		r.transportFailure(ctx, lease.Account, err)
 		return err
 	}
 	var ue upstream.Failure
@@ -573,7 +573,7 @@ func (r *Relay) openCall(ctx context.Context, lease *pool.Lease, req Request, re
 		case errors.As(err, &se):
 			ue = se.Failure
 		default:
-			r.transportFailure(ctx, lease.Account.ID, err)
+			r.transportFailure(ctx, lease.Account, err)
 			return err
 		}
 	} else {

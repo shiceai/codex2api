@@ -287,7 +287,7 @@ func TestDispatcher(t *testing.T) {
 	if d.Notify(msg) {
 		t.Fatal("限频时长内同一个键不应再入队")
 	}
-	if d.Notify(Message{Event: EventProxyFailed, Title: "代理测试失败"}) {
+	if d.Notify(Message{Event: EventNewVersion, Title: "有新版本"}) {
 		t.Fatal("默认关着的事件不应入队")
 	}
 	d.SetSettings(Settings{Events: map[string]bool{EventAccountBanned: false}})

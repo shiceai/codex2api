@@ -753,7 +753,7 @@ let retention: RetentionSettings = { enabled: true, days: 90 }
 // 告警通知：演示站不真的发送，发送测试直接算成功。
 const notifyDefaults: NotifySettings = {
   events: {
-    account_banned: true, token_invalid: true, no_account: true, pool_pause: true, proxy_failed: false, new_version: false,
+    account_banned: true, token_invalid: true, no_account: true, pool_pause: true, proxy_failed: true, new_version: false,
     disk_low: true, quota_account: false, quota_pool: true, plan_expiring: true, plan_expired: true, reset_credit: true, model_reroute: true,
   },
   instance: '',

@@ -686,6 +686,7 @@ func (r *Relay) generate(ctx context.Context, req Request, cfg *runtimeConfig, t
 				kind := KindTransport
 				if outbound.IsProxyError(err) {
 					kind = KindProxy
+					r.noteProxyError(lease.Account)
 				}
 				log.WarnContext(ctx, "请求没发到上游，稍后同号重试", "kind", kind, "delay", unsentRetryDelay, "retry", unsent[id], "err", err)
 				tr.add(n, lease, attemptStart, 0, kind, err.Error(), 0)
@@ -717,7 +718,7 @@ func (r *Relay) generate(ctx context.Context, req Request, cfg *runtimeConfig, t
 			}
 			r.pool.NoteFailure(id)
 			last = &failure{err: err}
-			kind := r.transportFailure(ctx, id, err)
+			kind := r.transportFailure(ctx, lease.Account, err)
 			log.WarnContext(ctx, "上游调用失败，换号重试", "kind", kind, "err", err)
 			tr.add(n, lease, attemptStart, 0, kind, err.Error(), 0)
 			continue
@@ -751,7 +752,7 @@ func (r *Relay) generate(ctx context.Context, req Request, cfg *runtimeConfig, t
 				}
 				kind := KindStreamIdle
 				if !errors.Is(err, ErrStreamIdle) {
-					kind = r.transportFailure(ctx, lease.Account.ID, err)
+					kind = r.transportFailure(ctx, lease.Account, err)
 				}
 				r.pool.NoteFailure(lease.Account.ID)
 				log.WarnContext(ctx, "流式第一个事件之前读取失败，换号重试", "kind", kind, "err", err)
@@ -775,7 +776,7 @@ func (r *Relay) generate(ctx context.Context, req Request, cfg *runtimeConfig, t
 					tr.add(n, lease, attemptStart, 0, KindCanceled, err.Error(), 0)
 					return canceled()
 				}
-				kind := r.transportFailure(ctx, lease.Account.ID, err)
+				kind := r.transportFailure(ctx, lease.Account, err)
 				r.pool.NoteFailure(lease.Account.ID)
 				log.WarnContext(ctx, "读取生图结果失败，换号重试", "kind", kind, "err", err)
 				tr.add(n, lease, attemptStart, up.Status, kind, err.Error(), 0)
@@ -1044,15 +1045,23 @@ func (r *Relay) noteNoAccount(model string, groups []int64, err error, readyAt t
 }
 
 // transportFailure 处理没拿到上游响应的失败，返回尝试记录里的分类：代理连不上时暂停这个账号一会儿
-// （换号也许能走别的代理），记 KindProxy；其余记 KindTransport。生成请求没发到上游、还能同号重试时不走这里
+// （换号也许能走别的代理），发出事件，记 KindProxy；其余记 KindTransport。生成请求没发到上游、还能同号重试时不走这里
 // （见 Policy.ConnectRetries）。
-func (r *Relay) transportFailure(ctx context.Context, accountID int64, err error) string {
+func (r *Relay) transportFailure(ctx context.Context, a *pool.Account, err error) string {
 	if !outbound.IsProxyError(err) {
 		return KindTransport
 	}
-	r.pool.Pause(accountID, time.Now().Add(proxyPause))
-	slog.WarnContext(ctx, "账号的代理连不上，暂停调度", "account_id", accountID, "pause", proxyPause)
+	r.pool.Pause(a.ID, time.Now().Add(proxyPause))
+	slog.WarnContext(ctx, "账号的代理连不上，暂停调度", "account_id", a.ID, "pause", proxyPause)
+	r.noteProxyError(a)
 	return KindProxy
+}
+
+// noteProxyError 在请求连不上账号绑定的代理时发出事件，服务层据此马上测试这个代理。没绑代理的（走全局代理）没有可测的。
+func (r *Relay) noteProxyError(a *pool.Account) {
+	if a.ProxyID != 0 {
+		r.emit(Event{Type: EventProxyUnreachable, AccountID: a.ID, ProxyID: a.ProxyID})
+	}
 }
 
 // callAccount 用选中的账号调用上游一次（经账号的出口取令牌、发请求），返回上游响应。
