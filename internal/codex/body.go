@@ -9,11 +9,12 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-// droppedFields 是 Codex 后端不收的请求字段：采样参数、输出上限、缓存保留时长和 OpenAI 平台的账号字段，带上会被
-// 400 拒绝。未实抓核对。
+// droppedFields 是 Codex 后端不收的请求字段：采样参数、输出上限、工具调用次数上限、缓存保留时长和 OpenAI 平台的账号字段，
+// 带上会被 400 拒绝。未实抓核对；max_tool_calls 真号核对过（400 "Unsupported parameter"），官方 CLI 的请求体里也没有。
 var droppedFields = []string{
 	"max_output_tokens", "max_completion_tokens", "max_tokens", "temperature", "top_p", "frequency_penalty",
 	"presence_penalty", "prompt_cache_retention", "chat_template_kwargs", "user", "metadata", "safety_identifier",
+	"max_tool_calls",
 }
 
 // prepareBody 把客户端的 Responses 请求体改成 Codex 后端收的样子（未实抓核对）：

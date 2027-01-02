@@ -172,7 +172,8 @@
 
 Responses 是上游的格式，请求体基本原样发出，只按 Codex 的要求改写：
 
-- 去掉上游不收的字段（`max_output_tokens`、`temperature`、`top_p`、`user`、`metadata` 等），没写 `store` 时补 `false`；
+- 去掉上游不收的字段（`max_output_tokens`、`max_tool_calls`、`temperature`、`top_p`、`user`、`metadata` 等），这些限制和
+  设置不生效；没写 `store` 时补 `false`；
   字符串 `input` 展开成一条用户消息，`system` 角色的消息改成 `developer`；联网搜索工具的旧名字 `web_search_preview`
   改成 `web_search`。账号的模型目录声明了 `cyber` 的 `standard` 时，正式请求没带 `access_programs` 的补上
   `{"cyber":"standard"}`（官方 CLI 也带这一项）；客户端带了的照旧，预热请求不补。

@@ -443,7 +443,7 @@ func TestSend(t *testing.T) {
 	f := &fakeBackend{}
 	a, hc := newTestAdapter(t, f, now)
 	c := &credential{AccessToken: "at-1", AccountID: "acct-1", InstallationID: "inst-1"}
-	body := `{"model":"alias","input":"你好 <b>","max_output_tokens":10,"temperature":0.2,"top_p":1,"service_tier":"priority",
+	body := `{"model":"alias","input":"你好 <b>","max_output_tokens":10,"max_tool_calls":3,"temperature":0.2,"top_p":1,"service_tier":"priority",
 		"tools":[{"type":"web_search_preview"}],"stream_options":{"include_usage":true},"client_metadata":{"k":"v"}}`
 	call, err := a.Send(context.Background(), hc, upstream.Account{Credential: c.encode()}, "at-live", &upstream.Request{Model: "gpt-5.5", Body: []byte(body)})
 	if err != nil || call.Status != http.StatusOK || call.Stream == nil {
@@ -474,7 +474,7 @@ func TestSend(t *testing.T) {
 	if b["model"] != "gpt-5.5" || b["stream"] != true || b["store"] != false {
 		t.Fatalf("请求体基本字段不对：%v", b)
 	}
-	for _, k := range []string{"max_output_tokens", "temperature", "top_p", "stream_options", "instructions"} {
+	for _, k := range []string{"max_output_tokens", "max_tool_calls", "temperature", "top_p", "stream_options", "instructions"} {
 		if _, ok := b[k]; ok {
 			t.Errorf("应去掉 %s：%v", k, b)
 		}
