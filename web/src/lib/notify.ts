@@ -25,7 +25,7 @@ export const channelTypeOrder: NotifyChannelType[] = ['webhook', 'dingtalk', 'fe
 // 可通知的事件和一行说明（只写频率、附带什么，名称已说明是什么）。
 export const notifyEvents: { key: NotifyEvent; label: string; description: string }[] = [
   { key: 'account_banned', label: '账号被上游停用', description: '账号已自动停用' },
-  { key: 'token_invalid', label: '账号凭据失效', description: '账号已自动停用' },
+  { key: 'token_invalid', label: '账号凭据失效', description: '账号已自动停用，或令牌续期失败' },
   { key: 'no_account', label: '没有可用账号', description: '同一模型 1 小时最多一次' },
   { key: 'pool_pause', label: '号池暂停和恢复', description: '开了封禁保护时' },
   { key: 'proxy_failed', label: '代理测试失败', description: '请求连不上代理，或后台测试没通过' },

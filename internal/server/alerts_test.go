@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -12,7 +13,10 @@ import (
 	"time"
 
 	"github.com/shiceai/codex2api/internal/mockupstream"
+	"github.com/shiceai/codex2api/internal/notify"
+	"github.com/shiceai/codex2api/internal/relay"
 	"github.com/shiceai/codex2api/internal/store"
+	"github.com/shiceai/codex2api/internal/upstream"
 )
 
 // 告警从触发到通知：上游说凭据无效时停用账号、通知"凭据已失效"（邮箱打码）；号池里只有这一个号时，同一个请求
@@ -216,5 +220,28 @@ func TestProxyRetestedOnRequestFailure(t *testing.T) {
 	svc.retestProxy(p.ID)
 	if used.Load() != n {
 		t.Fatal("停用的代理不应测")
+	}
+}
+
+// 令牌提前续期失败的通知：refresh token 作废的提示在到期前处理；连不上的说明会自动重试，不带错误原文（里面可能有代理地址）。
+func TestTokenRenewFailedAlert(t *testing.T) {
+	svc, _ := newTestService(t)
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	id := importTestAccount(t, srv, "tok_renew")
+	until := time.Now().Add(20 * time.Hour)
+	refused := upstream.NewFailure(http.StatusUnauthorized, upstream.KindUnauthorized, "refresh token 已作废，要重新登录", nil)
+	for _, c := range []struct {
+		err       error
+		want, not string
+	}{
+		{&refused, "请在到期前", "重试"},
+		{errors.New("socks connect 10.1.2.3:1080: refused"), "每小时自动重试", "10.1.2.3"},
+	} {
+		m, ok := svc.relayEventMessage(t.Context(), relay.Event{Type: relay.EventTokenRenewFailed, AccountID: id, Until: until, Err: c.err})
+		text := fmt.Sprint(m.Fields)
+		if !ok || m.Event != notify.EventTokenInvalid || m.Title != "账号令牌续期失败" || !strings.Contains(text, c.want) || strings.Contains(text, c.not) {
+			t.Fatalf("通知不对：%+v", m)
+		}
 	}
 }

@@ -21,7 +21,7 @@ import (
 // 事件类型，也是设置里各事件开关的键。
 const (
 	EventAccountBanned = "account_banned" // 账号被上游停用
-	EventTokenInvalid  = "token_invalid"  // 账号的凭据失效
+	EventTokenInvalid  = "token_invalid"  // 账号的凭据失效，或令牌提前续期失败
 	EventNoAccount     = "no_account"     // 某模型没有可用账号
 	EventPoolPause     = "pool_pause"     // 号池暂停开始、结束
 	EventProxyFailed   = "proxy_failed"   // 原来正常的代理没通过后台测试（定时、请求连不上时）

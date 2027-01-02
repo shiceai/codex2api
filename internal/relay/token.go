@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	// tokenMargin 是缓存的访问令牌离过期不到这么久时，重新向适配要（适配决定要不要刷新）。
+	// tokenMargin 是缓存的访问令牌离过期不到这么久时，重新向适配要（适配决定要不要刷新）。适配给了 RenewAt 的按它。
 	tokenMargin = 5 * time.Minute
 	// tokenTimeout 是一次取令牌（可能向上游刷新）的上限。取令牌不随请求取消：刷新请求发出去后上游已经轮换了
 	// 凭据，中途丢掉响应会让账号只剩作废的旧凭据。
@@ -33,7 +33,7 @@ type tokenEntry struct {
 	base       string
 	credential string
 	access     string
-	expires    time.Time
+	renew      time.Time // 在此之前用缓存的，零值时一直用
 }
 
 func newTokenCache() *tokenCache {
@@ -52,15 +52,15 @@ func (c *tokenCache) entry(id int64) *tokenEntry {
 }
 
 // token 返回账号调用上游用的访问令牌：缓存的还能用时直接给，否则（或 force，上游拒绝了缓存的令牌）经适配取，
-// 适配刷新后凭据轮换时把新凭据落库。上游拒绝时返回 *upstream.Failure。
+// 适配刷新后凭据轮换时把新凭据落库。上游拒绝时返回 *upstream.Failure；提前续期失败、原来的令牌还能用时照常用，只告警。
 func (r *Relay) token(ctx context.Context, hc *http.Client, acc upstream.Account, force bool) (string, error) {
 	e := r.tokens.entry(acc.ID)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if acc.Credential != e.base && acc.Credential != e.credential {
-		e.base, e.credential, e.access, e.expires = acc.Credential, acc.Credential, "", time.Time{}
+		e.base, e.credential, e.access, e.renew = acc.Credential, acc.Credential, "", time.Time{}
 	}
-	if !force && e.access != "" && (e.expires.IsZero() || time.Until(e.expires) > tokenMargin) {
+	if !force && e.access != "" && (e.renew.IsZero() || time.Now().Before(e.renew)) {
 		return e.access, nil
 	}
 	tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tokenTimeout)
@@ -79,7 +79,14 @@ func (r *Relay) token(ctx context.Context, hc *http.Client, acc upstream.Account
 		}
 		e.credential = tok.Credential
 	}
-	e.access, e.expires = tok.Access, tok.Expires
+	e.access, e.renew = tok.Access, tok.RenewAt
+	if e.renew.IsZero() && !tok.Expires.IsZero() {
+		e.renew = tok.Expires.Add(-tokenMargin)
+	}
+	if tok.RenewErr != nil {
+		slog.WarnContext(ctx, "账号令牌提前续期失败，到期前照常使用", "account_id", acc.ID, "expires", tok.Expires, "retry_at", e.renew, "err", tok.RenewErr)
+		r.emit(Event{Type: EventTokenRenewFailed, AccountID: acc.ID, Until: tok.Expires, Err: tok.RenewErr})
+	}
 	return tok.Access, nil
 }
 

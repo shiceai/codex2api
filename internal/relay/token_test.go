@@ -97,3 +97,55 @@ func TestTokenCacheAndForcedRefresh(t *testing.T) {
 		t.Fatalf("凭据换了应重新取令牌：%v", calls)
 	}
 }
+
+// renewingUpstream 取令牌时按 tok 回，记下次数。
+type renewingUpstream struct {
+	*mockupstream.Adapter
+	tok   upstream.Token
+	calls int
+}
+
+func (u *renewingUpstream) Token(context.Context, *http.Client, upstream.Account, bool) (upstream.Token, error) {
+	u.calls++
+	return u.tok, nil
+}
+
+// 适配说提前续期失败、原来的令牌还能用：请求照常成功，不停用账号，发一次事件；到适配给的时间之前一直用缓存的令牌，
+// 到了才再去取。
+func TestTokenRenewFailure(t *testing.T) {
+	e := newEnv(t, "a")
+	events := e.collectEvents()
+	expires := time.Now().Add(20 * time.Hour)
+	f := upstream.NewFailure(http.StatusUnauthorized, upstream.KindUnauthorized, "refresh token 已作废", nil)
+	up := &renewingUpstream{Adapter: &mockupstream.Adapter{Base: e.base},
+		tok: upstream.Token{Access: "a", Expires: expires, RenewAt: time.Now().Add(time.Hour), RenewErr: &f}}
+	e.relay.up = up
+	send := func() {
+		t.Helper()
+		if status, _, _, err := e.generate(standard, false); err != nil || status != http.StatusOK {
+			t.Fatalf("令牌还能用，请求应成功：%d %v", status, err)
+		}
+	}
+	send()
+	send()
+	if up.calls != 1 {
+		t.Fatalf("没到再试的时间不应再取令牌：%d 次", up.calls)
+	}
+	ev := events.of(EventTokenRenewFailed)
+	if len(ev) != 1 || ev[0].AccountID != e.ids["a"] || !ev[0].Until.Equal(expires) || ev[0].Err == nil {
+		t.Fatalf("应发一次续期失败：%+v", ev)
+	}
+	if a, err := e.store.GetAccount(context.Background(), e.enc, e.ids["a"]); err != nil || a.Status != store.StatusEnabled {
+		t.Fatalf("不应停用账号：%+v %v", a, err)
+	}
+
+	up.tok = upstream.Token{Access: "a", Expires: expires, RenewAt: time.Now().Add(time.Hour)}
+	entry := e.relay.tokens.entry(e.ids["a"])
+	entry.mu.Lock()
+	entry.renew = time.Now().Add(-time.Second)
+	entry.mu.Unlock()
+	send()
+	if up.calls != 2 || len(events.of(EventTokenRenewFailed)) != 1 {
+		t.Fatalf("到了时间应再续期：%d 次", up.calls)
+	}
+}

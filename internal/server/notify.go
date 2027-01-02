@@ -322,6 +322,29 @@ func (s *Service) relayEventMessage(ctx context.Context, e relay.Event) (notify.
 			},
 			Key: key(e.Type, e.AccountID), Throttle: accountThrottle,
 		}, true
+	case relay.EventTokenRenewFailed:
+		account, _ := s.notifyAccount(ctx, e.AccountID)
+		// 只写上游给的说明：连接错误里可能有代理地址。
+		reason, how := "连不上上游", "到期前照常使用，每小时自动重试"
+		if f := (*upstream.Failure)(nil); errors.As(e.Err, &f) {
+			reason = f.Message
+			if f.Kind == upstream.KindUnauthorized {
+				how = "到期前照常使用，到期后自动停用；请在到期前重新导入有效的凭据"
+				if _, ok := s.relay.Upstream().(upstream.Authorizer); ok {
+					how = "到期前照常使用，到期后自动停用；请在到期前重新授权"
+				}
+			}
+		}
+		return notify.Message{
+			Event: notify.EventTokenInvalid, Title: "账号令牌续期失败", At: e.At,
+			Fields: []notify.Field{
+				{Label: "账号", Value: account},
+				{Label: "原因", Value: reason},
+				{Label: "到期时间", Time: e.Until},
+				{Label: "处理", Value: how},
+			},
+			Key: key(e.Type, e.AccountID), Throttle: accountThrottle,
+		}, true
 	case relay.EventNoAccount:
 		recovery := notify.Field{Label: "最早恢复", Time: e.RetryAt}
 		if e.RetryAt.IsZero() {

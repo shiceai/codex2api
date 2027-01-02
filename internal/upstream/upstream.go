@@ -52,8 +52,12 @@ type Token struct {
 	// Access 是访问令牌，Expires 是它的过期时间（不知道时为零值，通用层按需缓存）。
 	Access  string
 	Expires time.Time
+	// RenewAt 是通用层下次该来取令牌的时间，在此之前一直用缓存的；零值按快过期时来取。适配想提前续期时给。
+	RenewAt time.Time
 	// Credential 非空时是刷新后的新凭据（令牌轮换），通用层要落库。
 	Credential string
+	// RenewErr 非 nil 时提前续期失败了，Access 是原来的、到 Expires 之前还能用：通用层照常使用并告警。上游拒绝时是 *Failure。
+	RenewErr error
 }
 
 // Imported 是一次导入的结果。
