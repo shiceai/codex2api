@@ -5,7 +5,7 @@ import "time"
 // 值得告警的事件类型（见 Event）。
 const (
 	EventAccountBanned = "account_banned" // 账号被上游停用（suspended）
-	EventTokenInvalid  = "token_invalid"  // 账号因 API Key 无效被停用
+	EventTokenInvalid  = "token_invalid"  // 账号因凭据无效或已失效被停用（请求或后台刷新发现）
 	EventNoAccount     = "no_account"     // 请求的模型没有可用账号（都在冷却、暂停或已停用，不含并发满）
 	EventPoolPaused    = "pool_paused"    // 封禁后全池暂停开始
 	EventPoolResumed   = "pool_resumed"   // 全池暂停结束（到时或管理端手动恢复）

@@ -82,7 +82,7 @@ func TestRefreshQuotas(t *testing.T) {
 func TestRefreshQuotasFailureWaitsInterval(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t, "a")
-	e.up.FailControl("a", mockupstream.InvalidToken)
+	e.up.FailControl("a", http.StatusInternalServerError)
 	task := ops.NewTasks().Add("quota_refresh")
 	q := newQuotaRefresher()
 	q.task = task
@@ -92,6 +92,87 @@ func TestRefreshQuotasFailureWaitsInterval(t *testing.T) {
 	}
 	if v := task.View(); v.Runs != 1 || v.Streak != 1 || !strings.Contains(v.LastError, "失败") {
 		t.Fatalf("task after failure: %+v", v)
+	}
+	if a, err := e.store.GetAccount(ctx, e.enc, e.ids["a"]); err != nil || a.Status != store.StatusEnabled {
+		t.Fatalf("上游出错不应停用账号：%+v %v", a, err)
+	}
+}
+
+// 后台刷新时上游明确拒绝：凭据失效的马上停用并告警，不等请求撞上；发现账号被封时照样停用、按设置暂停全池，这一轮剩下的
+// 账号不再碰上游。
+func TestRefreshQuotasDisablesRefused(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, "a", "b", "c")
+	events := e.collectEvents()
+	e.enableTOSPause(time.Hour)
+	e.up.FailControl("a", mockupstream.InvalidToken)
+	e.up.FailControl("b", mockupstream.Banned)
+	e.relay.refreshQuotas(ctx, newQuotaRefresher())
+
+	for key, reason := range map[string]string{"a": ReasonUnauthorized, "b": ReasonSuspended} {
+		if a, err := e.store.GetAccount(ctx, e.enc, e.ids[key]); err != nil || a.Status != store.StatusDisabled || a.DisabledReason != reason {
+			t.Fatalf("账号 %s 应以 %q 停用：%+v %v", key, reason, a, err)
+		}
+	}
+	if ev := events.of(EventTokenInvalid); len(ev) != 1 || ev[0].AccountID != e.ids["a"] {
+		t.Fatalf("应发一次凭据失效：%+v", ev)
+	}
+	if ev := events.of(EventAccountBanned); len(ev) != 1 || ev[0].AccountID != e.ids["b"] || e.relay.PoolPause() == nil {
+		t.Fatalf("应发一次封禁并暂停号池：%+v", ev)
+	}
+	if _, control := e.up.Calls("c"); control != 0 {
+		t.Fatalf("全池暂停后不应再碰上游，实际 %d 次", control)
+	}
+	if accounts := e.relay.pool.Accounts(); len(accounts) != 1 || accounts[0].ID != e.ids["c"] {
+		t.Fatalf("停用的账号应离开号池：%d 个", len(accounts))
+	}
+}
+
+// healingUpstream 强制刷新令牌时调用 heal：模拟缓存的令牌作废、刷新后恢复正常。
+type healingUpstream struct {
+	*mockupstream.Adapter
+	heal func()
+}
+
+func (u healingUpstream) Token(ctx context.Context, hc *http.Client, acc upstream.Account, force bool) (upstream.Token, error) {
+	if force {
+		u.heal()
+	}
+	return u.Adapter.Token(ctx, hc, acc, false)
+}
+
+// 查额度时上游拒绝了缓存的令牌：先强制刷新再查一次，成功就不停用。
+func TestRefreshQuotaReauthorizes(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, "a")
+	events := e.collectEvents()
+	e.relay.up = healingUpstream{Adapter: &mockupstream.Adapter{Base: e.base}, heal: func() { e.up.FailControl("a", 0) }}
+	e.up.FailControl("a", mockupstream.InvalidToken)
+	if changed, err := e.relay.refreshAccountQuota(ctx, e.relay.pool.Accounts()[0], upstream.PartQuota); err != nil || !changed {
+		t.Fatalf("刷新令牌后应查到额度：%v %v", changed, err)
+	}
+	if a, err := e.store.GetAccount(ctx, e.enc, e.ids["a"]); err != nil || a.Status != store.StatusEnabled || len(events.of(EventTokenInvalid)) != 0 {
+		t.Fatalf("不应停用账号：%+v %v", a, err)
+	}
+}
+
+// 一轮刷新里排在后面的账号，轮到时可能已经重新授权：用旧凭据查被拒不停用它。
+func TestRefreshQuotaKeepsReauthorized(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, "a")
+	stale := e.relay.pool.Accounts()[0]
+	if err := e.store.SetAccountCredential(ctx, e.enc, e.ids["a"], "a2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.relay.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.up.FailControl("a", mockupstream.InvalidToken)
+	if _, err := e.relay.refreshAccountQuota(ctx, stale, upstream.PartQuota); err == nil {
+		t.Fatal("旧凭据应查不到额度")
+	}
+	if a, err := e.store.GetAccount(ctx, e.enc, e.ids["a"]); err != nil || a.Status != store.StatusEnabled {
+		t.Fatalf("换了凭据的账号不应停用：%+v %v", a, err)
 	}
 }
 

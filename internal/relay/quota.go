@@ -147,6 +147,9 @@ func (r *Relay) refreshQuotas(ctx context.Context, q *quotaRefresher) {
 		if ctx.Err() != nil {
 			return
 		}
+		if r.PoolPause() != nil {
+			break // 刚发现账号被停用、全池暂停了：剩下的等恢复后再刷新
+		}
 	}
 	if changed {
 		r.reloadAndReconcile(ctx)

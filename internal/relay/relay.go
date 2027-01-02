@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -351,18 +352,19 @@ func (r *Relay) Route(proxy string, acc upstream.Account) (*outbound.Route, erro
 }
 
 // refreshAccount 经账号的出口向上游刷新快照（what）并落库（synced 时记同步时间），返回快照和是否写了库。不记日志。
+// 上游拒绝了缓存的令牌时强制刷新令牌再试一次。后台刷新（synced 为 false）被上游明确拒绝时停用账号（见 disableRefused），
+// 手动同步由管理端处理。
 func (r *Relay) refreshAccount(ctx context.Context, a *store.Account, what upstream.Parts, synced bool) (upstream.Snapshot, bool, error) {
-	acc := pool.UpstreamAccount(a)
-	rt, err := r.Route(a.ProxyURL, acc)
+	var snap upstream.Snapshot
+	err := r.withToken(ctx, a, func(hc *http.Client, acc upstream.Account, token string) error {
+		var err error
+		snap, err = r.up.Refresh(ctx, hc, acc, token, what)
+		return err
+	})
 	if err != nil {
-		return upstream.Snapshot{}, false, err
-	}
-	tok, err := r.token(ctx, rt.Control, acc, false)
-	if err != nil {
-		return upstream.Snapshot{}, false, err
-	}
-	snap, err := r.up.Refresh(ctx, rt.Control, acc, tok, what)
-	if err != nil {
+		if !synced {
+			r.disableRefused(ctx, a, err)
+		}
 		return snap, false, err
 	}
 	rec := SnapshotRecord(snap)
@@ -1004,6 +1006,23 @@ func (r *Relay) disableAccount(ctx context.Context, id int64, reason string) {
 		r.pauseAfterBan(ctx, id)
 	case ReasonUnauthorized:
 		r.emit(Event{Type: EventTokenInvalid, AccountID: id})
+	}
+}
+
+// disableRefused 在后台刷新账号被上游明确拒绝（凭据失效、账号被停用，判断同生成请求，见 decide）时马上停用账号并告警，
+// 不等下一个请求撞上；连不上、限流、上游出错不停用。a 可能是几分钟前的快照：账号已经停用、删除或换了凭据的（不在号池里，
+// 或和号池里的凭据不同）不动，免得误停刚重新授权的账号，真失效的下次刷新还会发现。
+func (r *Relay) disableRefused(ctx context.Context, a *store.Account, err error) {
+	var f *upstream.Failure
+	if !errors.As(err, &f) {
+		return
+	}
+	reason := decide(*f, r.Policy(), time.Now()).disable
+	if reason == "" {
+		return
+	}
+	if slices.ContainsFunc(r.pool.Accounts(), func(c *pool.Account) bool { return c.ID == a.ID && c.Credential == a.Credential }) {
+		r.disableAccount(ctx, a.ID, reason)
 	}
 }
 
